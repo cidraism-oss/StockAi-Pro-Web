@@ -1,8 +1,7 @@
 import "server-only";
 
 import {
-  randomUUID,
-  createHash
+  randomUUID
 } from "node:crypto";
 
 import type {
@@ -10,11 +9,14 @@ import type {
 } from "firebase-admin/firestore";
 
 import {
-  normalise,
-  safeId,
   environment,
+  normalise,
   type Feature
 } from "./projectFinance";
+
+import type {
+  RequestScope
+} from "./coreDispatch";
 
 export const engines = [
   "core",
@@ -74,6 +76,7 @@ export const validId = (
 
 export function enabled(
   flags: Record<string, unknown>,
+
   key: string
 ) {
   return (
@@ -82,9 +85,9 @@ export function enabled(
   );
 }
 
-// Trusted service only.
-// Supply the authorised scope from
-// the approved build.
+// Compatibility check only.
+// New jobs are created atomically
+// with the quote decision.
 
 export async function enqueue(
   db: Firestore,
@@ -95,183 +98,40 @@ export async function enqueue(
 
   approval?: Approval
 ) {
-  if (
-    !validId(id) ||
-    !engines.slice(1).includes(engine)
-  ) {
+  if (!validId(id)) {
     throw Error("Invalid build");
   }
 
-  const ref = db
+  const job = await db
     .collection("coreBuildJobs")
-    .doc(id);
+    .doc(id)
+    .get();
 
-  const job: Job = {
-    engine,
-
-    status: "queued",
-
-    progress: 0,
-
-    stage: "Waiting",
-
-    attempts: 0,
-
-    tokens: 0,
-
-    costCents: 0,
-
-    updated: Date.now(),
-
-    retryable: false
-  };
-
-  if (approval === undefined) {
-    await ref.create(job);
-
-    return;
-  }
-
-  const {
-    owner,
-    project,
-    version,
-    mode
-  } = approval;
-
-  const selected = normalise(
-    approval.selected
-  );
+  const f = job.get("finance");
 
   if (
-    !safeId(owner) ||
-    !safeId(project) ||
-    !Number.isSafeInteger(version) ||
-    version < 1 ||
-    !selected.length ||
-    ![
-      "test",
-      "live"
-    ].includes(mode)
+    !job.exists ||
+    job.get("engine") !== engine ||
+    job.get("scope.quoteId") !== id ||
+    (
+      approval &&
+      (
+        !f ||
+        f.owner !== approval.owner ||
+        f.project !== approval.project ||
+        f.version !== approval.version ||
+        f.mode !== approval.mode ||
+        JSON.stringify(f.selected) !==
+          JSON.stringify(
+            normalise(approval.selected)
+          )
+      )
+    )
   ) {
     throw Error(
-      "Invalid approved scope"
+      "Submit the authorised estimate first"
     );
   }
-
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify([
-        owner,
-        project,
-        mode
-      ])
-    )
-    .digest("hex");
-
-  const book = db
-    .collection("customerFinanceBooks")
-    .doc(key);
-
-  await db.runTransaction(
-    async tx => {
-      const customer = db
-        .collection("customers")
-        .doc(owner);
-
-      const [
-        profile,
-        user,
-        p,
-        plan,
-        existing
-      ] = await tx.getAll(
-        customer,
-
-        db
-          .collection("users")
-          .doc(owner),
-
-        db
-          .collection("appBuilderPurchases")
-          .doc(project),
-
-        customer
-          .collection("financePlans")
-          .doc(project),
-
-        book
-      );
-
-      if (
-        !profile.exists ||
-        user.get("role") !== "customer" ||
-        !p.exists ||
-        p.get("ownerUid") !== owner ||
-        environment(
-          p.get("mode"),
-          p.get("status")
-        ) !== mode ||
-        !plan.exists ||
-        plan.get("by") !== owner ||
-        plan.get("version") !== version ||
-        plan.get("mode") !== mode ||
-        JSON.stringify(
-          plan.get("selected")
-        ) !== JSON.stringify(selected)
-      ) {
-        throw Error(
-          "Project or approved scope changed"
-        );
-      }
-
-      if (existing.exists) {
-        if (
-          existing.get("owner") !== owner ||
-          existing.get("project") !== project ||
-          existing.get("mode") !== mode
-        ) {
-          throw Error(
-            "Book mismatch"
-          );
-        }
-      } else {
-        tx.create(book, {
-          owner,
-
-          project,
-
-          mode,
-
-          created: Date.now()
-        });
-      }
-
-      tx.create(ref, {
-        ...job,
-
-        finance: {
-          owner,
-
-          project,
-
-          mode,
-
-          version,
-
-          selected,
-
-          book: key,
-
-          currency: "ZAR",
-
-          assistant: true,
-
-          voice: true
-        }
-      });
-    }
-  );
 }
 
 export async function claim(
@@ -289,14 +149,16 @@ export async function claim(
 
   return db.runTransaction(
     async tx => {
-      const [config, job] =
-        await tx.getAll(
-          db.doc(
-            "settings/coreEngines"
-          ),
+      const [
+        config,
+        job
+      ] = await tx.getAll(
+        db.doc(
+          "settings/coreEngines"
+        ),
 
-          ref
-        );
+        ref
+      );
 
       const engine =
         job.get("engine");
@@ -336,10 +198,7 @@ export async function claim(
   );
 }
 
-// Called by the authorised worker
-// before generating financial features.
-
-export async function financialScope(
+export async function buildScope(
   db: Firestore,
 
   id: string,
@@ -362,55 +221,122 @@ export async function financialScope(
         job.get("status") !== "running" ||
         job.get("token") !== token
       ) {
-        throw Error(
-          "Stale worker"
-        );
+        throw Error("Stale worker");
       }
 
-      const scope = job.get("finance");
+      const scope = job.get("scope");
 
-      if (!scope) {
+      const f = job.get("finance");
+
+      const owner =
+        scope?.owner ?? f?.owner;
+
+      const project =
+        scope?.project ?? f?.project;
+
+      const mode =
+        scope?.mode ?? f?.mode;
+
+      if (!scope && !f) {
         return null;
       }
 
-      const [p, book] = await tx.getAll(
+      if (
+        scope &&
+        (
+          scope.delivery !== "demo" ||
+          scope.quoteId !== id
+        )
+      ) {
+        throw Error("Invalid scope");
+      }
+
+      const p = await tx.get(
         db
           .collection("appBuilderPurchases")
-          .doc(scope.project),
-
-        db
-          .collection("customerFinanceBooks")
-          .doc(scope.book)
+          .doc(project)
       );
 
       if (
-        p.get("ownerUid") !== scope.owner ||
-        book.get("owner") !== scope.owner ||
-        book.get("project") !== scope.project ||
-        book.get("mode") !== scope.mode ||
+        p.get("ownerUid") !== owner ||
         environment(
           p.get("mode"),
           p.get("status")
-        ) !== scope.mode
+        ) !== mode
       ) {
-        throw Error(
-          "Ownership changed"
+        throw Error("Ownership changed");
+      }
+
+      if (f) {
+        const book = await tx.get(
+          db
+            .collection("customerFinanceBooks")
+            .doc(f.book)
         );
+
+        if (
+          f.owner !== owner ||
+          f.project !== project ||
+          f.mode !== mode ||
+          book.get("owner") !== owner ||
+          book.get("project") !== project ||
+          book.get("mode") !== mode
+        ) {
+          throw Error("Book mismatch");
+        }
       }
 
       return {
-        ...scope,
+        scope: scope as
+          | (
+              Omit<
+                RequestScope,
+                "finance"
+              > & {
+                delivery: "demo";
 
-        selected: normalise(
-          scope.selected
-        )
+                quoteId: string;
+
+                assistant: true;
+
+                voice: true;
+              }
+            )
+          | undefined,
+
+        engine: job.get("engine"),
+
+        pricing: job.get("pricing"),
+
+        finance: f
+          ? {
+              ...f,
+
+              selected: normalise(
+                f.selected
+              )
+            }
+          : null
       };
     }
   );
 }
 
-// Usage totals remain cumulative
-// across all attempts for a build.
+export async function financialScope(
+  db: Firestore,
+
+  id: string,
+
+  token: string
+) {
+  return (
+    await buildScope(
+      db,
+      id,
+      token
+    )
+  )?.finance ?? null;
+}
 
 export async function report(
   db: Firestore,
@@ -421,6 +347,7 @@ export async function report(
 
   data: Pick<
     Job,
+
     | "progress"
     | "stage"
     | "tokens"
@@ -488,9 +415,7 @@ export async function report(
         costCents < job.get("costCents") ||
         progress < job.get("progress")
       ) {
-        throw Error(
-          "Stale report"
-        );
+        throw Error("Stale report");
       }
 
       const update = {
@@ -511,14 +436,18 @@ export async function report(
           retryable === true
       };
 
-      tx.update(ref, {
-        ...update,
+      tx.update(
+        ref,
 
-        token:
-          status === "running"
-            ? token
-            : null
-      });
+        {
+          ...update,
+
+          token:
+            status === "running"
+              ? token
+              : null
+        }
+      );
 
       if (status !== "running") {
         tx.create(
