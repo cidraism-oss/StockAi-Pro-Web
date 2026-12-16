@@ -1,0 +1,635 @@
+import "server-only";
+
+import {
+  randomUUID
+} from "node:crypto";
+
+import type {
+  Firestore
+} from "firebase-admin/firestore";
+
+import {
+  buildScope,
+  enabled
+} from "./engineQueue";
+
+import {
+  runCoreAI
+} from "./coreAI";
+
+import {
+  classify,
+  type Quote
+} from "./quotes";
+
+import {
+  environment
+} from "./projectFinance";
+
+type Build = NonNullable<
+  Awaited<
+    ReturnType<typeof buildScope>
+  >
+>;
+
+type Advice = Awaited<
+  ReturnType<typeof runCoreAI>
+>;
+
+type Step =
+  | "design"
+  | "generate"
+  | "finance"
+  | "assistant"
+  | "voice"
+  | "isolation"
+  | "tests"
+  | "packageDemo";
+
+type Stage =
+  | "plan"
+  | Step;
+
+type Result =
+  | {
+      ok: true;
+      receipt: string;
+    }
+  | {
+      ok: false;
+      reason: string;
+      retryable: boolean;
+    };
+
+type Work = {
+  operation: string;
+
+  build: Build;
+
+  advice: Advice;
+
+  receipts: Partial<
+    Record<Stage, string>
+  >;
+};
+
+export type Handlers = Partial<
+  Record<
+    Step,
+    (work: Work) => Promise<Result>
+  >
+>;
+
+function stages(
+  finance: boolean
+): Stage[] {
+  const list: Stage[] = [
+    "plan",
+    "design",
+    "generate"
+  ];
+
+  if (finance) {
+    list.push("finance");
+  }
+
+  return [
+    ...list,
+    "assistant",
+    "voice",
+    "isolation",
+    "tests",
+    "packageDemo"
+  ];
+}
+
+// Trusted server workers only.
+// Each handler must use operation as
+// its persistent idempotency key.
+
+export async function runNextTask(
+  db: Firestore,
+  id: string,
+  token: string,
+  handlers: Handlers
+) {
+  const build = await buildScope(
+    db,
+    id,
+    token
+  );
+
+  if (!build?.scope) {
+    throw Error(
+      "Linked demo required"
+    );
+  }
+
+  const {
+    engine
+  } = build;
+
+  const {
+    owner,
+    project,
+    mode,
+    brief
+  } = build.scope;
+
+  const ref = db.collection(
+    "coreBuildJobs"
+  ).doc(id);
+
+  const plan = ref.collection(
+    "tasks"
+  ).doc("plan");
+
+  const order = stages(
+    Boolean(build.finance)
+  );
+
+  const lease = randomUUID();
+
+  async function transition(
+    end?: {
+      stage: Stage;
+      result: Result;
+      advice?: Advice;
+    }
+  ) {
+    return db.runTransaction(
+      async tx => {
+        const [
+          job,
+          flags,
+          quote,
+          purchase,
+          link,
+          saved
+        ] = await tx.getAll(
+          ref,
+
+          db.doc(
+            "settings/coreEngines"
+          ),
+
+          db.collection(
+            "coreQuotes"
+          ).doc(id),
+
+          db.collection(
+            "appBuilderPurchases"
+          ).doc(project),
+
+          db.collection(
+            "coreDemoRequests"
+          ).doc(id),
+
+          plan
+        );
+
+        const q = quote.data() as
+          | Quote
+          | undefined;
+
+        const s = job.get("scope");
+
+        if (
+          job.get("status") !== "running" ||
+          job.get("token") !== token ||
+          job.get("engine") !== engine ||
+
+          !enabled(
+            flags.data() ?? {},
+            engine
+          ) ||
+
+          s?.quoteId !== id ||
+          s.delivery !== "demo" ||
+          s.owner !== owner ||
+          s.project !== project ||
+          s.mode !== mode ||
+          s.brief !== brief ||
+          s.assistant !== true ||
+          s.voice !== true ||
+
+          purchase.get(
+            "ownerUid"
+          ) !== owner ||
+
+          environment(
+            purchase.get("mode"),
+            purchase.get("status")
+          ) !== mode ||
+
+          link.get("owner") !== owner ||
+          link.get("project") !== project ||
+          link.get("mode") !== mode ||
+          link.get("brief") !== brief ||
+
+          !q ||
+          q.customer !== owner ||
+          q.engine !== engine
+        ) {
+          throw Error(
+            "Worker or project changed"
+          );
+        }
+
+        const automatic =
+          q.status === "automatic" &&
+          classify(
+            q,
+            q.threshold
+          ) === "automatic";
+
+        const approved =
+          q.status === "approved" &&
+          process.env.STOCKAI_OWNER_UID &&
+          q.decision?.actor ===
+            process.env.STOCKAI_OWNER_UID;
+
+        if (!automatic && !approved) {
+          throw Error(
+            "Approval required"
+          );
+        }
+
+        const index =
+          job.get("workflow.index") ?? 0;
+
+        const stage = order[index];
+
+        if (
+          !Number.isInteger(index) ||
+          !stage ||
+
+          (
+            job.get("workflow") &&
+            job.get(
+              "workflow.version"
+            ) !== 1
+          )
+        ) {
+          throw Error(
+            "Invalid workflow"
+          );
+        }
+
+        const task = ref.collection(
+          "tasks"
+        ).doc(stage);
+
+        const previous = await tx.get(
+          task
+        );
+
+        const receipts =
+          job.get(
+            "workflow.receipts"
+          ) ?? {};
+
+        if (
+          order
+            .slice(0, index)
+            .some(k => !receipts[k]) ||
+
+          receipts[stage]
+        ) {
+          throw Error(
+            "Check dependencies"
+          );
+        }
+
+        const now = Date.now();
+
+        const operation =
+          id + ":" + stage;
+
+        const advice = saved.get(
+          "advice"
+        ) as Advice | undefined;
+
+        if (!end) {
+          if (
+            previous.exists &&
+
+            !(
+              previous.get(
+                "status"
+              ) === "failed" &&
+
+              previous.get(
+                "retryable"
+              ) === true
+            )
+          ) {
+            throw Error(
+              "Task already claimed"
+            );
+          }
+
+          if (
+            stage !== "plan" &&
+            !advice
+          ) {
+            throw Error(
+              "Missing plan"
+            );
+          }
+
+          if (
+            stage !== "plan" &&
+
+            typeof handlers[stage] !==
+              "function"
+          ) {
+            return {
+              state: "missing-handler",
+              stage
+            } as const;
+          }
+
+          tx.set(task, {
+            operation,
+
+            lease,
+
+            started: now,
+
+            status: "running",
+
+            attempts:
+              (
+                previous.get(
+                  "attempts"
+                ) ?? 0
+              ) + 1
+          });
+
+          tx.update(ref, {
+            workflow: {
+              version: 1,
+
+              index,
+
+              receipts
+            },
+
+            stage,
+
+            updated: now,
+
+            progress: Math.floor(
+              index * 100 /
+              order.length
+            )
+          });
+
+          return {
+            state: "claimed",
+
+            stage,
+
+            operation,
+
+            receipts,
+
+            advice
+          } as const;
+        }
+
+        if (
+          end.stage !== stage ||
+
+          previous.get(
+            "lease"
+          ) !== lease ||
+
+          previous.get(
+            "status"
+          ) !== "running"
+        ) {
+          throw Error(
+            "Stale result"
+          );
+        }
+
+        const result = end.result;
+
+        const next =
+          index + (result.ok ? 1 : 0);
+
+        const status =
+          !result.ok
+            ? "failed"
+            : next === order.length
+              ? "completed"
+              : "running";
+
+        const progress = Math.floor(
+          next * 100 / order.length
+        );
+
+        const retryable =
+          !result.ok &&
+          result.retryable === true;
+
+        const label =
+          !result.ok
+            ? "Failed: " + stage
+            : status === "completed"
+              ? "Demo packaged"
+              : "Next: " + order[next];
+
+        const summary = {
+          status,
+
+          progress,
+
+          stage: label,
+
+          updated: now,
+
+          retryable
+        };
+
+        tx.update(task, {
+          status:
+            result.ok
+              ? "completed"
+              : "failed",
+
+          finished: now,
+
+          retryable,
+
+          lease: null,
+
+          ...(
+            result.ok
+              ? {
+                  receipt:
+                    result.receipt
+                }
+              : {
+                  reason:
+                    result.reason
+                }
+          ),
+
+          ...(
+            end.advice
+              ? {
+                  advice:
+                    end.advice
+                }
+              : {}
+          )
+        });
+
+        tx.update(ref, {
+          ...summary,
+
+          token:
+            status === "running"
+              ? token
+              : null,
+
+          workflow: {
+            version: 1,
+
+            index: next,
+
+            receipts:
+              result.ok
+                ? {
+                    ...receipts,
+
+                    [stage]:
+                      result.receipt
+                  }
+                : receipts
+          }
+        });
+
+        if (status !== "running") {
+          tx.create(
+            ref.collection(
+              "attempts"
+            ).doc(token),
+
+            {
+              ...summary,
+
+              tokens:
+                job.get("tokens"),
+
+              costCents:
+                job.get("costCents")
+            }
+          );
+        }
+
+        return {
+          state: status,
+
+          stage,
+
+          progress
+        } as const;
+      }
+    );
+  }
+
+  const start = await transition();
+
+  if (start.state !== "claimed") {
+    return start;
+  }
+
+  const {
+    stage,
+    operation,
+    receipts
+  } = start;
+
+  let advice: Advice | undefined;
+
+  let result: Result;
+
+  try {
+    if (stage === "plan") {
+      advice = await runCoreAI(
+        db,
+        id,
+        token,
+        "plan",
+        "demo-plan-v1"
+      );
+
+      result =
+        advice.questions.length ||
+        !advice.steps.length
+
+          ? {
+              ok: false,
+
+              reason:
+                "Plan requires clarification",
+
+              retryable: false
+            }
+
+          : {
+              ok: true,
+
+              receipt:
+                "demo-plan-v1"
+            };
+    } else {
+      result = await handlers[stage]!({
+        operation,
+
+        build,
+
+        receipts,
+
+        advice: start.advice!
+      });
+    }
+
+    const value =
+      result.ok
+        ? result.receipt
+        : result.reason;
+
+    if (
+      typeof result.ok !== "boolean" ||
+      typeof value !== "string" ||
+      !value.trim() ||
+      value.length > 500
+    ) {
+      throw Error(
+        "Invalid result"
+      );
+    }
+  } catch {
+    result = {
+      ok: false,
+
+      reason:
+        "Inspect operation before retry",
+
+      retryable: false
+    };
+  }
+
+  return transition({
+    stage,
+
+    result,
+
+    advice
+  });
+}
