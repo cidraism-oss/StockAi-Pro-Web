@@ -1,0 +1,239 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==========================================
+   STOCKAI-PRO
+   GLOBAL VISUAL FOUNDATION
+   ========================================== */
+
+@layer base {
+  html {
+    color-scheme: dark;
+    scroll-padding-top: 5rem;
+  }
+
+  body {
+    margin: 0;
+    isolation: isolate;
+    min-height: 100vh;
+
+    background: #050510;
+
+    color: #f8fafc;
+
+    font-family:
+      Inter,
+      "Segoe UI",
+      Arial,
+      sans-serif;
+  }
+
+  ::selection {
+    background: #4338ca;
+    color: white;
+  }
+
+  :focus-visible {
+    outline: 2px solid #67e8f9;
+    outline-offset: 4px;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+}
+
+/* ==========================================
+   LIVE NEURAL BACKGROUND
+   ========================================== */
+
+.neural-field {
+  position: fixed;
+
+  inset: 0;
+
+  z-index: -1;
+
+  width: 100%;
+  height: 100%;
+
+  pointer-events: none;
+
+  background: radial-gradient(
+    ellipse at 50% 47%,
+    #060720,
+    #141346 56%,
+    #06051b
+  );
+}
+
+/* ==========================================
+   BACKGROUND MOTION CONTROL
+   ========================================== */
+
+.motion-toggle {
+  position: fixed;
+
+  left: 12px;
+
+  bottom: max(
+    12px,
+    env(safe-area-inset-bottom)
+  );
+
+  z-index: 30;
+
+  width: 44px;
+  height: 44px;
+
+  border-radius: 50%;
+
+  background: #080c22e6;
+
+  color: #a5f3fc;
+
+  border: 1px solid #67e8f94d;
+}
+
+/* ==========================================
+   WEBSITE DEVELOPMENT ENGINE
+   ========================================== */
+
+.engine-website {
+  --tone: #22d3ee;
+}
+
+/* ==========================================
+   APPLICATION DEVELOPMENT ENGINE
+   ========================================== */
+
+.engine-apps {
+  --tone: #a78bfa;
+}
+
+/* ==========================================
+   SOFTWARE DEVELOPMENT ENGINE
+   ========================================== */
+
+.engine-software {
+  --tone: #34d399;
+}
+
+/* ==========================================
+   COMPLETE BUSINESS ENGINE
+   ========================================== */
+
+.engine-business {
+  --tone: #fbbf24;
+}
+
+/* ==========================================
+   GLASS INTERFACE PANELS
+   ========================================== */
+
+.glass-panel {
+  background: linear-gradient(
+    135deg,
+    #191844e6,
+    #090e25e6
+  );
+
+  border: 1px solid #ffffff26;
+
+  border-radius: 1.5rem;
+
+  box-shadow:
+    0 16px 48px #0003;
+
+  backdrop-filter: blur(12px);
+}
+
+/* ==========================================
+   DEVELOPMENT ENGINE CARDS
+   ========================================== */
+
+.engine-card {
+  display: block;
+
+  padding: 1.5rem;
+
+  border-top:
+    2px solid
+    var(--tone, #67e8f9);
+
+  transition:
+    transform 0.25s,
+    box-shadow 0.25s;
+}
+
+.engine-card:hover,
+.engine-card:focus-visible {
+  transform: translateY(-4px);
+
+  box-shadow:
+    0 12px 36px
+    color-mix(
+      in srgb,
+      var(--tone, #67e8f9) 20%,
+      transparent
+    );
+}
+
+/* ==========================================
+   STOCKAI CORE GRADIENT TEXT
+   ========================================== */
+
+.gradient-text {
+  background: linear-gradient(
+    110deg,
+    #93c5fd,
+    #c4b5fd,
+    #67e8f9
+  );
+
+  background-clip: text;
+
+  color: transparent;
+}
+
+/* ==========================================
+   MOBILE PERFORMANCE
+   ========================================== */
+
+@media (max-width: 700px) {
+  .glass-panel {
+    backdrop-filter: none;
+  }
+}
+
+/* ==========================================
+   ACCESSIBILITY
+   ========================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-toggle {
+    display: none;
+  }
+
+  .engine-card {
+    transition: none;
+  }
+
+  .engine-card:hover,
+  .engine-card:focus-visible {
+    transform: none;
+  }
+}
+
+/* ==========================================
+   PRINTING
+   ========================================== */
+
+@media print {
+  .neural-field,
+  .motion-toggle {
+    display: none;
+  }
+}
