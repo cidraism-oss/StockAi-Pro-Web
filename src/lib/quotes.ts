@@ -1,35 +1,62 @@
 import "server-only";
 
-import { database } from "./store";
+import {
+  createHash
+} from "node:crypto";
+
+import {
+  database
+} from "./store";
+
+import {
+  prepareDemo,
+  type RequestScope
+} from "./coreDispatch";
 
 export type Line = {
   label: string;
+
   cost: number;
+
   price: number;
 };
 
 export type Estimate = {
   customer: string;
+
   title: string;
+
   engine: string;
+
   reason: string;
+
   lines: Line[];
+
   monthly: number;
+
   runningCost: number;
 };
 
 export type Quote = Estimate & {
   id: string;
+
   threshold: number;
+
   status: string;
+
   created: number;
 
   decision?: {
     actor: string;
+
     at: number;
+
     note: string;
+
     prices: number[];
+
     total: number;
+
     monthly: number;
   };
 };
@@ -64,6 +91,7 @@ export function total(
 
 export function classify(
   q: Estimate,
+
   threshold: number
 ) {
   if (
@@ -75,9 +103,13 @@ export function classify(
     q.lines.length > 100 ||
     ![
       q.customer,
+
       q.title,
+
       q.engine,
+
       q.reason,
+
       ...q.lines.map(l => l.label)
     ].every(
       s =>
@@ -86,33 +118,40 @@ export function classify(
         s.length <= 2000
     )
   ) {
-    throw Error("Incomplete estimate");
+    throw Error(
+      "Incomplete estimate"
+    );
   }
 
-  const cost = total(
-    q.lines.map(l => l.cost)
-  );
+  return Math.max(
+    total(
+      q.lines.map(l => l.cost)
+    ),
 
-  const price = total(
-    q.lines.map(l => l.price)
-  );
-
-  return Math.max(cost, price) > threshold
+    total(
+      q.lines.map(l => l.price)
+    )
+  ) > threshold
     ? "pending"
     : "automatic";
 }
 
-// Called only by the trusted engine,
-// once per immutable estimate ID.
+// Trusted services only.
+// Supply scope only for an authorised demo.
 
 export async function submitEstimate(
   id: string,
-  q: Estimate
+
+  q: Estimate,
+
+  scope?: RequestScope
 ) {
   if (
     !/^[a-zA-Z0-9-]{1,100}$/.test(id)
   ) {
-    throw Error("Invalid estimate ID");
+    throw Error(
+      "Invalid estimate ID"
+    );
   }
 
   const db = database();
@@ -121,55 +160,160 @@ export async function submitEstimate(
     .collection("coreQuotes")
     .doc(id);
 
+  const link = db
+    .collection("coreDemoRequests")
+    .doc(id);
+
+  const {
+    customer,
+    title,
+    engine,
+    reason,
+    monthly,
+    runningCost
+  } = q;
+
+  const estimate = {
+    customer,
+
+    title,
+
+    engine,
+
+    reason,
+
+    monthly,
+
+    runningCost,
+
+    lines: q.lines.map(
+      ({
+        label,
+        cost,
+        price
+      }) => ({
+        label,
+        cost,
+        price
+      })
+    )
+  };
+
+  const request = scope
+    ? {
+        owner: scope.owner,
+
+        project: scope.project,
+
+        mode: scope.mode,
+
+        brief: scope.brief,
+
+        ...(
+          scope.finance
+            ? {
+                finance: {
+                  version:
+                    scope.finance.version,
+
+                  selected:
+                    scope.finance.selected
+                }
+              }
+            : {}
+        )
+      }
+    : null;
+
+  const fingerprint = createHash(
+    "sha256"
+  )
+    .update(
+      JSON.stringify([
+        estimate,
+        request
+      ])
+    )
+    .digest("hex");
+
   return db.runTransaction(
     async tx => {
-      const settings = await tx.get(
-        db.doc("settings/coreQuotes")
+      const [
+        settings,
+        old
+      ] = await tx.getAll(
+        db.doc(
+          "settings/coreQuotes"
+        ),
+
+        ref
       );
 
-      const threshold = settings.exists
-        ? settings.get("threshold")
-        : 1000000;
+      if (old.exists) {
+        if (
+          old.get("fingerprint") !==
+          fingerprint
+        ) {
+          throw Error(
+            "Estimate ID conflict"
+          );
+        }
+
+        return old.get(
+          "status"
+        ) as string;
+      }
+
+      const threshold =
+        settings.exists
+          ? settings.get("threshold")
+          : 1000000;
 
       const status = classify(
-        q,
+        estimate,
         threshold
       );
 
-      const {
-        customer,
-        title,
-        engine,
-        reason,
-        monthly,
-        runningCost
-      } = q;
-
-      tx.create(ref, {
-        customer,
-        title,
-        engine,
-        reason,
-        monthly,
-        runningCost,
-
-        lines: q.lines.map(
-          ({
-            label,
-            cost,
-            price
-          }) => ({
-            label,
-            cost,
-            price
-          })
-        ),
+      const quote = {
+        ...estimate,
 
         status,
+
         threshold,
 
         created: Date.now()
-      });
+      };
+
+      const dispatch = request
+        ? await prepareDemo(
+            db,
+            tx,
+            id,
+            quote,
+            request
+          )
+        : null;
+
+      tx.create(
+        ref,
+
+        {
+          ...quote,
+
+          fingerprint
+        }
+      );
+
+      if (request) {
+        tx.create(
+          link,
+          request
+        );
+      }
+
+      if (status === "automatic") {
+        dispatch?.();
+      }
 
       return status;
     }
