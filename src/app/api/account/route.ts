@@ -1,4 +1,9 @@
 import {
+  NextRequest,
+  NextResponse
+} from "next/server";
+
+import {
   FieldValue
 } from "firebase-admin/firestore";
 
@@ -6,14 +11,26 @@ import {
   identity
 } from "../../../lib/identity";
 
-export async function POST(req: Request) {
+import {
+  cookieName,
+  read,
+  representative
+} from "../../../lib/referrals";
+
+export async function POST(
+  req: NextRequest
+) {
   try {
-    const account = await identity(req);
+    const account =
+      await identity(req);
 
     if (!account) {
       return Response.json(
         {},
-        { status: 401 }
+
+        {
+          status: 401
+        }
       );
     }
 
@@ -47,12 +64,14 @@ export async function POST(req: Request) {
       .catch(() => null);
 
     const contactName =
-      typeof body?.contactName === "string"
+      typeof body?.contactName ===
+      "string"
         ? body.contactName.trim()
         : "";
 
     const companyName =
-      typeof body?.companyName === "string"
+      typeof body?.companyName ===
+      "string"
         ? body.companyName.trim()
         : "";
 
@@ -64,66 +83,163 @@ export async function POST(req: Request) {
       .collection("users")
       .doc(uid);
 
-    const state = await db.runTransaction(
-      async tx => {
-        const [profile, record] =
-          await tx.getAll(customer, user);
+    const link = db
+      .collection(
+        "customerReferrals"
+      )
+      .doc(uid);
 
-        if (
-          record.exists &&
-          record.get("role") &&
-          record.get("role") !== "customer"
-        ) {
-          return "review";
-        }
+    const code = contactName
+      ? read(
+          req.cookies.get(
+            cookieName
+          )?.value
+        )
+      : "";
 
-        if (!profile.exists) {
+    const repId = code
+      ? await representative(
+          db,
+          code
+        )
+      : null;
+
+    const state =
+      await db.runTransaction(
+        async tx => {
+          const [profile, record] =
+            await tx.getAll(
+              customer,
+              user
+            );
+
           if (
-            !contactName ||
-            contactName.length > 100 ||
-            companyName.length > 150
+            record.exists &&
+            record.get("role") &&
+            record.get("role") !==
+              "customer"
           ) {
-            return "profile";
+            return "review";
           }
 
-          tx.create(customer, {
-            contactName,
-            companyName,
-            email,
-            createdAt:
-              FieldValue.serverTimestamp()
-          });
-        }
+          if (!profile.exists) {
+            if (
+              !contactName ||
+              contactName.length > 100 ||
+              companyName.length > 150
+            ) {
+              return "profile";
+            }
 
-        if (!record.exists) {
-          tx.create(user, {
-            email,
-            role: "customer",
-            createdAt:
-              FieldValue.serverTimestamp()
-          });
-        }
+            if (
+              repId &&
+              repId !== uid &&
+              !record.exists
+            ) {
+              const [ref, prior] =
+                await tx.getAll(
+                  db
+                    .collection(
+                      "referralCodes"
+                    )
+                    .doc(code),
 
-        return "ready";
-      }
-    );
+                  link
+                );
+
+              if (
+                !prior.exists &&
+                ref.get("active") ===
+                  true &&
+                ref.get("repId") ===
+                  repId
+              ) {
+                tx.create(link, {
+                  repId,
+
+                  code,
+
+                  converted: false,
+
+                  createdAt:
+                    FieldValue.serverTimestamp()
+                });
+              }
+            }
+
+            tx.create(customer, {
+              contactName,
+
+              companyName,
+
+              email,
+
+              createdAt:
+                FieldValue.serverTimestamp()
+            });
+          }
+
+          if (!record.exists) {
+            tx.create(user, {
+              email,
+
+              role: "customer",
+
+              createdAt:
+                FieldValue.serverTimestamp()
+            });
+          }
+
+          return "ready";
+        }
+      );
 
     if (state === "review") {
       return Response.json(
         {},
-        { status: 403 }
+
+        {
+          status: 403
+        }
       );
     }
 
-    return Response.json(
-      state === "profile"
-        ? { profile: true }
-        : { path: "/customer-portal" }
+    if (state === "profile") {
+      return Response.json({
+        profile: true
+      });
+    }
+
+    const res = NextResponse.json({
+      path: "/customer-portal"
+    });
+
+    res.cookies.set(
+      cookieName,
+
+      "",
+
+      {
+        secure: true,
+
+        httpOnly: true,
+
+        sameSite: "lax",
+
+        path: "/",
+
+        maxAge: 0
+      }
     );
+
+    return res;
   } catch {
     return Response.json(
       {},
-      { status: 503 }
+
+      {
+        status: 503
+      }
     );
   }
 }
