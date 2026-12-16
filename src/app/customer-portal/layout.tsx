@@ -9,23 +9,19 @@ export default function CustomerLayout({
 }) {
   return (
     <>
-      <nav
-        className="
-          mx-auto
-          max-w-6xl
-          px-6
-          py-4
-          print:hidden
-        "
-      >
+      <nav className="mx-auto flex max-w-6xl flex-wrap gap-6 px-6 py-4 text-cyan-200 print:hidden">
         <Link
           href="/financeai"
-          className="
-            text-cyan-200
-            underline
-          "
+          className="underline"
         >
           FinanceAI workspace →
+        </Link>
+
+        <Link
+          href="/project-memory"
+          className="underline"
+        >
+          Project memory →
         </Link>
       </nav>
 
