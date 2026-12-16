@@ -21,7 +21,8 @@ import {
 import {
   engines,
   sectors,
-  pages,
+  groups,
+  limit,
   prompts,
   suggest,
   review,
@@ -105,6 +106,10 @@ function Draft({
           data.version
         );
 
+        const pages = groups(
+          data.answers
+        );
+
         const first =
           pages.findIndex(
             group =>
@@ -138,6 +143,8 @@ function Draft({
     };
   }, [user]);
 
+  const pages = groups(a);
+
   const questions = prompts(a);
 
   const group = pages[step];
@@ -145,32 +152,39 @@ function Draft({
   const locked =
     busy || listening;
 
-  const limit = (
-    k: Key
-  ) =>
-    k === "brief"
-      ? 2000
-      : 900;
-
   const tooLong =
-    pages
-      .flat()
-      .some(
-        k =>
-          (
-            a[k]?.length ?? 0
-          ) > limit(k)
-      );
+    group?.some(
+      k =>
+        (
+          a[k]?.length ?? 0
+        ) > limit(k)
+    );
 
   function edit(
     k: Key,
     value: string
   ) {
-    set({
+    const next = {
       ...a,
 
       [k]: value
-    });
+    };
+
+    if (
+      k === "sector" &&
+      a.sector !== value
+    ) {
+      delete next.industry;
+    }
+
+    if (
+      k === "engine" &&
+      a.engine !== value
+    ) {
+      delete next.product;
+    }
+
+    set(next);
 
     say(
       "Unsaved changes."
@@ -199,11 +213,23 @@ function Draft({
     saving(true);
 
     try {
+      const answers =
+        Object.fromEntries(
+          pages
+            .flat()
+            .map(
+              k => [
+                k,
+                a[k]
+              ]
+            )
+        );
+
       const data = await request(
         user,
 
         {
-          answers: a,
+          answers,
 
           version
         }
@@ -250,6 +276,8 @@ function Draft({
 
             "3 · Connections and AI",
 
+            "4 · Follow-up questions",
+
             "Review your brief"
           ][step]
         }
@@ -275,6 +303,7 @@ function Draft({
 
               [
                 a.brief,
+
                 words
               ]
                 .filter(Boolean)
@@ -284,6 +313,14 @@ function Draft({
         />
       )}
 
+      {step === 3 && (
+        <p>
+          Enter None where a feature
+          is unnecessary. Mark undecided
+          items as Unsure.
+        </p>
+      )}
+
       <fieldset
         disabled={locked}
         className="space-y-5"
@@ -291,7 +328,9 @@ function Draft({
         {step === 0 && (
           <button
             type="button"
+
             className="text-cyan-200 underline"
+
             onClick={() => {
               const s = suggest(
                 a.brief ?? ""
@@ -323,9 +362,13 @@ function Draft({
           group.map(k => {
             const options =
               k === "engine"
+
                 ? engines
+
                 : k === "sector"
+
                   ? sectors
+
                   : null;
 
             return (
@@ -344,6 +387,7 @@ function Draft({
                     onChange={e =>
                       edit(
                         k,
+
                         e.target.value
                       )
                     }
@@ -388,6 +432,7 @@ function Draft({
                       onChange={e =>
                         edit(
                           k,
+
                           e.target.value
                         )
                       }
@@ -415,6 +460,8 @@ function Draft({
               onClick={() =>
                 go(step - 1)
               }
+
+              disabled={tooLong}
             >
               Back
             </button>
@@ -451,9 +498,11 @@ function Draft({
       <p role="status">
         {
           tooLong
+
             ? "Shorten the answer over its limit."
 
             : busy
+
               ? "Saving…"
 
               : notice
@@ -473,6 +522,7 @@ export default function Interview() {
     if (auth) {
       return onAuthStateChanged(
         auth,
+
         setUser
       );
     }
@@ -494,10 +544,12 @@ export default function Interview() {
       </h1>
 
       <p>
-        One saved draft per account.
+        Changing product or industry
+        clears its specific answer.
+        Only relevant answers are saved.
         Leave out passwords and personal
-        records. Saving does not order a
-        build or request a quote.
+        records. Saving does not order
+        a build or request a quote.
       </p>
 
       {user ? (
