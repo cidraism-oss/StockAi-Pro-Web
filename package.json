@@ -20,6 +20,7 @@
     "html2canvas": "1.4.1",
     "jspdf": "4.2.1",
     "next": "15.5.31",
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "recharts": "2.15.4",
