@@ -76,7 +76,6 @@ export const validId = (
 
 export function enabled(
   flags: Record<string, unknown>,
-
   key: string
 ) {
   return (
@@ -85,46 +84,56 @@ export function enabled(
   );
 }
 
-// Compatibility check only.
+// Compatibility check.
 // New jobs are created atomically
 // with the quote decision.
 
 export async function enqueue(
   db: Firestore,
-
   id: string,
-
   engine: Job["engine"],
-
   approval?: Approval
 ) {
   if (!validId(id)) {
-    throw Error("Invalid build");
+    throw Error(
+      "Invalid build"
+    );
   }
 
-  const job = await db
-    .collection("coreBuildJobs")
-    .doc(id)
-    .get();
+  const job = await db.collection(
+    "coreBuildJobs"
+  ).doc(id).get();
 
   const f = job.get("finance");
 
   if (
     !job.exists ||
+
     job.get("engine") !== engine ||
+
     job.get("scope.quoteId") !== id ||
+
     (
       approval &&
+
       (
         !f ||
+
         f.owner !== approval.owner ||
+
         f.project !== approval.project ||
-        f.version !== approval.version ||
+
         f.mode !== approval.mode ||
-        JSON.stringify(f.selected) !==
-          JSON.stringify(
-            normalise(approval.selected)
+
+        f.version !== approval.version ||
+
+        JSON.stringify(
+          f.selected
+        ) !== JSON.stringify(
+          normalise(
+            approval.selected
           )
+        )
       )
     )
   ) {
@@ -136,16 +145,17 @@ export async function enqueue(
 
 export async function claim(
   db: Firestore,
-
   id: string
 ) {
   if (!validId(id)) {
-    throw Error("Invalid build");
+    throw Error(
+      "Invalid build"
+    );
   }
 
-  const ref = db
-    .collection("coreBuildJobs")
-    .doc(id);
+  const ref = db.collection(
+    "coreBuildJobs"
+  ).doc(id);
 
   return db.runTransaction(
     async tx => {
@@ -160,14 +170,19 @@ export async function claim(
         ref
       );
 
-      const engine =
-        job.get("engine");
+      const engine = job.get(
+        "engine"
+      );
 
       if (
-        job.get("status") !== "queued" ||
+        job.get(
+          "status"
+        ) !== "queued" ||
+
         !engines
           .slice(1)
           .includes(engine) ||
+
         !enabled(
           config.data() ?? {},
           engine
@@ -200,33 +215,44 @@ export async function claim(
 
 export async function buildScope(
   db: Firestore,
-
   id: string,
-
   token: string
 ) {
   if (!validId(id) || !token) {
-    throw Error("Invalid worker");
+    throw Error(
+      "Invalid worker"
+    );
   }
 
   return db.runTransaction(
     async tx => {
       const job = await tx.get(
-        db
-          .collection("coreBuildJobs")
-          .doc(id)
+        db.collection(
+          "coreBuildJobs"
+        ).doc(id)
       );
 
       if (
-        job.get("status") !== "running" ||
-        job.get("token") !== token
+        job.get(
+          "status"
+        ) !== "running" ||
+
+        job.get(
+          "token"
+        ) !== token
       ) {
-        throw Error("Stale worker");
+        throw Error(
+          "Stale worker"
+        );
       }
 
-      const scope = job.get("scope");
+      const scope = job.get(
+        "scope"
+      );
 
-      const f = job.get("finance");
+      const f = job.get(
+        "finance"
+      );
 
       const owner =
         scope?.owner ?? f?.owner;
@@ -243,46 +269,66 @@ export async function buildScope(
 
       if (
         scope &&
+
         (
           scope.delivery !== "demo" ||
+
           scope.quoteId !== id
         )
       ) {
-        throw Error("Invalid scope");
+        throw Error(
+          "Invalid scope"
+        );
       }
 
       const p = await tx.get(
-        db
-          .collection("appBuilderPurchases")
-          .doc(project)
+        db.collection(
+          "appBuilderPurchases"
+        ).doc(project)
       );
 
       if (
         p.get("ownerUid") !== owner ||
+
         environment(
           p.get("mode"),
           p.get("status")
         ) !== mode
       ) {
-        throw Error("Ownership changed");
+        throw Error(
+          "Ownership changed"
+        );
       }
 
       if (f) {
         const book = await tx.get(
-          db
-            .collection("customerFinanceBooks")
-            .doc(f.book)
+          db.collection(
+            "customerFinanceBooks"
+          ).doc(f.book)
         );
 
         if (
           f.owner !== owner ||
+
           f.project !== project ||
+
           f.mode !== mode ||
-          book.get("owner") !== owner ||
-          book.get("project") !== project ||
-          book.get("mode") !== mode
+
+          book.get(
+            "owner"
+          ) !== owner ||
+
+          book.get(
+            "project"
+          ) !== project ||
+
+          book.get(
+            "mode"
+          ) !== mode
         ) {
-          throw Error("Book mismatch");
+          throw Error(
+            "Book mismatch"
+          );
         }
       }
 
@@ -304,19 +350,23 @@ export async function buildScope(
             )
           | undefined,
 
-        engine: job.get("engine"),
+        engine:
+          job.get("engine"),
 
-        pricing: job.get("pricing"),
+        pricing:
+          job.get("pricing"),
 
-        finance: f
-          ? {
-              ...f,
+        finance:
+          f
+            ? {
+                ...f,
 
-              selected: normalise(
-                f.selected
-              )
-            }
-          : null
+                selected:
+                  normalise(
+                    f.selected
+                  )
+              }
+            : null
       };
     }
   );
@@ -324,30 +374,27 @@ export async function buildScope(
 
 export async function financialScope(
   db: Firestore,
-
   id: string,
-
   token: string
 ) {
   return (
-    await buildScope(
-      db,
-      id,
-      token
-    )
-  )?.finance ?? null;
+    (
+      await buildScope(
+        db,
+        id,
+        token
+      )
+    )?.finance ?? null
+  );
 }
 
 export async function report(
   db: Firestore,
-
   id: string,
-
   token: string,
 
   data: Pick<
     Job,
-
     | "progress"
     | "stage"
     | "tokens"
@@ -371,12 +418,15 @@ export async function report(
 
   if (
     !validId(id) ||
+
     !token ||
+
     ![
       "running",
       "failed",
       "completed"
     ].includes(status) ||
+
     ![
       progress,
       tokens,
@@ -386,13 +436,17 @@ export async function report(
         Number.isSafeInteger(n) &&
         n >= 0
     ) ||
+
     progress > 100 ||
+
     (
       status === "completed"
     ) !== (
       progress === 100
     ) ||
+
     !stage.trim() ||
+
     stage.length > 180
   ) {
     throw Error(
@@ -400,22 +454,49 @@ export async function report(
     );
   }
 
-  const ref = db
-    .collection("coreBuildJobs")
-    .doc(id);
+  const ref = db.collection(
+    "coreBuildJobs"
+  ).doc(id);
 
   await db.runTransaction(
     async tx => {
       const job = await tx.get(ref);
 
       if (
-        job.get("status") !== "running" ||
-        job.get("token") !== token ||
-        tokens < job.get("tokens") ||
-        costCents < job.get("costCents") ||
-        progress < job.get("progress")
+        job.get(
+          "status"
+        ) !== "running" ||
+
+        job.get(
+          "token"
+        ) !== token ||
+
+        tokens <
+          job.get("tokens") ||
+
+        costCents <
+          job.get("costCents") ||
+
+        progress <
+          job.get("progress")
       ) {
-        throw Error("Stale report");
+        throw Error(
+          "Stale report"
+        );
+      }
+
+      if (
+        job.get("scope") &&
+
+        (
+          status === "completed" ||
+
+          job.get("workflow")
+        )
+      ) {
+        throw Error(
+          "Use the demo task runner"
+        );
       }
 
       const update = {
@@ -436,24 +517,20 @@ export async function report(
           retryable === true
       };
 
-      tx.update(
-        ref,
+      tx.update(ref, {
+        ...update,
 
-        {
-          ...update,
-
-          token:
-            status === "running"
-              ? token
-              : null
-        }
-      );
+        token:
+          status === "running"
+            ? token
+            : null
+      });
 
       if (status !== "running") {
         tx.create(
-          ref
-            .collection("attempts")
-            .doc(token),
+          ref.collection(
+            "attempts"
+          ).doc(token),
 
           update
         );
