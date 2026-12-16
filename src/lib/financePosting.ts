@@ -42,25 +42,17 @@ export async function postFinance(
     "financeBooks/stockai"
   );
 
-  const events = book.collection(
-    "verifiedEvents"
-  );
-
-  const receipts = book.collection(
-    "receipts"
-  );
-
   const sales = book.collection(
     "sales"
   );
 
-  const journal = book.collection(
-    "journal"
-  );
-
   return db.runTransaction(async tx => {
     const e = (
-      await tx.get(events.doc(id))
+      await tx.get(
+        book
+          .collection("verifiedEvents")
+          .doc(id)
+      )
     ).data();
 
     if (
@@ -93,7 +85,8 @@ export async function postFinance(
       at
     } = e;
 
-    const source = provider.toLowerCase();
+    const source =
+      provider.toLowerCase();
 
     const date = new Date(
       at + 7200000
@@ -110,18 +103,23 @@ export async function postFinance(
         ref
       );
 
-    const receipt = receipts.doc(
-      hash(
-        source,
-        kind,
-        reference
-      )
-    );
+    const receipt = book
+      .collection("receipts")
+      .doc(
+        hash(
+          source,
+          kind,
+          reference
+        )
+      );
 
     const signature = hash(
       String(cents),
+
       String(vatCents),
+
       String(at),
+
       JSON.stringify([
         e.product,
         e.chargeReference,
@@ -144,8 +142,24 @@ export async function postFinance(
 
       return {
         status: "repeat",
+
         refs: previous.get("refs")
       };
+    }
+
+    const period = book
+      .collection("periods")
+      .doc(
+        date.slice(0, 7)
+      );
+
+    if (
+      (await tx.get(period))
+        .get("closed")
+    ) {
+      throw Error(
+        "Journal month closed"
+      );
     }
 
     const refs: string[] = [];
@@ -178,12 +192,19 @@ export async function postFinance(
       }
 
       tx.create(
-        journal.doc(ref),
+        book
+          .collection("journal")
+          .doc(ref),
+
         {
           ...entry,
+
           tag,
+
           eventId: id,
+
           receipt: receipt.id,
+
           postedAt: Date.now()
         }
       );
@@ -218,10 +239,13 @@ export async function postFinance(
 
       line(
         "Clearing",
+
         e.deferred
           ? "Payables"
           : income,
+
         net,
+
         "sale"
       );
 
@@ -236,15 +260,18 @@ export async function postFinance(
         sales.doc(
           saleKey(reference)
         ),
+
         {
           income,
+
           at,
-          earned: e.deferred
-            ? 0
-            : net,
-          held: e.deferred
-            ? net
-            : 0,
+
+          earned:
+            e.deferred ? 0 : net,
+
+          held:
+            e.deferred ? net : 0,
+
           tax: vatCents
         }
       );
@@ -300,8 +327,10 @@ export async function postFinance(
 
         tx.update(
           original,
+
           {
             held: s.held - net,
+
             earned: s.earned + net
           }
         );
@@ -312,9 +341,10 @@ export async function postFinance(
           throw Error("Review refund");
         }
 
-        const field = e.deferred
-          ? "held"
-          : "earned";
+        const field =
+          e.deferred
+            ? "held"
+            : "earned";
 
         if (
           net > s[field] ||
@@ -333,8 +363,11 @@ export async function postFinance(
           e.deferred
             ? "Payables"
             : s.income,
+
           "Clearing",
+
           net,
+
           "refund"
         );
 
@@ -347,8 +380,10 @@ export async function postFinance(
 
         tx.update(
           original,
+
           {
             [field]: s[field] - net,
+
             tax: s.tax - vatCents
           }
         );
@@ -380,9 +415,7 @@ export async function postFinance(
           "OtherCosts"
         ].includes(cost)
       ) {
-        throw Error(
-          "Review expense"
-        );
+        throw Error("Review expense");
       }
 
       const from =
@@ -411,16 +444,41 @@ export async function postFinance(
 
     tx.create(
       receipt,
+
       {
         signature,
+
         refs,
+
         eventId: id,
+
         postedAt: Date.now()
+      }
+    );
+
+    tx.create(
+      period
+        .collection("audit")
+        .doc(),
+
+      {
+        action: kind,
+
+        at: Date.now(),
+
+        by: "billing",
+
+        ref: reference,
+
+        refs,
+
+        eventId: id
       }
     );
 
     return {
       status: "posted",
+
       refs
     };
   });
