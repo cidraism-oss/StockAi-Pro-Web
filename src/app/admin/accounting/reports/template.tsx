@@ -14,11 +14,17 @@ import {
   clientAuth
 } from "../../../../lib/clientAuth";
 
+import {
+  pdfLines,
+  parseLines
+} from "../../../../lib/statementPdf";
+
 import type {
   reconcile
 } from "../../../../lib/bankReview";
 
-type Review = ReturnType<typeof reconcile>;
+type Review =
+  ReturnType<typeof reconcile>;
 
 type Saved = {
   at: number;
@@ -28,10 +34,6 @@ type Saved = {
   balanced: boolean;
 
   rows: number;
-
-  issues: number;
-
-  unmatched: number;
 
   totals: Review["totals"];
 };
@@ -102,12 +104,23 @@ function Bank({
   const [busy, wait] =
     useState(false);
 
+  const [csv, edit] =
+    useState("");
+
+  const [skipped, skip] =
+    useState<string[]>([]);
+
+  const [checked, check] =
+    useState(false);
+
   function reset() {
     show(undefined);
 
     setToken("");
 
     tell("");
+
+    check(false);
   }
 
   async function run(
@@ -116,27 +129,64 @@ function Bank({
   ) {
     const f = new FormData(form);
 
-    const file = f.get("csv");
-
     wait(true);
 
     tell("");
 
     try {
-      let csv = "";
+      if (action === "read") {
+        reset();
 
-      if (action !== "history") {
+        edit("");
+
+        skip([]);
+
+        const file = f.get("file");
+
         if (
           !(file instanceof File) ||
-          !file.size ||
-          file.size > 250000
+          !file.size
         ) {
+          throw Error("Choose a file");
+        }
+
+        if (/\.pdf$/i.test(file.name)) {
+          const lines = await pdfLines(
+            file
+          );
+
+          const result = parseLines(
+            lines,
+            f.has("balance")
+          );
+
+          skip(result.skipped);
+
+          edit(result.csv);
+        } else if (
+          /\.csv$/i.test(file.name) &&
+          file.size <= 250000
+        ) {
+          edit(await file.text());
+        } else {
           throw Error(
-            "Select a CSV file up to 250 KB"
+            "Choose PDF up to 8 MB or CSV up to 250 KB"
           );
         }
 
-        csv = await file.text();
+        return;
+      }
+
+      if (
+        action !== "history" &&
+        (
+          !checked ||
+          csv.trim().split("\n").length < 2
+        )
+      ) {
+        throw Error(
+          "Review and confirm at least one transaction first"
+        );
       }
 
       const res = await fetch(
@@ -154,22 +204,28 @@ function Bank({
               "application/json"
           },
 
-          body: JSON.stringify({
-            action,
+          body: JSON.stringify(
+            action === "history"
+              ? {
+                  action
+                }
+              : {
+                  action,
 
-            csv,
+                  csv,
 
-            token,
+                  token,
 
-            month:
-              f.get("month"),
+                  month:
+                    f.get("month"),
 
-            opening:
-              f.get("opening"),
+                  opening:
+                    f.get("opening"),
 
-            closing:
-              f.get("closing")
-          })
+                  closing:
+                    f.get("closing")
+                }
+          )
         }
       );
 
@@ -184,7 +240,7 @@ function Bank({
 
         tell(
           data.history.length
-            ? "Recent saved reviews"
+            ? "Recent reviews"
             : "No saved reviews"
         );
       } else {
@@ -232,26 +288,15 @@ function Bank({
           text-cyan-200
         "
       >
-        Bank reconciliation · ZAR
+        Bank reconciliation · PDF or CSV · ZAR
       </summary>
 
       <p>
-        Single Bank account.
-        Use one full month and the header
-        date,reference,amount.
-        Use YYYY-MM-DD, simple references
-        without commas or quotes, positive
-        deposits and negative withdrawals.
-        No thousands separators.
-        Maximum 2,000 rows.
-      </p>
-
-      <p>
-        Only upload the three columns.
-        The server compares them with
-        the journal. Saving retains a
-        summary and fingerprints.
-        No journal changes.
+        One month and one Bank account.
+        PDFs stay in the browser.
+        Only reviewed rows and balances are
+        sent for matching.
+        Saving keeps a summary and fingerprints.
       </p>
 
       <form
@@ -269,92 +314,183 @@ function Bank({
             );
           }
         }}
-        onChange={reset}
       >
         <fieldset
           disabled={busy}
-          className="
-            grid
-            gap-4
-            sm:grid-cols-2
-          "
+          className="space-y-4"
         >
-          <label>
-            Statement month
+          <div
+            className="
+              grid
+              gap-3
+              sm:grid-cols-2
+            "
+            onChange={reset}
+          >
+            <label>
+              Month
 
-            <input
-              name="month"
-              type="month"
-              className={box}
-            />
-          </label>
+              <input
+                name="month"
+                type="month"
+                className={box}
+              />
+            </label>
 
-          <label>
-            CSV file
+            <label>
+              Statement
 
-            <input
-              name="csv"
-              type="file"
-              accept=".csv"
-              className={box}
-            />
-          </label>
+              <input
+                name="file"
+                type="file"
+                accept=".csv,.pdf"
+                className={box}
+                onChange={() => {
+                  edit("");
 
-          <label>
-            Opening balance
+                  skip([]);
+                }}
+              />
+            </label>
 
-            <input
-              name="opening"
-              className={box}
-            />
-          </label>
+            <label>
+              Opening balance
 
-          <label>
-            Closing balance
+              <input
+                name="opening"
+                className={box}
+              />
+            </label>
 
-            <input
-              name="closing"
-              className={box}
-            />
-          </label>
+            <label>
+              Closing balance
 
-          <button value="preview">
-            Compare statement
-          </button>
+              <input
+                name="closing"
+                className={box}
+              />
+            </label>
 
-          <button value="history">
+            <label>
+              <input
+                type="checkbox"
+                name="balance"
+                onChange={() => {
+                  edit("");
+
+                  skip([]);
+                }}
+              />
+
+              {" "}PDF has a running balance
+              after each amount
+            </label>
+
+            <button value="read">
+              Read file locally
+            </button>
+          </div>
+
+          {csv && (
+            <>
+              <p>
+                Check every row against your
+                statement. Add omitted transactions.
+                Use date,reference,amount with
+                YYYY-MM-DD and signed decimal rand.
+                Withdrawals must be negative.
+                No quotes or commas within fields.
+              </p>
+
+              <details>
+                <summary>
+                  {skipped.length} PDF lines excluded
+                  {" · "}
+                  inspect before confirming
+                </summary>
+
+                <pre
+                  className="
+                    max-h-60
+                    overflow-auto
+                    whitespace-pre-wrap
+                  "
+                >
+                  {skipped.join("\n")}
+                </pre>
+              </details>
+
+              <textarea
+                aria-label="Review transactions"
+                className={box}
+                rows={10}
+                value={csv}
+                onChange={e => {
+                  reset();
+
+                  edit(e.target.value);
+                }}
+              />
+
+              <label>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={e =>
+                    check(e.target.checked)
+                  }
+                />
+
+                {" "}I verified dates, references,
+                signs, amounts and completeness.
+              </label>
+
+              <button
+                className="block"
+                value="preview"
+                disabled={!checked}
+              >
+                Compare statement
+              </button>
+
+              {token && (
+                <button
+                  value="save"
+                  disabled={!checked}
+                >
+                  Save review summary
+                </button>
+              )}
+            </>
+          )}
+
+          <button
+            className="block"
+            value="history"
+          >
             Latest 30 reviews
           </button>
-
-          {token && (
-            <button value="save">
-              Save review summary
-            </button>
-          )}
         </fieldset>
       </form>
 
       <p role="status">
-        {busy
-          ? "Checking…"
-          : msg}
+        {busy ? "Checking…" : msg}
       </p>
 
       {r && (
         <>
           <h3>
             {r.balanced
-              ? "All rows and balances match"
+              ? "All submitted rows and balances match"
               : "Review required"}
           </h3>
 
           <p>
-            Statement opening{" "}
+            Opening{" "}
             {money(r.totals.opening)}
 
-            {" · "}
+            {" · Book "}
 
-            Book opening{" "}
             {money(r.totals.bookOpen)}
 
             {" · Difference "}
@@ -366,12 +502,11 @@ function Bank({
             Calculated close{" "}
             {money(r.totals.calculated)}
 
-            {" · "}
+            {" · Statement "}
 
-            Statement close{" "}
             {money(r.totals.closing)}
 
-            {" · Statement discrepancy "}
+            {" · Discrepancy "}
 
             {money(r.totals.statementGap)}
           </p>
@@ -380,20 +515,18 @@ function Bank({
             Book close{" "}
             {money(r.totals.bookClose)}
 
-            {" · Statement less book "}
+            {" · Closing gap "}
 
             {money(r.totals.closingGap)}
           </p>
 
           <p>
-            {r.issues} statement rows
-            to review
+            {r.issues} statement issues
 
             {" · "}
 
             {r.outstanding.length}
-            {" "}unmatched or ambiguous
-            book rows
+            {" "}unmatched or ambiguous book rows
           </p>
 
           <div
@@ -405,12 +538,12 @@ function Bank({
             {r.checks.map(
               (x, i) => (
                 <p
+                  key={i}
                   className="
                     break-all
                     border-b
                     py-2
                   "
-                  key={i}
                 >
                   {x.date}
 
