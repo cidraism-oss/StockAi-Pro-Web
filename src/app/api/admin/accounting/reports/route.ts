@@ -3,29 +3,27 @@ import {
 } from "../../../../../lib/identity";
 
 import {
-  reports
-} from "../../../../../lib/financialReports";
-
-import type {
-  Entry
-} from "../../../../../lib/finance";
+  summary,
+  ledger
+} from "../../../../../lib/reportStore";
 
 export const runtime = "nodejs";
 
-function send(
+const send = (
   data: unknown,
   status = 200
-) {
-  return Response.json(data, {
+) =>
+  Response.json(data, {
     status,
 
     headers: {
       "Cache-Control": "private, no-store"
     }
   });
-}
 
-export async function GET(req: Request) {
+export async function GET(
+  req: Request
+) {
   try {
     const user = await identity(req);
 
@@ -45,60 +43,51 @@ export async function GET(req: Request) {
       req.url
     ).searchParams;
 
-    const month = q.get("month") ?? "";
+    const month =
+      q.get("month") ?? "";
 
     const start = Number(
       q.get("start")
     );
 
     if (
-      !/^20\d\d-(0[1-9]|1[012])$/.test(month) ||
+      !/^20\d\d-(0[1-9]|1[012])$/.test(
+        month
+      ) ||
       !Number.isInteger(start) ||
       start < 1 ||
       start > 12
     ) {
       return send(
         {
-          error: "Check both period fields"
+          error:
+            "Check both period fields"
         },
         400
       );
     }
 
-    const snap = await user.db
-      .doc("financeBooks/stockai")
-      .collection("journal")
-      .select(
-        "ref",
-        "date",
-        "debit",
-        "credit",
-        "cents"
-      )
-      .limit(10001)
-      .get();
+    const book = user.db.doc(
+      "financeBooks/stockai"
+    );
 
-    if (snap.size > 10000) {
+    if (q.has("at")) {
       return send(
-        {
-          error:
-            "Over 10,000 entries. Aggregate before reporting."
-        },
-        409
+        await ledger(
+          book,
+
+          month,
+
+          q.get("at")!,
+
+          q.get("after") ?? ""
+        )
       );
     }
 
-    const rows = snap.docs.map(d => {
-      if (d.id !== d.get("ref")) {
-        throw Error("Reference mismatch");
-      }
-
-      return d.data() as Entry;
-    });
-
     return send(
-      reports(
-        rows,
+      await summary(
+        book,
         month,
         start
       )
@@ -107,7 +96,7 @@ export async function GET(req: Request) {
     return send(
       {
         error:
-          "Could not verify the complete journal. Check Firebase and records."
+          "Report unavailable. Refresh and check journal, cache and Firebase."
       },
       503
     );
