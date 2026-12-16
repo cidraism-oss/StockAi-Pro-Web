@@ -1,0 +1,82 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.js
+.pnp.cjs
+
+# Next.js
+/.next/
+/out/
+/build/
+/dist/
+next-env.d.ts
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel
+
+# Firebase local development
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+database-debug.log
+
+# Private credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+serviceAccountKey.json
+service-account.json
+firebase-adminsdk*.json
+*firebase-adminsdk*.json
+credentials.json
+secrets.json
+
+# TypeScript
+*.tsbuildinfo
+
+# Testing
+/coverage/
+/test-results/
+/playwright-report/
+
+# Debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
+
+# System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Temporary files
+.tmp/
+temp/
+tmp/
+.cache/
+
+# Generated archives
+*.zip
+*.tar.gz
+
+# Local backups
+*.bak
+*.backup
