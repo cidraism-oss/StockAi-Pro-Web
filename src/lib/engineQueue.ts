@@ -1,12 +1,20 @@
 import "server-only";
 
 import {
-  randomUUID
+  randomUUID,
+  createHash
 } from "node:crypto";
 
 import type {
   Firestore
 } from "firebase-admin/firestore";
+
+import {
+  normalise,
+  safeId,
+  environment,
+  type Feature
+} from "./projectFinance";
 
 export const engines = [
   "core",
@@ -46,9 +54,22 @@ export type Job = {
   retryable: boolean;
 };
 
+type Approval = {
+  owner: string;
+
+  project: string;
+
+  version: number;
+
+  mode: "live" | "test";
+
+  selected: Feature[];
+};
+
 export const validId = (
   id: string
 ) =>
+  typeof id === "string" &&
   /^[A-Za-z0-9-]{1,100}$/.test(id);
 
 export function enabled(
@@ -61,13 +82,18 @@ export function enabled(
   );
 }
 
-// Trusted workers only.
-// The ID refers to an authorised build request.
+// Trusted service only.
+// Supply the authorised scope from
+// the approved build.
 
 export async function enqueue(
   db: Firestore,
+
   id: string,
-  engine: Job["engine"]
+
+  engine: Job["engine"],
+
+  approval?: Approval
 ) {
   if (
     !validId(id) ||
@@ -76,32 +102,181 @@ export async function enqueue(
     throw Error("Invalid build");
   }
 
-  await db
+  const ref = db
     .collection("coreBuildJobs")
-    .doc(id)
-    .create({
-      engine,
+    .doc(id);
 
-      status: "queued",
+  const job: Job = {
+    engine,
 
-      progress: 0,
+    status: "queued",
 
-      stage: "Waiting",
+    progress: 0,
 
-      attempts: 0,
+    stage: "Waiting",
 
-      tokens: 0,
+    attempts: 0,
 
-      costCents: 0,
+    tokens: 0,
 
-      updated: Date.now(),
+    costCents: 0,
 
-      retryable: false
-    });
+    updated: Date.now(),
+
+    retryable: false
+  };
+
+  if (approval === undefined) {
+    await ref.create(job);
+
+    return;
+  }
+
+  const {
+    owner,
+    project,
+    version,
+    mode
+  } = approval;
+
+  const selected = normalise(
+    approval.selected
+  );
+
+  if (
+    !safeId(owner) ||
+    !safeId(project) ||
+    !Number.isSafeInteger(version) ||
+    version < 1 ||
+    !selected.length ||
+    ![
+      "test",
+      "live"
+    ].includes(mode)
+  ) {
+    throw Error(
+      "Invalid approved scope"
+    );
+  }
+
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify([
+        owner,
+        project,
+        mode
+      ])
+    )
+    .digest("hex");
+
+  const book = db
+    .collection("customerFinanceBooks")
+    .doc(key);
+
+  await db.runTransaction(
+    async tx => {
+      const customer = db
+        .collection("customers")
+        .doc(owner);
+
+      const [
+        profile,
+        user,
+        p,
+        plan,
+        existing
+      ] = await tx.getAll(
+        customer,
+
+        db
+          .collection("users")
+          .doc(owner),
+
+        db
+          .collection("appBuilderPurchases")
+          .doc(project),
+
+        customer
+          .collection("financePlans")
+          .doc(project),
+
+        book
+      );
+
+      if (
+        !profile.exists ||
+        user.get("role") !== "customer" ||
+        !p.exists ||
+        p.get("ownerUid") !== owner ||
+        environment(
+          p.get("mode"),
+          p.get("status")
+        ) !== mode ||
+        !plan.exists ||
+        plan.get("by") !== owner ||
+        plan.get("version") !== version ||
+        plan.get("mode") !== mode ||
+        JSON.stringify(
+          plan.get("selected")
+        ) !== JSON.stringify(selected)
+      ) {
+        throw Error(
+          "Project or approved scope changed"
+        );
+      }
+
+      if (existing.exists) {
+        if (
+          existing.get("owner") !== owner ||
+          existing.get("project") !== project ||
+          existing.get("mode") !== mode
+        ) {
+          throw Error(
+            "Book mismatch"
+          );
+        }
+      } else {
+        tx.create(book, {
+          owner,
+
+          project,
+
+          mode,
+
+          created: Date.now()
+        });
+      }
+
+      tx.create(ref, {
+        ...job,
+
+        finance: {
+          owner,
+
+          project,
+
+          mode,
+
+          version,
+
+          selected,
+
+          book: key,
+
+          currency: "ZAR",
+
+          assistant: true,
+
+          voice: true
+        }
+      });
+    }
+  );
 }
 
 export async function claim(
   db: Firestore,
+
   id: string
 ) {
   if (!validId(id)) {
@@ -119,6 +294,7 @@ export async function claim(
           db.doc(
             "settings/coreEngines"
           ),
+
           ref
         );
 
@@ -126,8 +302,7 @@ export async function claim(
         job.get("engine");
 
       if (
-        job.get("status") !==
-          "queued" ||
+        job.get("status") !== "queued" ||
         !engines
           .slice(1)
           .includes(engine) ||
@@ -161,8 +336,81 @@ export async function claim(
   );
 }
 
-// Usage totals are cumulative across
-// all attempts for this build.
+// Called by the authorised worker
+// before generating financial features.
+
+export async function financialScope(
+  db: Firestore,
+
+  id: string,
+
+  token: string
+) {
+  if (!validId(id) || !token) {
+    throw Error("Invalid worker");
+  }
+
+  return db.runTransaction(
+    async tx => {
+      const job = await tx.get(
+        db
+          .collection("coreBuildJobs")
+          .doc(id)
+      );
+
+      if (
+        job.get("status") !== "running" ||
+        job.get("token") !== token
+      ) {
+        throw Error(
+          "Stale worker"
+        );
+      }
+
+      const scope = job.get("finance");
+
+      if (!scope) {
+        return null;
+      }
+
+      const [p, book] = await tx.getAll(
+        db
+          .collection("appBuilderPurchases")
+          .doc(scope.project),
+
+        db
+          .collection("customerFinanceBooks")
+          .doc(scope.book)
+      );
+
+      if (
+        p.get("ownerUid") !== scope.owner ||
+        book.get("owner") !== scope.owner ||
+        book.get("project") !== scope.project ||
+        book.get("mode") !== scope.mode ||
+        environment(
+          p.get("mode"),
+          p.get("status")
+        ) !== scope.mode
+      ) {
+        throw Error(
+          "Ownership changed"
+        );
+      }
+
+      return {
+        ...scope,
+
+        selected: normalise(
+          scope.selected
+        )
+      };
+    }
+  );
+}
+
+// Usage totals remain cumulative
+// across all attempts for a build.
 
 export async function report(
   db: Firestore,
@@ -234,14 +482,11 @@ export async function report(
       const job = await tx.get(ref);
 
       if (
-        job.get("status") !==
-          "running" ||
+        job.get("status") !== "running" ||
         job.get("token") !== token ||
         tokens < job.get("tokens") ||
-        costCents <
-          job.get("costCents") ||
-        progress <
-          job.get("progress")
+        costCents < job.get("costCents") ||
+        progress < job.get("progress")
       ) {
         throw Error(
           "Stale report"
