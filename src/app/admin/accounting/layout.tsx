@@ -12,6 +12,7 @@ export default function FinanceLayout({
           mx-auto
           flex
           max-w-5xl
+          flex-wrap
           gap-6
           px-6
           text-cyan-200
@@ -24,6 +25,10 @@ export default function FinanceLayout({
 
         <Link href="/admin/accounting/intelligence">
           Financial intelligence
+        </Link>
+
+        <Link href="/admin/accounting/payroll">
+          Staff and payslips
         </Link>
       </nav>
 
