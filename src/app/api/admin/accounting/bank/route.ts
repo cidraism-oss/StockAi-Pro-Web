@@ -1,4 +1,8 @@
 import {
+  AggregateField
+} from "firebase-admin/firestore";
+
+import {
   createHash
 } from "node:crypto";
 
@@ -143,12 +147,38 @@ export async function POST(
       closing,
 
       bank
-        .map(r => JSON.stringify(r))
+        .map(
+          r => JSON.stringify(r)
+        )
         .sort()
     ]);
 
-    const snap = await book
-      .collection("journal")
+    const journal = book.collection(
+      "journal"
+    );
+
+    const before = (side: string) =>
+      journal
+        .where(
+          side,
+          "==",
+          "Bank"
+        )
+        .where(
+          "date",
+          "<",
+          month + "-01"
+        )
+        .aggregate({
+          sum: AggregateField.sum("cents")
+        });
+
+    const current = journal
+      .where(
+        "date",
+        ">=",
+        month + "-01"
+      )
       .where(
         "date",
         "<=",
@@ -162,119 +192,174 @@ export async function POST(
         "cents",
         "receipt"
       )
-      .limit(10001)
-      .get();
+      .limit(10001);
 
-    if (snap.size > 10000) {
-      return send(
-        {
-          error:
-            "Journal exceeds 10,000 rows. Review stopped."
-        },
-        409
-      );
-    }
+    const result =
+      await user.db.runTransaction(
+        async tx => {
+          const dr = (
+            await tx.get(
+              before("debit")
+            )
+          ).data().sum;
 
-    const lines = snap.docs.map(d => {
-      const r = d.data();
+          const cr = (
+            await tx.get(
+              before("credit")
+            )
+          ).data().sum;
 
-      if (d.id !== r.ref) {
-        throw Error(
-          "Reference mismatch"
-        );
-      }
+          const base = dr - cr;
 
-      return r as Line;
-    });
+          if (
+            ![
+              dr,
+              cr,
+              base
+            ].every(Number.isSafeInteger)
+          ) {
+            throw Error(
+              "Balance range"
+            );
+          }
 
-    const review = reconcile(
-      month,
-      opening,
-      closing,
-      bank,
-      lines
-    );
+          const snap = await tx.get(
+            current
+          );
 
-    const token = hash([
-      statementId,
-      review
-    ]);
+          if (snap.size > 10000) {
+            return {
+              error:
+                "Over 10,000 journal lines in this month"
+            };
+          }
 
-    const doc = history.doc(token);
+          const lines = snap.docs.map(
+            d => {
+              const r = d.data();
 
-    let saved = false;
+              if (d.id !== r.ref) {
+                throw Error(
+                  "Reference mismatch"
+                );
+              }
 
-    let repeat = false;
+              return r as Line;
+            }
+          );
 
-    if (action === "save") {
-      if (data.token !== token) {
-        return send(
-          {
-            error:
-              "Data changed. Preview again."
-          },
-          409
-        );
-      }
+          const review = reconcile(
+            month,
+            opening,
+            closing,
+            bank,
+            lines
+          );
 
-      repeat =
-        await user.db.runTransaction(
-          async tx => {
-            if (
-              (await tx.get(doc)).exists
-            ) {
-              return true;
+          const t = review.totals;
+
+          t.bookOpen = base;
+
+          t.bookClose += base;
+
+          t.openingGap =
+            opening - base;
+
+          t.closingGap =
+            closing - t.bookClose;
+
+          if (
+            !Object.values(t).every(
+              Number.isSafeInteger
+            )
+          ) {
+            throw Error(
+              "Balance range"
+            );
+          }
+
+          review.balanced =
+            bank.length > 0 &&
+            !review.issues &&
+            !review.outstanding.length &&
+            !t.openingGap &&
+            !t.statementGap &&
+            !t.closingGap;
+
+          const token = hash([
+            statementId,
+            review
+          ]);
+
+          const doc = history.doc(
+            token
+          );
+
+          const saved =
+            action === "save";
+
+          let repeat = false;
+
+          if (saved) {
+            if (data.token !== token) {
+              return {
+                error:
+                  "Data changed. Preview again."
+              };
             }
 
-            tx.create(doc, {
-              at: Date.now(),
+            repeat = (
+              await tx.get(doc)
+            ).exists;
 
-              by: user.uid,
+            if (!repeat) {
+              tx.create(doc, {
+                at: Date.now(),
 
-              month,
+                by: user.uid,
 
-              statementId,
+                month,
 
-              balanced:
-                review.balanced,
+                statementId,
 
-              issues:
-                review.issues,
+                balanced:
+                  review.balanced,
 
-              unmatched:
-                review.outstanding.length,
+                issues:
+                  review.issues,
 
-              rows:
-                bank.length,
+                unmatched:
+                  review.outstanding.length,
 
-              totals:
-                review.totals,
+                rows:
+                  bank.length,
 
-              asOf:
-                snap.readTime.toMillis()
-            });
+                totals: t,
 
-            return false;
+                asOf:
+                  snap.readTime.toMillis()
+              });
+            }
           }
-        );
 
-      saved = true;
-    }
+          return {
+            review,
+            token,
+            saved,
+            repeat
+          };
+        }
+      );
 
-    return send({
-      review,
-
-      token,
-
-      saved,
-
-      repeat
-    });
+    return send(
+      result,
+      "error" in result ? 409 : 200
+    );
   } catch {
     return send(
       {
         error:
-          "Check journal integrity and Firebase access."
+          "Check Firebase, bank indexes and journal integrity."
       },
       503
     );
