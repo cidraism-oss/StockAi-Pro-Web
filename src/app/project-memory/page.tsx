@@ -1,5 +1,7 @@
 "use client";
 
+import CoreVoice from "@/components/CoreVoice";
+
 import Link from "next/link";
 
 import {
@@ -41,9 +43,11 @@ async function request(
 
     headers: {
       Authorization:
-        "Bearer " + await user.getIdToken(),
+        "Bearer " +
+        await user.getIdToken(),
 
-      "Content-Type": "application/json"
+      "Content-Type":
+        "application/json"
     },
 
     body:
@@ -71,6 +75,11 @@ function History({
   user: User;
   project: Project;
 }) {
+  const [
+    listening,
+    setListening
+  ] = useState(false);
+
   const [rows, setRows] =
     useState<Row[]>([]);
 
@@ -108,6 +117,7 @@ function History({
     save = false
   ) {
     setBusy(true);
+
     setNotice("");
 
     let saved = false;
@@ -132,6 +142,7 @@ function History({
         saved = true;
 
         setText("");
+
         setKey("");
       }
 
@@ -142,7 +153,10 @@ function History({
 
       setRows(old =>
         before
-          ? [...old, ...page.rows]
+          ? [
+              ...old,
+              ...page.rows
+            ]
           : page.rows
       );
 
@@ -173,10 +187,11 @@ function History({
   return (
     <section className="space-y-4">
       <p>
-        Notes stay in this project’s history.
-        They do not change an approved quote
-        or trigger a build. Leave out passwords,
-        keys and private financial details.
+        Notes stay in this project’s
+        history. They do not change an
+        approved quote or trigger a build.
+        Leave out passwords, keys and
+        private financial details.
       </p>
 
       <form
@@ -184,7 +199,12 @@ function History({
         onSubmit={e => {
           e.preventDefault();
 
-          if (!busy && text.trim()) {
+          if (
+            !busy &&
+            !listening &&
+            text.trim() &&
+            text.length <= 2000
+          ) {
             void load(0, true);
           }
         }}
@@ -192,10 +212,13 @@ function History({
         <select
           aria-label="Category"
           className="rounded bg-slate-900 p-3"
-          disabled={busy}
+          disabled={
+            busy || listening
+          }
           value={kind}
           onChange={e => {
             setKind(e.target.value);
+
             setKey("");
           }}
         >
@@ -212,24 +235,58 @@ function History({
           ))}
         </select>
 
+        {!busy && (
+          <CoreVoice
+            draft={text}
+            reply={
+              rows.find(
+                r => r.kind === "CORE"
+              )?.text
+            }
+            listening={listening}
+            setListening={setListening}
+            append={words => {
+              setText(old =>
+                old
+                  ? old + " " + words
+                  : words
+              );
+
+              setKey("");
+            }}
+          />
+        )}
+
         <textarea
           aria-label="Project note"
-          disabled={busy}
+          disabled={
+            busy || listening
+          }
           value={text}
           className="block w-full rounded border border-cyan-900 bg-slate-950 p-4"
           rows={4}
-          maxLength={2000}
           placeholder="What should CORE remember?"
           onChange={e => {
             setText(e.target.value);
+
             setKey("");
           }}
         />
 
+        <p>
+          {text.length}/2000
+          {" "}
+          {text.length > 2000 &&
+            "Shorten the draft to save."}
+        </p>
+
         <button
           className="rounded bg-cyan-300 px-5 py-2 text-black disabled:opacity-50"
           disabled={
-            busy || !text.trim()
+            busy ||
+            listening ||
+            !text.trim() ||
+            text.length > 2000
           }
         >
           Save note
@@ -238,21 +295,29 @@ function History({
         <button
           type="button"
           className="ml-5 underline"
-          disabled={busy}
-          onClick={() => void load()}
+          disabled={
+            busy || listening
+          }
+          onClick={() =>
+            void load()
+          }
         >
           Refresh history
         </button>
       </form>
 
       <p role="status">
-        {busy ? "Working…" : notice}
+        {busy
+          ? "Working…"
+          : notice}
       </p>
 
       {!busy &&
         !notice &&
         !rows.length && (
-          <p>No entries yet.</p>
+          <p>
+            No entries yet.
+          </p>
         )}
 
       {rows.map(row => (
@@ -276,8 +341,12 @@ function History({
 
       {!!next && (
         <button
-          disabled={busy}
-          onClick={() => void load(next)}
+          disabled={
+            busy || listening
+          }
+          onClick={() =>
+            void load(next)
+          }
         >
           Show older entries
         </button>
