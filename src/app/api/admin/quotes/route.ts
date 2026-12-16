@@ -8,32 +8,35 @@ import {
   type Quote
 } from "../../../../lib/quotes";
 
-function reply(
-  data: unknown,
+import {
+  prepareDemo,
+  type RequestScope
+} from "../../../../lib/coreDispatch";
+
+const reply = (
+  body: unknown,
   status = 200
-) {
-  return Response.json(data, {
+) =>
+  Response.json(body, {
     status,
 
     headers: {
-      "Cache-Control":
-        "private, no-store"
+      "Cache-Control": "private, no-store"
     }
   });
-}
 
 async function handle(req: Request) {
   try {
     const admin = await identity(req);
 
-    if (
-      !admin ||
-      admin.role !== "admin"
-    ) {
+    if (admin?.role !== "admin") {
       return reply({}, 403);
     }
 
-    const { db, uid } = admin;
+    const {
+      db,
+      uid
+    } = admin;
 
     const settings = db.doc(
       "settings/coreQuotes"
@@ -43,32 +46,32 @@ async function handle(req: Request) {
       "coreQuotes"
     );
 
+    const valid = (
+      x: unknown
+    ): x is string =>
+      typeof x === "string" &&
+      /^[a-zA-Z0-9-]{1,100}$/.test(x);
+
     if (req.method === "GET") {
       const url = new URL(req.url);
 
-      const history =
-        url.searchParams.has("history");
-
-      let query = history
-        ? quotes.orderBy(
-            "created",
-            "desc"
-          )
-        : quotes.where(
-            "status",
-            "==",
-            "pending"
-          );
+      let query =
+        url.searchParams.has("history")
+          ? quotes.orderBy(
+              "created",
+              "desc"
+            )
+          : quotes.where(
+              "status",
+              "==",
+              "pending"
+            );
 
       const after =
         url.searchParams.get("after");
 
       if (after) {
-        if (
-          !/^[a-zA-Z0-9-]{1,100}$/.test(
-            after
-          )
-        ) {
+        if (!valid(after)) {
           return reply({}, 400);
         }
 
@@ -80,24 +83,31 @@ async function handle(req: Request) {
           return reply({}, 409);
         }
 
-        query = query.startAfter(cursor);
+        query = query.startAfter(
+          cursor
+        );
       }
 
-      const [config, page] =
-        await Promise.all([
-          settings.get(),
-          query.limit(11).get()
-        ]);
+      const [
+        config,
+        page
+      ] = await Promise.all([
+        settings.get(),
+
+        query.limit(11).get()
+      ]);
 
       return reply({
-        threshold: config.exists
-          ? config.get("threshold")
-          : 1000000,
+        threshold:
+          config.exists
+            ? config.get("threshold")
+            : 1000000,
 
         items: page.docs
           .slice(0, 10)
           .map(d => ({
             ...d.data(),
+
             id: d.id
           })),
 
@@ -105,13 +115,19 @@ async function handle(req: Request) {
       });
     }
 
+    if (
+      uid !== process.env.STOCKAI_OWNER_UID
+    ) {
+      return reply({}, 403);
+    }
+
     const b = await req
       .json()
       .catch(() => null);
 
     if (
-      !b ||
-      typeof b.note !== "string" ||
+      typeof b?.note !== "string" ||
+      !b.note.trim() ||
       b.note.length > 2000
     ) {
       return reply({}, 400);
@@ -121,7 +137,7 @@ async function handle(req: Request) {
       .collection("coreQuoteAudit")
       .doc();
 
-    const result =
+    const code =
       await db.runTransaction(
         async tx => {
           const actor = uid;
@@ -130,34 +146,30 @@ async function handle(req: Request) {
 
           const note = b.note.trim();
 
-          if (
-            b.action === "threshold"
-          ) {
-            if (
-              !cents(b.value) ||
-              !note
-            ) {
+          if (b.action === "threshold") {
+            if (!cents(b.value)) {
               return 400;
             }
 
             const config =
               await tx.get(settings);
 
-            const before = config.exists
-              ? config.get("threshold")
-              : 1000000;
+            const before =
+              config.exists
+                ? config.get("threshold")
+                : 1000000;
 
-            if (
-              b.before !== before
-            ) {
+            if (b.before !== before) {
               return 409;
             }
 
             tx.set(
               settings,
+
               {
                 threshold: b.value
               },
+
               {
                 merge: true
               }
@@ -165,10 +177,15 @@ async function handle(req: Request) {
 
             tx.create(audit, {
               actor,
+
               at,
+
               note,
+
               before,
+
               after: b.value,
+
               action: "threshold"
             });
 
@@ -176,26 +193,35 @@ async function handle(req: Request) {
           }
 
           if (
+            !valid(b.id) ||
             ![
               "approved",
               "rejected",
               "recalculate",
               "clarify"
-            ].includes(b.action) ||
-            typeof b.id !== "string" ||
-            !/^[a-zA-Z0-9-]{1,100}$/.test(
-              b.id
-            ) ||
-            !note
+            ].includes(b.action)
           ) {
             return 400;
           }
 
-          const ref = quotes.doc(b.id);
+          const ref = quotes.doc(
+            b.id
+          );
 
-          const q = (
-            await tx.get(ref)
-          ).data() as Quote | undefined;
+          const [
+            saved,
+            link
+          ] = await tx.getAll(
+            ref,
+
+            db
+              .collection("coreDemoRequests")
+              .doc(b.id)
+          );
+
+          const q = saved.data() as
+            | Quote
+            | undefined;
 
           if (
             !q ||
@@ -215,30 +241,71 @@ async function handle(req: Request) {
             return 400;
           }
 
-          const subtotal = total(
-            b.prices
-          );
-
           const decision = {
             actor,
+
             at,
+
             note,
+
             prices: b.prices,
-            subtotal,
+
+            subtotal: total(
+              b.prices
+            ),
+
             total: b.total,
+
             monthly: b.monthly
           };
 
-          tx.update(ref, {
-            status: b.action,
-            decision
-          });
+          if (
+            b.action === "approved" &&
+            link.exists
+          ) {
+            const dispatch =
+              await prepareDemo(
+                db,
 
-          tx.create(audit, {
-            id: b.id,
-            action: b.action,
-            ...decision
-          });
+                tx,
+
+                b.id,
+
+                {
+                  ...q,
+
+                  status: "approved",
+
+                  decision
+                },
+
+                link.data() as RequestScope
+              );
+
+            dispatch();
+          }
+
+          tx.update(
+            ref,
+
+            {
+              status: b.action,
+
+              decision
+            }
+          );
+
+          tx.create(
+            audit,
+
+            {
+              id: b.id,
+
+              action: b.action,
+
+              ...decision
+            }
+          );
 
           return 200;
         }
@@ -246,12 +313,19 @@ async function handle(req: Request) {
 
     return reply(
       {
-        ok: result === 200
+        ok: code === 200
       },
-      result
+
+      code
     );
   } catch {
-    return reply({}, 503);
+    return reply(
+      {
+        error:
+          "Check project, scope and quote status before retrying."
+      },
+      503
+    );
   }
 }
 
