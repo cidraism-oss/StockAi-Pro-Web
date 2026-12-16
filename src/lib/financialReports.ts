@@ -4,16 +4,144 @@ import {
   type Entry
 } from "./finance";
 
-type Account = keyof typeof chart;
+type A = keyof typeof chart;
 
-type Row = (string | number)[];
+type Table = (string | number)[][];
 
-const accounts = Object.keys(
-  chart
-) as Account[];
+export type Day = {
+  count: number;
+  dr: number[];
+  cr: number[];
+};
+
+export type Days = Record<string, Day>;
+
+const keys = Object.keys(chart) as A[];
+
+export const schema = JSON.stringify(chart);
+
+function safe(n: number) {
+  if (!Number.isSafeInteger(n)) {
+    throw Error("Invalid financial total");
+  }
+
+  return n;
+}
+
+function empty(): Day {
+  return {
+    count: 0,
+
+    dr: keys.map(() => 0),
+
+    cr: keys.map(() => 0)
+  };
+}
+
+export function add(
+  days: Days,
+  e: Entry
+) {
+  if (!valid(e)) {
+    throw Error("Invalid entry");
+  }
+
+  const d = days[e.date] ??= empty();
+
+  d.count++;
+
+  d.dr[keys.indexOf(e.debit)] += e.cents;
+
+  d.cr[keys.indexOf(e.credit)] += e.cents;
+}
+
+function merge(
+  target: Day,
+  d: Day
+) {
+  if (
+    d.dr.length !== keys.length ||
+    d.cr.length !== keys.length ||
+    !Number.isSafeInteger(d.count) ||
+    d.count < 0
+  ) {
+    throw Error("Invalid summary");
+  }
+
+  target.count = safe(
+    target.count + d.count
+  );
+
+  for (
+    const side of ["dr", "cr"] as const
+  ) {
+    keys.forEach((_, i) => {
+      if (safe(d[side][i]) < 0) {
+        throw Error("Negative side");
+      }
+
+      target[side][i] = safe(
+        target[side][i] + d[side][i]
+      );
+    });
+  }
+}
+
+function sum(ns: number[]) {
+  return ns.reduce(
+    (a, b) => safe(a + b),
+    0
+  );
+}
+
+function totals(d: Day) {
+  const dr = (a: A) =>
+    d.dr[keys.indexOf(a)];
+
+  const cr = (a: A) =>
+    d.cr[keys.indexOf(a)];
+
+  const net = (a: A) =>
+    safe(dr(a) - cr(a));
+
+  const group = (kind: string) =>
+    sum(
+      keys
+        .filter(a => chart[a] === kind)
+        .map(net)
+    );
+
+  if (sum(d.dr) !== sum(d.cr)) {
+    throw Error("Unbalanced summary");
+  }
+
+  const revenue = -group("income");
+
+  const costs = group("expense");
+
+  return {
+    dr,
+
+    cr,
+
+    net,
+
+    revenue,
+
+    costs,
+
+    result: safe(revenue - costs),
+
+    assets: group("asset"),
+
+    liabilities: -group("liability"),
+
+    capital: -group("equity")
+  };
+}
 
 export function reports(
-  entries: Entry[],
+  days: Days,
   month: string,
   start: number
 ) {
@@ -21,10 +149,9 @@ export function reports(
     !/^20\d\d-(0[1-9]|1[012])$/.test(month) ||
     !Number.isInteger(start) ||
     start < 1 ||
-    start > 12 ||
-    entries.length > 10000
+    start > 12
   ) {
-    throw Error("Invalid period or size");
+    throw Error("Invalid period");
   }
 
   const [year, m] = month
@@ -42,85 +169,100 @@ export function reports(
     .toISOString()
     .slice(0, 7);
 
-  const seen = new Set<string>();
+  const all = empty();
 
-  for (const e of entries) {
-    if (!valid(e) || seen.has(e.ref)) {
-      throw Error("Invalid journal");
+  const ytd = empty();
+
+  const current = empty();
+
+  const prior = empty();
+
+  const daily: Table = [
+    [
+      "Date",
+      "Revenue",
+      "Expenses",
+      "Result",
+      "Bank movement"
+    ]
+  ];
+
+  const months = new Map<
+    string,
+    Day
+  >();
+
+  for (
+    const date of Object.keys(days).sort()
+  ) {
+    if (
+      !/^20\d\d-\d\d-\d\d$/.test(date) ||
+      new Date(date)
+        .toISOString()
+        .slice(0, 10) !== date
+    ) {
+      throw Error("Bad date");
     }
 
-    seen.add(e.ref);
+    const k = date.slice(0, 7);
+
+    if (k > month) {
+      continue;
+    }
+
+    const d = days[date];
+
+    merge(all, d);
+
+    const t = totals(d);
+
+    if (k >= fy) {
+      merge(ytd, d);
+
+      if (!months.has(k)) {
+        months.set(k, empty());
+      }
+
+      merge(months.get(k)!, d);
+    }
+
+    if (k === previous) {
+      merge(prior, d);
+    }
+
+    if (k === month) {
+      merge(current, d);
+
+      daily.push([
+        date,
+        t.revenue,
+        t.costs,
+        t.result,
+        t.net("Bank")
+      ]);
+    }
   }
 
-  const all = entries
-    .filter(
-      e => e.date.slice(0, 7) <= month
-    )
-    .sort(
-      (a, b) =>
-        a.date.localeCompare(b.date) ||
-        a.ref.localeCompare(b.ref)
-    );
+  const monthly: Table = [
+    [
+      "Month",
+      "Revenue",
+      "Expenses",
+      "Result",
+      "Bank movement"
+    ]
+  ];
 
-  const current = all.filter(
-    e => e.date.startsWith(month)
-  );
+  for (const [k, d] of months) {
+    const t = totals(d);
 
-  const prior = all.filter(
-    e => e.date.startsWith(previous)
-  );
-
-  const ytd = all.filter(
-    e => e.date >= fy
-  );
-
-  function totals(rows: Entry[]) {
-    const dr = (a: Account) =>
-      rows.reduce(
-        (n, e) =>
-          n +
-          (e.debit === a ? e.cents : 0),
-        0
-      );
-
-    const cr = (a: Account) =>
-      rows.reduce(
-        (n, e) =>
-          n +
-          (e.credit === a ? e.cents : 0),
-        0
-      );
-
-    const net = (a: Account) =>
-      dr(a) - cr(a);
-
-    const group = (kind: string) =>
-      accounts.reduce(
-        (n, a) =>
-          n +
-          (
-            chart[a] === kind
-              ? net(a)
-              : 0
-          ),
-        0
-      );
-
-    const revenue = -group("income");
-
-    const costs = group("expense");
-
-    return {
-      dr,
-      cr,
-      net,
-      revenue,
-      costs,
-      result: revenue - costs,
-      assets: group("asset"),
-      liabilities: -group("liability"),
-      capital: -group("equity")
-    };
+    monthly.push([
+      k,
+      t.revenue,
+      t.costs,
+      t.result,
+      t.net("Bank")
+    ]);
   }
 
   const p = totals(prior);
@@ -133,7 +275,7 @@ export function reports(
 
   const periods = [p, c, y];
 
-  const income: Row[] = [
+  const income: Table = [
     [
       "Recorded performance",
       previous,
@@ -147,7 +289,7 @@ export function reports(
     "expense"
   ]) {
     for (
-      const a of accounts.filter(
+      const a of keys.filter(
         a => chart[a] === kind
       )
     ) {
@@ -166,25 +308,22 @@ export function reports(
       kind === "income"
         ? [
             "Revenue",
-            ...periods.map(
-              t => t.revenue
-            )
+            ...periods.map(t => t.revenue)
           ]
         : [
             "Expenses",
-            ...periods.map(
-              t => t.costs
-            )
+            ...periods.map(t => t.costs)
           ]
     );
   }
 
   income.push([
     "Result",
+
     ...periods.map(t => t.result)
   ]);
 
-  const trial: Row[] = [
+  const trial: Table = [
     [
       "Account",
       "Opening +/-",
@@ -195,15 +334,11 @@ export function reports(
     ]
   ];
 
-  let debit = 0;
-
-  let credit = 0;
-
   let dr = 0;
 
   let cr = 0;
 
-  for (const a of accounts) {
+  for (const a of keys) {
     const d = Math.max(
       0,
       b.net(a)
@@ -214,51 +349,62 @@ export function reports(
       -b.net(a)
     );
 
-    debit += c.dr(a);
+    dr = safe(dr + d);
 
-    credit += c.cr(a);
-
-    dr += d;
-
-    cr += k;
+    cr = safe(cr + k);
 
     trial.push([
       a,
-      b.net(a) - c.net(a),
+
+      safe(
+        b.net(a) - c.net(a)
+      ),
+
       c.dr(a),
+
       c.cr(a),
+
       d,
+
       k
     ]);
   }
 
   trial.push([
     "Total",
+
     0,
-    debit,
-    credit,
+
+    sum(current.dr),
+
+    sum(current.cr),
+
     dr,
+
     cr
   ]);
 
-  const equity = b.capital + b.result;
+  const equity = safe(
+    b.capital + b.result
+  );
 
   if (
     dr !== cr ||
-    debit !== credit ||
-    b.assets !== b.liabilities + equity
+    b.assets !== safe(
+      b.liabilities + equity
+    )
   ) {
-    throw Error("Unbalanced journal");
+    throw Error("Unbalanced");
   }
 
-  const balance: Row[] = [
+  const balance: Table = [
     [
       "Position at " + month + " end",
       "Amount"
     ]
   ];
 
-  for (const a of accounts) {
+  for (const a of keys) {
     if (chart[a] === "asset") {
       balance.push([
         a,
@@ -279,78 +425,74 @@ export function reports(
       "Total assets",
       b.assets
     ],
+
     [
       "Liabilities",
       b.liabilities
     ],
+
     [
       "Capital",
       b.capital
     ],
+
     [
       "Prior years' result",
-      b.result - y.result
+      safe(b.result - y.result)
     ],
+
     [
       "Year-to-date result",
       y.result
     ],
+
     [
       "Equity",
       equity
     ],
+
     [
       "Liabilities and equity",
       b.liabilities + equity
     ]
   );
 
-  const bank: Row[] = [
+  const bank: Table = [
     [
       "Bank movement",
       "Amount"
     ],
+
     [
       "Opening",
-      b.net("Bank") - c.net("Bank")
+      safe(
+        b.net("Bank") -
+        c.net("Bank")
+      )
     ],
+
     [
       "Receipts",
       c.dr("Bank")
     ],
+
     [
       "Payments",
       -c.cr("Bank")
     ],
+
     [
       "Movement",
       c.net("Bank")
     ],
+
     [
       "Closing",
       b.net("Bank")
     ]
   ];
 
-  const ledger: Row[] = [
-    [
-      "Date",
-      "Reference",
-      "Debit",
-      "Credit",
-      "Amount"
-    ],
-
-    ...current.map(e => [
-      e.date,
-      e.ref,
-      e.debit,
-      e.credit,
-      e.cents
-    ])
-  ];
-
-  const biggest = accounts
+  const biggest = keys
     .filter(
       a =>
         chart[a] === "expense" &&
@@ -363,20 +505,22 @@ export function reports(
 
   return {
     month,
+
     fy,
 
-    count: current.length,
+    count: current.count,
 
-    prior: prior.length,
+    prior: prior.count,
 
     change:
-      prior.length && current.length
-        ? c.result - p.result
+      prior.count && current.count
+        ? safe(c.result - p.result)
         : null,
 
     largest: biggest
       ? {
           name: biggest,
+
           value: c.net(biggest)
         }
       : null,
@@ -389,10 +533,16 @@ export function reports(
 
     tables: {
       income,
+
       balance,
+
       trial,
+
       bank,
-      ledger
+
+      daily,
+
+      monthly
     }
   };
 }
