@@ -30,6 +30,10 @@ export default function FinanceLayout({
         <Link href="/admin/accounting/payroll">
           Staff and payslips
         </Link>
+
+        <Link href="/admin/accounting/reports">
+          Financial reports
+        </Link>
       </nav>
 
       {children}
