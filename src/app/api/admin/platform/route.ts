@@ -1,212 +1,292 @@
 import {
-  NextRequest,
-  NextResponse
-} from "next/server";
-
-import {
-  database
-} from "./lib/store";
-
-import {
   identity
-} from "./lib/identity";
+} from "../../../../lib/identity";
 
 import {
-  flags
-} from "./lib/platform";
+  flags,
+  keys
+} from "../../../../lib/platform";
 
-export async function middleware(
-  req: NextRequest
+function reply(
+  data: unknown,
+  status = 200
 ) {
-  const path = req.nextUrl.pathname.replace(
-    /\/+$/,
-    ""
-  );
+  return Response.json(data, {
+    status,
 
-  const headers = {
-    "Cache-Control":
-      "private, no-store",
-
-    "Retry-After":
-      "300"
-  };
-
-  function pause(error: string) {
-    return path.startsWith("/api/")
-      ? NextResponse.json(
-          { error },
-
-          {
-            status: 503,
-            headers
-          }
-        )
-      : new NextResponse(
-          error,
-
-          {
-            status: 503,
-            headers
-          }
-        );
-  }
-
-  if (
-    path.startsWith(
-      "/api/app-builder/"
-    )
-  ) {
-    return pause(
-      "Custom builds are paused."
-    );
-  }
-
-  if (
-    path === "/custom-ai" ||
-    path.startsWith("/custom-ai/")
-  ) {
-    if (
-      path ===
-        "/custom-ai/quote/live-return" ||
-      (
-        path === "/custom-ai/quote" &&
-        req.nextUrl.searchParams.get(
-          "payment"
-        ) === "returned"
-      )
-    ) {
-      return NextResponse.next();
+    headers: {
+      "Cache-Control":
+        "private, no-store"
     }
+  });
+}
 
-    return NextResponse.redirect(
-      new URL(
-        "/stockai-core#overview",
-        req.url
-      )
-    );
-  }
-
-  if (
-    !process.env.FIREBASE_ADMIN_PROJECT_ID
-  ) {
-    return NextResponse.next();
-  }
-
+async function handle(
+  req: Request
+) {
   try {
-    const db = database();
+    const admin = await identity(req);
 
-    const settings = flags(
-      (
-        await db
-          .doc("settings/platform")
-          .get()
-      ).data()
+    if (admin?.role !== "admin") {
+      return reply({}, 403);
+    }
+
+    const { db, uid } = admin;
+
+    const owner =
+      uid === process.env.STOCKAI_OWNER_UID;
+
+    const settings = db.doc(
+      "settings/platform"
     );
 
-    if (
-      path === "/api/account" ||
-      path === "/api/support"
-    ) {
-      const user = await identity(req);
+    const audit = db.collection(
+      "platformAudit"
+    );
 
-      if (
-        !user ||
-        user.role === "admin"
-      ) {
-        return NextResponse.next();
-      }
+    if (req.method === "GET") {
+      const doc = await settings.get();
 
-      if (
-        path === "/api/account" &&
-        user.role === "customer" &&
-        settings.onboardingPaused &&
-        !(
-          await db
-            .collection("customers")
-            .doc(user.uid)
+      const pages =
+        await Promise.allSettled([
+          audit
+            .orderBy("at", "desc")
+            .limit(20)
+            .get(),
+
+          db
+            .collection(
+              "coreQuoteAudit"
+            )
+            .orderBy("at", "desc")
+            .limit(10)
+            .get(),
+
+          db
+            .collection(
+              "engineAudit"
+            )
+            .orderBy("at", "desc")
+            .limit(10)
+            .get(),
+
+          db
+            .collection(
+              "catalogueAudit"
+            )
+            .orderBy(
+              "createdAt",
+              "desc"
+            )
+            .limit(10)
+            .get(),
+
+          db
+            .collectionGroup(
+              "adminEvents"
+            )
+            .orderBy("at", "desc")
+            .limit(10)
+            .get(),
+
+          db
+            .collectionGroup(
+              "serviceEvents"
+            )
+            .orderBy("at", "desc")
+            .limit(10)
             .get()
-        ).exists
-      ) {
-        return pause(
-          "New customer profiles are paused."
-        );
-      }
-    }
+        ]);
 
-    if (settings.maintenance) {
-      return pause(
-        "Customer services are under maintenance."
-      );
-    }
+      const events = pages
+        .flatMap((page, i) =>
+          page.status === "rejected"
+            ? []
+            : page.value.docs.map(d => {
+                const v = d.data();
 
-    if (
-      settings.onboardingPaused &&
-      path === "/get-started"
-    ) {
-      return pause(
-        "New profiles are paused."
-      );
-    }
+                return {
+                  source: [
+                    "Platform",
+                    "Quotes",
+                    "Engines",
+                    "Products",
+                    "Customers",
+                    "Support"
+                  ][i],
 
-    if (
-      settings.cataloguePaused &&
-      (
-        path === "/solutions" ||
-        path.startsWith(
-          "/solutions/"
+                  at:
+                    v.at ??
+                    v.createdAt?.toMillis?.() ??
+                    0,
+
+                  actor:
+                    String(
+                      v.actor ?? ""
+                    ),
+
+                  action:
+                    String(
+                      v.action ?? ""
+                    ),
+
+                  target:
+                    String(
+                      v.target ??
+                      v.id ??
+                      d.ref.parent.parent?.id ??
+                      ""
+                    ),
+
+                  detail:
+                    i === 0
+                      ? String(
+                          v.detail ?? ""
+                        )
+                      : ""
+                };
+              })
         )
-      )
-    ) {
-      return pause(
-        "Catalogue temporarily unavailable."
-      );
+        .sort(
+          (a, b) => b.at - a.at
+        );
+
+      return reply({
+        partial: pages.some(
+          p => p.status === "rejected"
+        ),
+
+        owner,
+
+        settings:
+          flags(doc.data()),
+
+        revision:
+          doc.get("revision") ?? 0,
+
+        events
+      });
     }
+
+    const b = await req
+      .json()
+      .catch(() => null);
 
     if (
-      (
-        settings.demosPaused ||
-        settings.cataloguePaused
-      ) &&
-      (
-        path === "/demo" ||
-        path === "/api/demo/initialize"
+      !b ||
+      typeof b.reason !== "string" ||
+      !b.reason.trim() ||
+      b.reason.length > 500 ||
+      keys.some(
+        k =>
+          typeof b.settings?.[k] !==
+          "boolean"
       )
     ) {
-      return pause(
-        "Demos are paused."
-      );
+      return reply({}, 400);
     }
 
-    return NextResponse.next();
-  } catch {
-    return pause(
-      "Service temporarily unavailable."
+    const next = flags(b.settings);
+
+    const event = audit.doc();
+
+    const status =
+      await db.runTransaction(
+        async tx => {
+          const doc = await tx.get(
+            settings
+          );
+
+          const before = flags(
+            doc.data()
+          );
+
+          if (
+            !owner &&
+            (
+              before.ownerOnly ||
+              next.ownerOnly
+            )
+          ) {
+            return 403;
+          }
+
+          const revision =
+            doc.get("revision") ?? 0;
+
+          if (revision !== b.revision) {
+            return 409;
+          }
+
+          const changed = keys.filter(
+            k => before[k] !== next[k]
+          );
+
+          if (!changed.length) {
+            return 400;
+          }
+
+          tx.set(
+            settings,
+
+            {
+              ...next,
+
+              revision:
+                revision + 1
+            },
+
+            {
+              merge: true
+            }
+          );
+
+          tx.create(event, {
+            at: Date.now(),
+
+            actor: uid,
+
+            action:
+              "Settings changed",
+
+            before,
+
+            after: next,
+
+            detail:
+              changed
+                .map(
+                  k =>
+                    k +
+                    " " +
+                    (
+                      next[k]
+                        ? "on"
+                        : "off"
+                    )
+                )
+                .join(", ") +
+              " · " +
+              b.reason.trim()
+          });
+
+          return 200;
+        }
+      );
+
+    return reply(
+      {
+        ok: status === 200
+      },
+
+      status
     );
+  } catch {
+    return reply({}, 503);
   }
 }
 
-export const config = {
-  runtime: "nodejs",
-
-  matcher: [
-    "/get-started",
-
-    "/customer-portal/:path*",
-
-    "/solutions/:path*",
-
-    "/demo",
-
-    "/api/account",
-
-    "/api/portal",
-
-    "/api/support",
-
-    "/api/demo/initialize",
-
-    "/custom-ai/:path*",
-
-    "/api/app-builder/:step(interview|projects|worker|advanced-website-worker|decision|demo|domain-registrant|website-source-choice|quote|live-checkout)"
-  ]
+export {
+  handle as GET,
+  handle as POST
 };
