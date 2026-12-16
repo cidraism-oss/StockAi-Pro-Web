@@ -34,6 +34,10 @@ export default function FinanceLayout({
         <Link href="/admin/accounting/reports">
           Financial reports
         </Link>
+
+        <Link href="/admin/accounting/tax">
+          SARS worksheets
+        </Link>
       </nav>
 
       {children}
