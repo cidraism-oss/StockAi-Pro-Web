@@ -19,38 +19,63 @@ import {
 } from "../../../../i18n/Language";
 
 import type {
-  reports
-} from "../../../../lib/financialReports";
+  summary
+} from "../../../../lib/reportStore";
 
-type Report = ReturnType<typeof reports>;
+type Report = Awaited<
+  ReturnType<typeof summary>
+>;
+
+type Table = (string | number)[][];
 
 const titles = {
   income: "Income statement",
+
   balance: "Balance sheet",
+
   trial: "Trial balance",
+
   bank: "Bank movements",
+
+  daily: "Daily movements",
+
+  monthly: "Monthly movements",
+
   ledger: "Monthly journal"
 };
 
 type View = keyof typeof titles;
 
+const header = [
+  "Date",
+  "Reference",
+  "Debit",
+  "Credit",
+  "Amount"
+];
+
 function download(
   r: Report,
-  v: View
+  v: View,
+  table: Table
 ) {
   const rows = [
     [
       "StockAI-Pro",
+
       titles[v],
+
       r.month,
+
       "Year starts " + r.fy,
+
       "ZAR"
     ],
 
-    ...r.tables[v]
+    ...table
   ];
 
-  const text = rows
+  const csv = rows
     .map(row =>
       row
         .map(x =>
@@ -75,8 +100,9 @@ function download(
     new Blob(
       [
         "\uFEFF",
-        text
+        csv
       ],
+
       {
         type: "text/csv;charset=utf-8"
       }
@@ -135,6 +161,7 @@ function Desk({
   const money = (n: number) =>
     (n / 100).toLocaleString(
       locale,
+
       {
         style: "currency",
         currency: "ZAR"
@@ -153,48 +180,54 @@ function Desk({
   const [error, tell] =
     useState("");
 
-  async function load(
-    form: HTMLFormElement
+  const [start, setStart] =
+    useState("");
+
+  const [rows, setRows] =
+    useState<Table>([]);
+
+  const [cursor, setCursor] =
+    useState("");
+
+  const [offset, setOffset] =
+    useState(0);
+
+  async function get(
+    params: Record<string, string>
   ) {
-    const f = new FormData(form);
+    const res = await fetch(
+      "/api/admin/accounting/reports?" +
+        new URLSearchParams(params),
 
-    const q = new URLSearchParams({
-      month: String(
-        f.get("month")
-      ),
+      {
+        headers: {
+          Authorization:
+            "Bearer " +
+            await user.getIdToken()
+        },
 
-      start: String(
-        f.get("start")
-      )
-    });
+        cache: "no-store"
+      }
+    );
 
+    const data = await res.json();
+
+    if (!res.ok) {
+      throw Error(data.error);
+    }
+
+    return data;
+  }
+
+  async function run(
+    work: () => Promise<void>
+  ) {
     wait(true);
-
-    show(undefined);
 
     tell("");
 
     try {
-      const res = await fetch(
-        "/api/admin/accounting/reports?" + q,
-        {
-          headers: {
-            Authorization:
-              "Bearer " +
-              await user.getIdToken()
-          },
-
-          cache: "no-store"
-        }
-      );
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw Error(data.error);
-      }
-
-      show(data);
+      await work();
     } catch (e) {
       tell(
         e instanceof Error
@@ -205,6 +238,80 @@ function Desk({
       wait(false);
     }
   }
+
+  async function journal(
+    report: Report,
+    after: string,
+    index: number,
+    exportAll = false
+  ) {
+    const all: Table = [header];
+
+    do {
+      const data = await get({
+        month: report.month,
+
+        start,
+
+        at: report.at,
+
+        after
+      });
+
+      const end =
+        index + data.rows.length;
+
+      if (
+        end > report.count ||
+        (
+          !data.next &&
+          end !== report.count
+        ) ||
+        (
+          data.next &&
+          (
+            !data.rows.length ||
+            after === data.next
+          )
+        )
+      ) {
+        throw Error("Refresh report");
+      }
+
+      if (!exportAll) {
+        setRows(data.rows);
+
+        setOffset(index);
+
+        setCursor(data.next);
+
+        view("ledger");
+
+        return;
+      }
+
+      all.push(...data.rows);
+
+      after = data.next;
+
+      index = end;
+    } while (after);
+
+    download(
+      report,
+      "ledger",
+      all
+    );
+  }
+
+  const table = r
+    ? v === "ledger"
+      ? [
+          header,
+          ...rows
+        ]
+      : r.tables[v]
+    : [];
 
   return (
     <main
@@ -227,7 +334,26 @@ function Desk({
         onSubmit={e => {
           e.preventDefault();
 
-          void load(e.currentTarget);
+          const f = new FormData(
+            e.currentTarget
+          );
+
+          show(undefined);
+
+          view("income");
+
+          void run(
+            async () =>
+              show(
+                await get({
+                  month: String(
+                    f.get("month")
+                  ),
+
+                  start
+                })
+              )
+          );
         }}
       >
         <fieldset
@@ -262,7 +388,7 @@ function Desk({
           </label>
 
           <label>
-            Financial year starts
+            Year starts
 
             <select
               className="
@@ -271,17 +397,20 @@ function Desk({
                 p-2
               "
               required
-              name="start"
-              defaultValue=""
+              value={start}
+              onChange={e =>
+                setStart(e.target.value)
+              }
             >
               <option value="">
-                Select month
+                Choose month
               </option>
 
               {Array.from(
                 {
                   length: 12
                 },
+
                 (_, i) => (
                   <option
                     key={i}
@@ -293,6 +422,7 @@ function Desk({
                       1
                     ).toLocaleString(
                       locale,
+
                       {
                         month: "long"
                       }
@@ -311,37 +441,44 @@ function Desk({
               py-2
             "
           >
-            {busy
-              ? "Loading…"
-              : "Run reports"}
+            Run reports
           </button>
         </fieldset>
       </form>
 
-      {error && (
-        <p role="alert">
-          {error}
-        </p>
-      )}
+      <p role="status">
+        {busy ? "Loading…" : error}
+      </p>
 
       {r && (
         <>
           <p>
             {r.month}
+
+            {" · Year starts "}
+
+            {r.fy}
+
             {" · "}
-            Year starts {r.fy}
-            {" · "}
-            {r.count} journal entries
-            {" · "}
-            ZAR
+
+            {r.count} entries
+
+            {" · ZAR"}
           </p>
 
           <p>
-            Recorded entries only.
-            Opening balances are derived from
-            earlier entries. Unposted obligations
-            are excluded. An open month may be
-            incomplete.
+            Closed months reused {r.reused}
+
+            {" · Newly summarised "}
+
+            {r.built}
+          </p>
+
+          <p>
+            Posted entries only.
+            Open months can be incomplete.
+            Daily and monthly tables show
+            active periods only.
           </p>
 
           <section
@@ -356,10 +493,12 @@ function Desk({
                 "Revenue",
                 r.revenue
               ],
+
               [
                 "Result",
                 r.result
               ],
+
               [
                 "Bank movement",
                 r.bank
@@ -385,8 +524,8 @@ function Desk({
 
           <p>
             {r.change === null
-              ? "Insufficient entries to compare both months."
-              : "Change in result versus previous month " +
+              ? "Insufficient entries for comparison."
+              : "Change versus previous month " +
                 money(r.change)}
 
             {r.largest &&
@@ -396,7 +535,8 @@ function Desk({
                 money(r.largest.value)}
           </p>
 
-          <nav
+          <fieldset
+            disabled={busy}
             className="
               flex
               flex-wrap
@@ -410,7 +550,14 @@ function Desk({
             ).map(k => (
               <button
                 key={k}
-                onClick={() => view(k)}
+                onClick={() =>
+                  k === "ledger"
+                    ? void run(
+                        () =>
+                          journal(r, "", 0)
+                      )
+                    : view(k)
+                }
                 className={
                   v === k
                     ? "underline"
@@ -420,7 +567,7 @@ function Desk({
                 {titles[k]}
               </button>
             ))}
-          </nav>
+          </fieldset>
 
           <h2 className="text-xl">
             {titles[v]}
@@ -436,11 +583,23 @@ function Desk({
           {!r.prior &&
             v === "income" && (
               <p>
-                No prior month entries.
-                Prior zeros indicate missing
-                activity.
+                No previous month entries.
               </p>
             )}
+
+          {v === "ledger" && (
+            <p>
+              Showing{" "}
+              {rows.length
+                ? offset + 1
+                : 0}
+              –
+              {offset + rows.length}
+              {" "}of {r.count}.
+              Print covers this page.
+              CSV includes the full month.
+            </p>
+          )}
 
           <div
             className="
@@ -457,7 +616,7 @@ function Desk({
             >
               <thead>
                 <tr>
-                  {r.tables[v][0].map(x => (
+                  {table[0].map(x => (
                     <th
                       key={x}
                       className="
@@ -472,7 +631,7 @@ function Desk({
               </thead>
 
               <tbody>
-                {r.tables[v]
+                {table
                   .slice(1)
                   .map((row, i) => (
                     <tr
@@ -498,25 +657,64 @@ function Desk({
             </table>
           </div>
 
-          <div
+          <fieldset
+            disabled={busy}
             className="
               flex
               gap-6
               print:hidden
             "
           >
+            {v === "ledger" &&
+              cursor && (
+                <button
+                  onClick={() =>
+                    void run(
+                      () =>
+                        journal(
+                          r,
+
+                          cursor,
+
+                          offset + rows.length
+                        )
+                    )
+                  }
+                >
+                  Next 250
+                </button>
+              )}
+
             <button
-              onClick={() => download(r, v)}
+              onClick={() =>
+                v === "ledger"
+                  ? void run(
+                      () =>
+                        journal(
+                          r,
+                          "",
+                          0,
+                          true
+                        )
+                    )
+                  : download(
+                      r,
+                      v,
+                      table
+                    )
+              }
             >
               Export CSV
             </button>
 
             <button
-              onClick={() => window.print()}
+              onClick={() =>
+                window.print()
+              }
             >
               Print or save PDF
             </button>
-          </div>
+          </fieldset>
         </>
       )}
     </main>
