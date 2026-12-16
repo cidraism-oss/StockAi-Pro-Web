@@ -11,6 +11,13 @@ export default function CustomerLayout({
     <>
       <nav className="mx-auto flex max-w-6xl flex-wrap gap-6 px-6 py-4 text-cyan-200 print:hidden">
         <Link
+          href="/interview"
+          className="underline"
+        >
+          Start or resume a brief →
+        </Link>
+
+        <Link
           href="/financeai"
           className="underline"
         >
