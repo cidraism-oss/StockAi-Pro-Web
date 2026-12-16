@@ -1,0 +1,34 @@
+import Link from "next/link";
+
+import {
+  Text
+} from "../../i18n/Language";
+
+export default function AdminLayout({
+  children
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <>
+      <nav
+        aria-label="Administration"
+        className="mx-auto flex max-w-6xl flex-wrap gap-5 px-6 py-3 text-cyan-200"
+      >
+        <Link href="/">
+          StockAI-Pro
+        </Link>
+
+        <Link href="/admin-portal/overview">
+          <Text id="dashboard" />
+        </Link>
+
+        <Link href="/admin-portal">
+          Build quotes
+        </Link>
+      </nav>
+
+      {children}
+    </>
+  );
+}
