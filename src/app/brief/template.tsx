@@ -7,7 +7,6 @@ import {
 
 import {
   onAuthStateChanged,
-
   type User
 } from "firebase/auth";
 
@@ -24,9 +23,16 @@ type Result = {
 
   engine?: string;
 
+  key?: string;
+
+  summary?: string;
+
+  maxPages?: number;
+
+  packageText?: string;
+
   lines?: {
     label: string;
-
     price: number;
   }[];
 
@@ -64,8 +70,20 @@ function Estimate({
   const [error, say] =
     useState("");
 
+  const [pages, count] =
+    useState("");
+
+  const [domain, select] =
+    useState("");
+
+  const [confirmed, agree] =
+    useState(false);
+
+  const website =
+    data?.engine === "website";
+
   async function load(
-    post: boolean
+    standard?: boolean
   ) {
     if (busy) return;
 
@@ -74,6 +92,9 @@ function Estimate({
     say("");
 
     try {
+      const post =
+        standard !== undefined;
+
       const res = await fetch(
         "/api/portal/estimate",
 
@@ -86,7 +107,6 @@ function Estimate({
           headers: {
             Authorization:
               "Bearer " +
-
               await user.getIdToken(),
 
             "Content-Type":
@@ -99,7 +119,16 @@ function Estimate({
               ? JSON.stringify({
                   id: data?.id,
 
-                  confirm: true
+                  key: data?.key,
+
+                  confirm: true,
+
+                  standard,
+
+                  pages:
+                    Number(pages),
+
+                  domain
                 })
 
               : undefined
@@ -112,12 +141,17 @@ function Estimate({
       if (!res.ok) {
         throw Error(
           result.error ||
-
           "Please reload."
         );
       }
 
       set(result);
+
+      count("");
+
+      select("");
+
+      agree(false);
     } catch (e) {
       set(undefined);
 
@@ -133,6 +167,20 @@ function Estimate({
     }
   }
 
+  const adjustment =
+    (
+      data?.price ?? 0
+    ) -
+
+    (
+      data?.lines ?? []
+    ).reduce(
+      (n, l) =>
+        n + l.price,
+
+      0
+    );
+
   return (
     <section className="mx-auto max-w-3xl space-y-4 px-6 pb-10 text-white">
       <h2 className="text-2xl font-semibold">
@@ -140,11 +188,10 @@ function Estimate({
       </h2>
 
       <p>
-        Pricing uses the latest saved
-        scope, even if you are viewing
-        an older version. Refresh after
-        saving. A request does not start
-        development or take payment.
+        Pricing uses your latest saved
+        version. Refresh after changes.
+        Requesting a quote does not
+        start a build or take payment.
       </p>
 
       <button
@@ -153,7 +200,7 @@ function Estimate({
         className="text-cyan-200 underline"
 
         onClick={() =>
-          load(false)
+          load()
         }
       >
         Check latest version and pricing
@@ -170,17 +217,157 @@ function Estimate({
       </p>
 
       {data && (
-        <article className="space-y-3 rounded-xl bg-slate-900 p-5">
-          <h3 className="font-semibold">
+        <fieldset
+          disabled={busy}
+
+          className="space-y-4 rounded-xl bg-slate-900 p-5"
+        >
+          <h3>
             Brief version{" "}
             {data.version}
           </h3>
 
+          {data.status === "new" && (
+            <>
+              {data.summary && (
+                <form
+                  className="space-y-4"
+
+                  onSubmit={e => {
+                    e.preventDefault();
+
+                    if (confirmed) {
+                      void load(true);
+                    }
+                  }}
+                >
+                  <p className="text-cyan-200">
+                    Standard package
+                    {" · "}
+
+                    {data.summary}
+                  </p>
+
+                  {website && (
+                    <>
+                      <label className="block">
+                        Total pages, including
+                        the homepage
+
+                        <input
+                          type="number"
+
+                          min={1}
+
+                          max={
+                            data.maxPages
+                          }
+
+                          required
+
+                          value={pages}
+
+                          className="block rounded bg-slate-800 p-2"
+
+                          onChange={e => {
+                            count(
+                              e.target.value
+                            );
+
+                            agree(false);
+                          }}
+                        />
+                      </label>
+
+                      <select
+                        required
+
+                        aria-label="Domain"
+
+                        value={domain}
+
+                        className="rounded bg-slate-800 p-2"
+
+                        onChange={e => {
+                          select(
+                            e.target.value
+                          );
+
+                          agree(false);
+                        }}
+                      >
+                        <option value="">
+                          Choose a domain option
+                        </option>
+
+                        <option value="existing">
+                          Use my existing domain
+                        </option>
+
+                        <option value="subdomain">
+                          StockAI-Pro subdomain
+                        </option>
+                      </select>
+                    </>
+                  )}
+
+                  <label className="block">
+                    <input
+                      required
+
+                      type="checkbox"
+
+                      checked={confirmed}
+
+                      onChange={e =>
+                        agree(
+                          e.target.checked
+                        )
+                      }
+                    />
+
+                    {" "}
+
+                    This package covers my
+                    full request. I need no
+                    additional features or
+                    integrations.
+                  </label>
+
+                  <button
+                    disabled={!confirmed}
+
+                    className="rounded bg-cyan-300 p-3 text-black disabled:opacity-50"
+                  >
+                    Request standard pricing
+                  </button>
+                </form>
+              )}
+
+              <p>
+                For additional requirements
+                or uncertain costs, request
+                an individual assessment.
+              </p>
+
+              <button
+                className="text-cyan-200 underline"
+
+                onClick={() =>
+                  load(false)
+                }
+              >
+                Request individual assessment
+              </button>
+            </>
+          )}
+
           {data.status ===
             "checking" && (
               <p>
-                Scope and provider costs
-                need verification.
+                Awaiting pricing review.
+                Use the button above to
+                check again.
               </p>
             )}
 
@@ -200,32 +387,6 @@ function Estimate({
               </p>
             )}
 
-          {[
-            "new",
-
-            "checking"
-          ].includes(
-            data.status
-          ) && (
-            <button
-              disabled={busy}
-
-              className="rounded bg-cyan-300 px-4 py-2 text-black"
-
-              onClick={() =>
-                load(true)
-              }
-            >
-              {
-                data.status === "new"
-
-                  ? "Request pricing"
-
-                  : "Recheck verified rates"
-              }
-            </button>
-          )}
-
           {data.lines &&
 
             data.price !== undefined &&
@@ -233,98 +394,67 @@ function Estimate({
             data.monthly !== undefined && (
               <>
                 <p>
+                  {data.packageText}
+                </p>
+
+                <p>
                   Once-off items
                 </p>
 
                 {data.lines.map(
-                  (
-                    line,
-                    i
-                  ) => (
+                  (line, i) => (
                     <p key={i}>
                       {line.label}
 
                       {" · "}
 
-                      {
-                        zar(
-                          line.price
-                        )
-                      }
+                      {zar(line.price)}
                     </p>
                   )
                 )}
 
-                {data.price !==
-                  data.lines.reduce(
-                    (
-                      n,
-                      l
-                    ) =>
-                      n + l.price,
+                {adjustment !== 0 && (
+                  <p>
+                    Owner adjustment
+                    {" · "}
 
-                    0
-                  ) && (
-                    <p>
-                      Owner adjustment
-                      {" · "}
-
-                      {
-                        zar(
-                          data.price -
-
-                          data.lines.reduce(
-                            (
-                              n,
-                              l
-                            ) =>
-                              n + l.price,
-
-                            0
-                          )
-                        )
-                      }
-                    </p>
-                  )}
+                    {zar(adjustment)}
+                  </p>
+                )}
 
                 <p className="font-semibold">
                   Once-off total
                   {" · "}
 
-                  {
-                    zar(data.price)
-                  }
+                  {zar(data.price)}
                 </p>
 
                 <p className="font-semibold">
                   Monthly total
                   {" · "}
 
-                  {
-                    zar(data.monthly)
-                  }
+                  {zar(data.monthly)}
                 </p>
 
-                {data.engine ===
-                  "website" && (
-                    <p>
-                      Four initial revisions
-                      included. Post-launch
-                      page changes cost{" "}
+                {website && (
+                  <p>
+                    Four initial revisions
+                    included. Post-launch
+                    changes cost{" "}
 
-                      {zar(2500)}
+                    {zar(2500)}
 
-                      {" "}per page.
-                    </p>
-                  )}
-
-                <p>
-                  New domain registration
-                  is unavailable.
-                </p>
+                    {" "}per page.
+                  </p>
+                )}
               </>
             )}
-        </article>
+
+          <p>
+            New domain registration
+            is unavailable.
+          </p>
+        </fieldset>
       )}
     </section>
   );
@@ -348,8 +478,6 @@ export default function BriefTemplate({
         setUser
       );
     }
-
-    setUser(null);
   }, []);
 
   return (
