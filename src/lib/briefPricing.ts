@@ -8,14 +8,11 @@ import {
 
 type Rate = {
   cost: number;
-
   price: number;
-
   runningCost: number;
-
   monthly: number;
-
   verified: boolean;
+  override?: boolean;
 };
 
 type Plan = {
@@ -23,7 +20,6 @@ type Plan = {
 
   items: {
     id: string;
-
     title: string;
   }[];
 
@@ -32,9 +28,7 @@ type Plan = {
 
 export type Assessment = {
   fingerprint: string;
-
   verified: boolean;
-
   pages?: number;
 
   domain?:
@@ -44,9 +38,7 @@ export type Assessment = {
 
   extras: {
     id: string;
-
     title: string;
-
     units: number;
   }[];
 
@@ -55,20 +47,13 @@ export type Assessment = {
 
 export function priceBrief(
   uid: string,
-
   version: number,
-
   fingerprint: string,
-
   plan: Plan,
-
   assessment: Assessment,
-
   rates: Record<string, Rate>
 ) {
-  const {
-    engine
-  } = plan;
+  const { engine } = plan;
 
   const website =
     engine === "website";
@@ -76,11 +61,8 @@ export function priceBrief(
   if (
     ![
       "website",
-
       "software",
-
       "apps",
-
       "business"
     ].includes(engine) ||
 
@@ -100,8 +82,7 @@ export function priceBrief(
 
     !assessment.rationale.trim() ||
 
-    assessment.rationale.length >
-      800 ||
+    assessment.rationale.length > 800 ||
 
     assessment.domain === "new" ||
 
@@ -109,36 +90,34 @@ export function priceBrief(
       x => x.id === "domain"
     )
   ) {
-    throw Error(
-      "Check scope"
-    );
+    throw Error("Check scope");
   }
 
   const rows: (
     Rate & {
       id: string;
-
       label: string;
     }
   )[] = [];
 
   function add(
     id: string,
-
     label: string,
-
     units = 1,
-
     price?: number,
-
     monthly?: number
   ) {
     const r = rates?.[id];
 
+    if (r?.override === true) {
+      price = r.price;
+
+      monthly = r.monthly;
+    }
+
     if (
       !Object.hasOwn(
         rates ?? {},
-
         id
       ) ||
 
@@ -146,17 +125,12 @@ export function priceBrief(
 
       ![
         r.cost,
-
         price ?? r.price,
-
         r.runningCost,
-
         monthly ?? r.monthly
       ].every(cents) ||
 
-      !Number.isSafeInteger(
-        units
-      ) ||
+      !Number.isSafeInteger(units) ||
 
       units < 1 ||
 
@@ -167,8 +141,7 @@ export function priceBrief(
       )
     ) {
       throw Error(
-        "Missing or invalid rate: " +
-        id
+        "Missing or invalid rate: " + id
       );
     }
 
@@ -177,9 +150,7 @@ export function priceBrief(
 
       label:
         units === 1
-
           ? label
-
           : label + " × " + units,
 
       verified: true,
@@ -188,17 +159,13 @@ export function priceBrief(
         r.cost * units,
 
       price:
-        (
-          price ?? r.price
-        ) * units,
+        (price ?? r.price) * units,
 
       runningCost:
         r.runningCost * units,
 
       monthly:
-        (
-          monthly ?? r.monthly
-        ) * units
+        (monthly ?? r.monthly) * units
     });
   }
 
@@ -211,15 +178,12 @@ export function priceBrief(
     if (
       !pages ||
 
-      !Number.isSafeInteger(
-        pages
-      ) ||
+      !Number.isSafeInteger(pages) ||
 
       pages < 1 ||
 
       (
         domain !== "existing" &&
-
         domain !== "subdomain"
       )
     ) {
@@ -230,66 +194,46 @@ export function priceBrief(
 
     add(
       "website",
-
       "Website including up to four pages",
-
       1,
-
       49900,
-
       12500
     );
 
     if (pages > 4) {
       add(
         "extraPage",
-
         "Additional page",
-
         pages - 4,
-
         4900,
-
         0
       );
     }
 
-    if (
-      domain === "subdomain"
-    ) {
+    if (domain === "subdomain") {
       add(
         "subdomain",
-
         "StockAI-Pro subdomain",
-
         1,
-
         0,
-
         5000
       );
     }
   } else {
     add(
       engine,
-
       "Base " + engine
     );
   }
 
-  for (
-    const item of plan.items
-  ) {
+  for (const item of plan.items) {
     add(
       item.id,
-
       item.title
     );
   }
 
-  for (
-    const extra of assessment.extras
-  ) {
+  for (const extra of assessment.extras) {
     if (
       !/^custom_[a-z0-9_]{1,60}$/.test(
         extra.id
@@ -303,42 +247,30 @@ export function priceBrief(
 
       extra.title.length > 120
     ) {
-      throw Error(
-        "Check extras"
-      );
+      throw Error("Check extras");
     }
 
     add(
       extra.id,
-
       extra.title,
-
       extra.units
     );
   }
 
   const cost = total(
-    rows.map(
-      x => x.cost
-    )
+    rows.map(x => x.cost)
   );
 
   const price = total(
-    rows.map(
-      x => x.price
-    )
+    rows.map(x => x.price)
   );
 
   const monthly = total(
-    rows.map(
-      x => x.monthly
-    )
+    rows.map(x => x.monthly)
   );
 
   const runningCost = total(
-    rows.map(
-      x => x.runningCost
-    )
+    rows.map(x => x.runningCost)
   );
 
   if (!price) {
@@ -350,15 +282,8 @@ export function priceBrief(
   const drivers = [...rows]
     .sort(
       (a, b) =>
-        Math.max(
-          b.cost,
-          b.price
-        ) -
-
-        Math.max(
-          a.cost,
-          a.price
-        )
+        Math.max(b.cost, b.price) -
+        Math.max(a.cost, a.price)
     )
     .slice(0, 4)
     .map(
@@ -367,15 +292,11 @@ export function priceBrief(
 
         " (cost R" +
 
-        (
-          r.cost / 100
-        ).toFixed(2) +
+        (r.cost / 100).toFixed(2) +
 
         ", price R" +
 
-        (
-          r.price / 100
-        ).toFixed(2) +
+        (r.price / 100).toFixed(2) +
 
         ")"
     )
@@ -388,11 +309,8 @@ export function priceBrief(
 
     title:
       "Brief v" +
-
       version +
-
       " · " +
-
       engine,
 
     lines: rows.map(
@@ -402,9 +320,7 @@ export function priceBrief(
         price
       }) => ({
         label,
-
         cost,
-
         price
       })
     ),
@@ -416,11 +332,8 @@ export function priceBrief(
     reason:
       (
         price < cost ||
-
         monthly < runningCost
-
           ? "Below cost. "
-
           : ""
       ) +
 
@@ -433,15 +346,10 @@ export function priceBrief(
 
   return {
     estimate,
-
     rows,
-
     cost,
-
     price,
-
     monthly,
-
     runningCost
   };
 }
