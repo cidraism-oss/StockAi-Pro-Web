@@ -11,14 +11,16 @@ import {
 } from "@/lib/featurePlan";
 
 import {
-  priceBrief,
-
-  type Assessment
+  priceBrief
 } from "@/lib/briefPricing";
 
 import {
-  classify,
+  approval,
+  assess,
+  eligibility
+} from "@/lib/standardPricing";
 
+import {
   total
 } from "@/lib/quotes";
 
@@ -39,6 +41,15 @@ const send = (
       }
     }
   );
+
+const hash = (
+  value: unknown
+) =>
+  createHash("sha256")
+    .update(
+      JSON.stringify(value)
+    )
+    .digest("hex");
 
 async function handle(
   req: Request
@@ -64,13 +75,15 @@ async function handle(
       db
     } = u;
 
-    const customer = db.collection(
-      "customers"
-    ).doc(uid);
+    const customer =
+      db.collection(
+        "customers"
+      ).doc(uid);
 
-    const head = customer.collection(
-      "interviews"
-    ).doc("scope");
+    const head =
+      customer.collection(
+        "interviews"
+      ).doc("scope");
 
     const post =
       req.method === "POST";
@@ -136,37 +149,36 @@ async function handle(
           );
         }
 
-        const ref =
-          head.collection(
-            "versions"
-          ).doc(
-            String(version)
-          );
-
-        const brief = (
-          await tx.get(ref)
+        const doc = (
+          await tx.get(
+            head.collection(
+              "versions"
+            ).doc(
+              String(version)
+            )
+          )
         ).data();
 
         if (
-          !brief ||
+          !doc ||
 
-          brief.owner !== uid ||
+          doc.owner !== uid ||
 
-          brief.version !== version ||
+          doc.version !== version ||
 
-          !brief.fingerprint ||
+          !doc.fingerprint ||
 
-          brief.fingerprint !==
+          doc.fingerprint !==
             latest.get(
               "fingerprint"
             ) ||
 
-          brief.status !==
+          doc.status !==
             "Customer confirmed" ||
 
-          brief.pending.length ||
+          doc.pending.length ||
 
-          brief.scope.length > 12000
+          doc.scope.length > 12000
         ) {
           return send(
             {
@@ -181,17 +193,13 @@ async function handle(
         const id =
           "brief-" +
 
-          createHash("sha256")
-            .update(
-              JSON.stringify([
-                uid,
+          hash([
+            uid,
 
-                version,
+            version,
 
-                brief.fingerprint
-              ])
-            )
-            .digest("hex");
+            doc.fingerprint
+          ]);
 
         if (
           post &&
@@ -205,7 +213,7 @@ async function handle(
           return send(
             {
               error:
-                "Reload the latest version before requesting pricing."
+                "Reload the latest version."
             },
 
             409
@@ -244,13 +252,14 @@ async function handle(
         function display(
           q: FirebaseFirestore.DocumentData
         ) {
-          const status = q.status;
+          const status =
+            q.status;
 
           if (
             q.customer !== uid ||
 
             q.briefFingerprint !==
-              brief!.fingerprint
+              doc!.fingerprint
           ) {
             throw Error(
               "Mismatch"
@@ -297,6 +306,9 @@ async function handle(
 
             engine:
               q.engine,
+
+            packageText:
+              q.packageText ?? "",
 
             lines:
               q.lines.map(
@@ -351,100 +363,116 @@ async function handle(
           );
         }
 
+        const checking = {
+          version,
+
+          id,
+
+          status: "checking"
+        };
+
+        if (ticket.exists) {
+          return send(checking);
+        }
+
+        const brief =
+          doc as Parameters<
+            typeof featurePlan
+          >[0];
+
+        const plan =
+          featurePlan(brief);
+
+        const policy =
+          card.get(
+            "standard"
+          ) ?? {};
+
+        const offer =
+          eligibility(
+            brief,
+
+            plan,
+
+            policy
+          );
+
+        const rateVersion =
+          card.get(
+            "version"
+          ) ?? 0;
+
+        const key = hash([
+          id,
+
+          rateVersion,
+
+          offer,
+
+          policy
+        ]);
+
         if (!post) {
           return send({
             version,
 
             id,
 
-            status:
-              ticket.exists
+            status: "new",
 
-                ? "checking"
+            engine:
+              plan.engine,
 
-                : "new"
+            key,
+
+            summary:
+              offer.reason
+
+                ? ""
+
+                : offer.summary,
+
+            maxPages:
+              offer.maxPages
           });
         }
 
-        const plan = featurePlan(
-          brief as Parameters<
-            typeof featurePlan
-          >[0]
-        );
-
-        function hold(
-          reason: string
-        ) {
-          tx.set(
-            request,
-
+        if (body.key !== key) {
+          return send(
             {
-              customer: uid,
-
-              version,
-
-              fingerprint:
-                brief!.fingerprint,
-
-              status: "checking",
-
-              reason,
-
-              features:
-                plan.items.map(
-                  x => x.id
-                ),
-
-              checks:
-                plan.checks,
-
-              requested:
-                ticket.get(
-                  "requested"
-                ) ?? Date.now()
+              error:
+                "Pricing changed. Load the latest offer."
             },
 
-            {
-              merge: true
-            }
+            409
           );
-
-          return send({
-            version,
-
-            id,
-
-            status: "checking"
-          });
         }
+
+        const base = {
+          customer: uid,
+
+          version,
+
+          fingerprint:
+            doc.fingerprint,
+
+          features:
+            plan.items.map(
+              x => x.id
+            ),
+
+          checks:
+            plan.checks,
+
+          requested:
+            Date.now()
+        };
+
+        let assessment;
 
         let result;
 
-        try {
-          result = priceBrief(
-            uid,
-
-            version,
-
-            brief.fingerprint,
-
-            plan,
-
-            ticket.get(
-              "assessment"
-            ) as Assessment,
-
-            card.get("rates")
-          );
-        } catch (e) {
-          return hold(
-            e instanceof Error
-
-              ? e.message
-
-              : "Verify pricing"
-          );
-        }
+        let decision;
 
         const threshold =
           config.exists
@@ -455,21 +483,82 @@ async function handle(
 
             : 1000000;
 
-        const decision = classify(
-          result.estimate,
+        try {
+          assessment = assess(
+            brief,
 
-          threshold
-        );
+            plan,
 
-        const status =
-          result.price < result.cost ||
+            policy,
 
-          result.monthly <
-            result.runningCost
+            body
+          );
 
-            ? "pending"
+          result = priceBrief(
+            uid,
 
-            : decision;
+            version,
+
+            doc.fingerprint,
+
+            plan,
+
+            assessment,
+
+            card.get("rates")
+          );
+
+          decision = approval(
+            result,
+
+            threshold,
+
+            policy.minMarginBps
+          );
+        } catch (e) {
+          const details =
+            assessment?.pages
+
+              ? " · " +
+
+                assessment.pages +
+
+                " pages · " +
+
+                assessment.domain
+
+              : "";
+
+          tx.create(
+            request,
+
+            {
+              ...base,
+
+              status:
+                "checking",
+
+              reason:
+                (
+                  e instanceof Error
+
+                    ? e.message
+
+                    : "Verify pricing"
+                ) +
+
+                details
+            }
+          );
+
+          return send(checking);
+        }
+
+        const {
+          status,
+
+          warnings
+        } = decision;
 
         const record = {
           ...result.estimate,
@@ -481,21 +570,29 @@ async function handle(
 
           status,
 
+          reason:
+            [
+              ...warnings,
+
+              result.estimate.reason
+            ].join(" | "),
+
           briefVersion:
             version,
 
           briefFingerprint:
-            brief.fingerprint,
+            doc.fingerprint,
 
-          currency: "ZAR",
+          currency:
+            "ZAR",
 
           breakdown:
             result.rows,
 
-          rateVersion:
-            card.get(
-              "version"
-            ) ?? null
+          rateVersion,
+
+          packageText:
+            assessment.rationale
         };
 
         tx.create(
@@ -504,17 +601,20 @@ async function handle(
           record
         );
 
-        tx.set(
+        tx.create(
           request,
 
           {
-            status: "priced",
+            ...base,
+
+            assessment,
+
+            warnings,
+
+            status:
+              "priced",
 
             quoteId: id
-          },
-
-          {
-            merge: true
           }
         );
 
@@ -527,7 +627,7 @@ async function handle(
     return send(
       {
         error:
-          "Pricing unavailable. Check again before retrying."
+          "Pricing unavailable. Refresh to check the saved result."
       },
 
       503
