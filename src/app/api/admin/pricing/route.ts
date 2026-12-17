@@ -1,0 +1,677 @@
+import {
+  createHash
+} from "node:crypto";
+
+import {
+  identity
+} from "@/lib/identity";
+
+import {
+  cents,
+  classify
+} from "@/lib/quotes";
+
+import {
+  priceBrief
+} from "@/lib/briefPricing";
+
+import {
+  featurePlan
+} from "@/lib/featurePlan";
+
+const send = (
+  data: unknown,
+  status = 200
+) =>
+  Response.json(data, {
+    status,
+
+    headers: {
+      "Cache-Control":
+        "private, no-store"
+    }
+  });
+
+const ids = (
+  "website extraPage subdomain apps software business ai voice auth files documents " +
+  "ledger payroll payments shop email messaging maps tracking booking currency stock"
+).split(" ");
+
+async function handle(
+  req: Request
+) {
+  try {
+    const u = await identity(req);
+
+    if (
+      u?.role !== "admin" ||
+
+      !process.env.STOCKAI_OWNER_UID ||
+
+      u.uid !==
+        process.env.STOCKAI_OWNER_UID
+    ) {
+      return send(
+        {
+          error:
+            "Owner access required."
+        },
+        403
+      );
+    }
+
+    const {
+      db,
+      uid
+    } = u;
+
+    const card = db.doc(
+      "settings/coreRateCard"
+    );
+
+    const audit = db.collection(
+      "corePricingAudit"
+    );
+
+    const tickets = db.collection(
+      "corePricingRequests"
+    );
+
+    const settings = db.doc(
+      "settings/coreQuotes"
+    );
+
+    if (req.method === "GET") {
+      const [
+        rates,
+        pending,
+        changes,
+        config
+      ] = await Promise.all([
+        card.get(),
+
+        tickets
+          .where(
+            "status",
+            "==",
+            "checking"
+          )
+          .limit(50)
+          .get(),
+
+        audit
+          .orderBy(
+            "at",
+            "desc"
+          )
+          .limit(15)
+          .get(),
+
+        settings.get()
+      ]);
+
+      return send({
+        ids,
+
+        version:
+          rates.get("version") ?? 0,
+
+        rates:
+          rates.get("rates") ?? {},
+
+        threshold:
+          config.get("threshold") ??
+          1000000,
+
+        pending:
+          pending.docs.map(d => ({
+            id: d.id,
+
+            reason:
+              d.get("reason"),
+
+            version:
+              d.get("version")
+          })),
+
+        changes:
+          changes.docs.map(
+            d => d.data()
+          )
+      });
+    }
+
+    const b = await req
+      .json()
+      .catch(() => null);
+
+    if (
+      !b ||
+
+      !Number.isSafeInteger(
+        b.version
+      )
+    ) {
+      return send(
+        {
+          error:
+            "Invalid request."
+        },
+        400
+      );
+    }
+
+    const note =
+      typeof b.note === "string"
+        ? b.note.trim()
+        : "";
+
+    return await db.runTransaction(
+      async tx => {
+        const saved =
+          await tx.get(card);
+
+        const rates =
+          saved.get("rates") ?? {};
+
+        if (
+          (
+            saved.get("version") ?? 0
+          ) !== b.version
+        ) {
+          return send(
+            {
+              error:
+                "Rates changed. Reload first."
+            },
+            409
+          );
+        }
+
+        const at = Date.now();
+
+        if (b.action === "rate") {
+          const {
+            id,
+            cost,
+            price,
+            runningCost,
+            monthly,
+            verified
+          } = b;
+
+          if (
+            (
+              b.create &&
+              Object.hasOwn(rates, id)
+            ) ||
+
+            typeof id !== "string" ||
+
+            (
+              !ids.includes(id) &&
+
+              !/^custom_[a-z0-9_]{1,60}$/.test(
+                id
+              )
+            ) ||
+
+            ![
+              cost,
+              price,
+              runningCost,
+              monthly
+            ].every(cents) ||
+
+            typeof verified !==
+              "boolean" ||
+
+            !note ||
+
+            note.length > 800 ||
+
+            (
+              !Object.hasOwn(rates, id) &&
+
+              Object.keys(rates).length >= 200
+            )
+          ) {
+            return send(
+              {
+                error:
+                  "Check rate, amounts and reason."
+              },
+              400
+            );
+          }
+
+          const rate = {
+            cost,
+            price,
+            runningCost,
+            monthly,
+            verified,
+
+            override: true
+          };
+
+          const version =
+            b.version + 1;
+
+          tx.set(
+            card,
+
+            {
+              version,
+
+              rates: {
+                ...rates,
+
+                [id]: rate
+              }
+            },
+
+            {
+              merge: true
+            }
+          );
+
+          tx.create(
+            audit.doc(),
+
+            {
+              actor: uid,
+
+              at,
+
+              version,
+
+              id,
+
+              note,
+
+              before:
+                rates[id] ?? null,
+
+              after: rate
+            }
+          );
+
+          return send({
+            ok: true
+          });
+        }
+
+        if (
+          ![
+            "view",
+            "preview",
+            "issue"
+          ].includes(b.action) ||
+
+          typeof b.id !== "string" ||
+
+          !/^brief-[a-f0-9]{64}$/.test(
+            b.id
+          )
+        ) {
+          return send(
+            {
+              error:
+                "Invalid request."
+            },
+            400
+          );
+        }
+
+        const ref = tickets.doc(
+          b.id
+        );
+
+        const quote = db.collection(
+          "coreQuotes"
+        ).doc(b.id);
+
+        const [
+          ticket,
+          existing,
+          config
+        ] = await tx.getAll(
+          ref,
+          quote,
+          settings
+        );
+
+        if (
+          ticket.get("status") !==
+            "checking" ||
+
+          existing.exists
+        ) {
+          return send(
+            {
+              error:
+                "This request is no longer open."
+            },
+            409
+          );
+        }
+
+        const owner =
+          ticket.get("customer");
+
+        const v =
+          ticket.get("version");
+
+        const customer =
+          db.collection(
+            "customers"
+          ).doc(owner);
+
+        const head =
+          customer.collection(
+            "interviews"
+          ).doc("scope");
+
+        const [
+          current,
+          record,
+          profile,
+          user
+        ] = await tx.getAll(
+          head,
+
+          head.collection(
+            "versions"
+          ).doc(String(v)),
+
+          customer,
+
+          db.collection(
+            "users"
+          ).doc(owner)
+        );
+
+        const doc = record.data();
+
+        if (
+          current.get("latest") !== v
+        ) {
+          tx.update(ref, {
+            status: "superseded",
+
+            updated: at
+          });
+
+          return send(
+            {
+              error:
+                "Superseded brief removed from queue. Reload."
+            },
+            409
+          );
+        }
+
+        if (
+          !profile.exists ||
+
+          user.get("role") !==
+            "customer" ||
+
+          !doc ||
+
+          doc.owner !== owner ||
+
+          doc.version !== v ||
+
+          doc.fingerprint !==
+            ticket.get("fingerprint") ||
+
+          doc.fingerprint !==
+            current.get("fingerprint") ||
+
+          doc.status !==
+            "Customer confirmed" ||
+
+          doc.pending.length ||
+
+          doc.scope.length > 12000
+        ) {
+          return send(
+            {
+              error:
+                "Check the customer and confirmed scope."
+            },
+            409
+          );
+        }
+
+        const plan = featurePlan(
+          doc as Parameters<
+            typeof featurePlan
+          >[0]
+        );
+
+        if (b.action === "view") {
+          return send({
+            id: b.id,
+
+            scope: doc.scope,
+
+            engine: plan.engine,
+
+            features:
+              plan.items.map(
+                i => i.id
+              ),
+
+            checks: plan.checks,
+
+            fingerprint:
+              doc.fingerprint
+          });
+        }
+
+        if (
+          b.fingerprint !==
+            doc.fingerprint ||
+
+          !Array.isArray(b.extras) ||
+
+          b.extras.some(
+            (e: any) =>
+              !e ||
+              typeof e.id !== "string"
+          )
+        ) {
+          return send(
+            {
+              error:
+                "Check scope and extras."
+            },
+            400
+          );
+        }
+
+        const assessment = {
+          fingerprint:
+            doc.fingerprint,
+
+          verified: true,
+
+          rationale: note,
+
+          extras: b.extras.map(
+            (e: any) => ({
+              id: e.id,
+
+              title: e.id,
+
+              units: e.units
+            })
+          ),
+
+          ...(
+            plan.engine === "website"
+              ? {
+                  pages: b.pages,
+
+                  domain: b.domain
+                }
+              : {}
+          )
+        };
+
+        let result;
+
+        try {
+          result = priceBrief(
+            owner,
+            v,
+            doc.fingerprint,
+            plan,
+            assessment,
+            rates
+          );
+        } catch (e) {
+          return send(
+            {
+              error:
+                e instanceof Error
+                  ? e.message
+                  : "Check rates."
+            },
+            400
+          );
+        }
+
+        const threshold =
+          config.exists
+            ? config.get("threshold")
+            : 1000000;
+
+        const decision = classify(
+          result.estimate,
+          threshold
+        );
+
+        const status =
+          result.cost > result.price ||
+
+          result.runningCost >
+            result.monthly
+
+            ? "pending"
+
+            : decision;
+
+        const digest =
+          createHash("sha256")
+            .update(
+              JSON.stringify([
+                b.id,
+                assessment,
+                result,
+                threshold,
+                status
+              ])
+            )
+            .digest("hex");
+
+        if (b.action === "preview") {
+          return send({
+            ...result,
+
+            status,
+
+            threshold,
+
+            digest
+          });
+        }
+
+        if (
+          b.confirm !== true ||
+
+          digest !== b.digest
+        ) {
+          return send(
+            {
+              error:
+                "Preview again and confirm."
+            },
+            409
+          );
+        }
+
+        tx.create(quote, {
+          ...result.estimate,
+
+          created: at,
+
+          threshold,
+
+          status,
+
+          briefVersion: v,
+
+          briefFingerprint:
+            doc.fingerprint,
+
+          currency: "ZAR",
+
+          breakdown:
+            result.rows,
+
+          rateVersion:
+            b.version
+        });
+
+        tx.update(ref, {
+          assessment,
+
+          status: "priced",
+
+          quoteId: b.id,
+
+          updated: at
+        });
+
+        tx.create(
+          audit.doc(),
+
+          {
+            actor: uid,
+
+            at,
+
+            id: b.id,
+
+            note,
+
+            version: b.version,
+
+            status
+          }
+        );
+
+        return send({
+          status
+        });
+      }
+    );
+  } catch {
+    return send(
+      {
+        error:
+          "Pricing unavailable. Refresh and check before retrying."
+      },
+      503
+    );
+  }
+}
+
+export {
+  handle as GET,
+  handle as POST
+};
