@@ -11,13 +11,8 @@ import type {
   Transaction
 } from "firebase-admin/firestore";
 
-import {
-  enabled
-} from "./engineQueue";
-
-import {
-  environment
-} from "./projectFinance";
+import { enabled } from "./engineQueue";
+import { environment } from "./projectFinance";
 
 const hash = (text: string) =>
   createHash("sha256")
@@ -32,104 +27,67 @@ export const valid = (
 
 export const productId = (
   job: string
-) =>
-  hash(
-    "website-demo-v1:" + job
-  );
+) => hash("website-demo-v1:" + job);
 
 async function verified(
   db: Firestore,
-
   tx: Transaction,
-
   id: string,
-
   secret?: string
 ) {
-  if (!valid(id)) {
-    return null;
-  }
+  if (!valid(id)) return null;
 
-  const ref =
-    db.collection(
-      "coreProductLinks"
-    ).doc(id);
+  const ref = db
+    .collection("coreProductLinks")
+    .doc(id);
 
-  const link =
-    (await tx.get(ref)).data();
+  const link = (
+    await tx.get(ref)
+  ).data();
 
   if (
     !link ||
-
     link.paused !== false ||
-
     link.protocol !== 1 ||
-
     link.permission !== "directory" ||
-
     productId(link.job) !== id ||
-
-    ![
-      "test",
-      "live"
-    ].includes(link.mode)
+    !["test", "live"].includes(link.mode)
   ) {
     return null;
   }
 
   if (
     secret !== undefined &&
-
     (
       !valid(secret) ||
-
       !valid(link.keyHash) ||
-
       !timingSafeEqual(
-        Buffer.from(
-          hash(secret)
-        ),
-
-        Buffer.from(
-          link.keyHash
-        )
+        Buffer.from(hash(secret)),
+        Buffer.from(link.keyHash)
       )
     )
   ) {
     return null;
   }
 
-  const at =
-    Date.now();
+  const at = Date.now();
 
   const fresh =
-    !Number.isSafeInteger(
-      link.windowStart
-    ) ||
-
-    at -
-      link.windowStart >= 60000;
+    !Number.isSafeInteger(link.windowStart) ||
+    at - link.windowStart >= 60000;
 
   if (
     secret !== undefined &&
-
     !fresh &&
-
     link.hits >= 12
   ) {
     if (
       !link.throttled ||
-
-      link.throttled <
-        link.windowStart
+      link.throttled < link.windowStart
     ) {
-      tx.update(
-        ref,
-
-        {
-          throttled: at
-        }
-      );
+      tx.update(ref, {
+        throttled: at
+      });
     }
 
     return {
@@ -137,10 +95,9 @@ async function verified(
     } as const;
   }
 
-  const job =
-    db.collection(
-      "coreBuildJobs"
-    ).doc(link.job);
+  const job = db
+    .collection("coreBuildJobs")
+    .doc(link.job);
 
   const [
     j,
@@ -160,28 +117,19 @@ async function verified(
       "coreAgreements"
     ).doc(link.job),
 
-    db.doc(
-      "settings/platform"
-    ),
+    db.doc("settings/platform"),
 
-    db.doc(
-      "settings/coreEngines"
-    ),
+    db.doc("settings/coreEngines"),
 
-    job.collection(
-      "tasks"
-    ).doc(
-      "packageDemo"
-    )
+    job.collection("tasks")
+      .doc("packageDemo")
   );
 
-  const scope =
-    j.get("scope");
+  const scope = j.get("scope");
 
-  const pack =
-    j.get(
-      "workflow.receipts.packageDemo"
-    );
+  const pack = j.get(
+    "workflow.receipts.packageDemo"
+  );
 
   if (
     !enabled(
@@ -189,52 +137,34 @@ async function verified(
       "website"
     ) ||
 
-    platform.get(
-      "maintenance"
-    ) === true ||
+    platform.get("maintenance") === true ||
 
-    platform.get(
-      "demosPaused"
-    ) === true ||
+    platform.get("demosPaused") === true ||
 
-    j.get("status") !==
-      "completed" ||
+    j.get("status") !== "completed" ||
 
-    j.get("engine") !==
-      "website" ||
+    j.get("engine") !== "website" ||
 
-    scope?.delivery !==
-      "demo" ||
+    scope?.delivery !== "demo" ||
 
-    scope.quoteId !==
-      link.job ||
+    scope.quoteId !== link.job ||
 
-    scope.owner !==
-      link.owner ||
+    scope.owner !== link.owner ||
 
-    scope.project !==
-      link.project ||
+    scope.project !== link.project ||
 
-    scope.mode !==
-      link.mode ||
+    scope.mode !== link.mode ||
 
-    purchase.get(
-      "ownerUid"
-    ) !== link.owner ||
+    purchase.get("ownerUid") !== link.owner ||
 
-    purchase.get(
-      "quoteId"
-    ) !== link.job ||
+    purchase.get("quoteId") !== link.job ||
 
     environment(
       purchase.get("mode"),
-
       purchase.get("status")
     ) !== link.mode ||
 
-    agreement.get(
-      "owner"
-    ) !== link.owner ||
+    agreement.get("owner") !== link.owner ||
 
     agreement.get(
       "receipt.project"
@@ -248,9 +178,7 @@ async function verified(
       "terms.id"
     ) !== link.job ||
 
-    agreement.get(
-      "paymentStatus"
-    ) !== (
+    agreement.get("paymentStatus") !== (
       link.mode === "test"
         ? "test_only"
         : "verified"
@@ -265,24 +193,19 @@ async function verified(
     ) !== link.source ||
 
     !/^checked-v1-[a-f0-9]{64}$/.test(
-      j.get(
-        "workflow.receipts.tests"
-      )
+      j.get("workflow.receipts.tests")
     ) ||
 
     typeof pack !== "string" ||
 
     !pack ||
 
-    task.get("status") !==
-      "completed" ||
+    task.get("status") !== "completed" ||
 
-    task.get("receipt") !==
-      pack ||
+    task.get("receipt") !== pack ||
 
     (
       secret !== undefined &&
-
       link.pack !== pack
     )
   ) {
@@ -290,203 +213,234 @@ async function verified(
   }
 
   if (secret !== undefined) {
-    tx.update(
-      ref,
+    tx.update(ref, {
+      lastContact: at,
 
-      {
-        lastContact:
-          at,
+      windowStart: fresh
+        ? at
+        : link.windowStart,
 
-        windowStart:
-          fresh
-            ? at
-            : link.windowStart,
-
-        hits:
-          fresh
-            ? 1
-            : link.hits + 1
-      }
-    );
+      hits: fresh
+        ? 1
+        : link.hits + 1
+    });
   }
 
   return {
     limited: false,
-
     ref,
-
     link,
-
     pack
   } as const;
 }
 
-// Trusted deployment worker only.
+// Called only by the trusted deployment worker
+// after successful product packaging.
 
 export async function issueProductKey(
   db: Firestore,
-
   job: string,
-
   pack: string,
-
   version: number
 ) {
-  const id =
-    productId(job);
+  const id = productId(job);
 
-  const secret =
-    randomBytes(32)
-      .toString("hex");
+  const secret = randomBytes(32)
+    .toString("hex");
 
-  return db.runTransaction(
-    async tx => {
-      const result =
-        await verified(
-          db,
-          tx,
-          id
-        );
+  return db.runTransaction(async tx => {
+    const result = await verified(
+      db,
+      tx,
+      id
+    );
 
-      if (
-        !result ||
-
-        result.limited ||
-
-        result.pack !== pack ||
-
-        result.link.version !== version ||
-
-        result.link.job !== job
-      ) {
-        throw Error(
-          "Product unavailable or changed"
-        );
-      }
-
-      const at =
-        Date.now();
-
-      tx.update(
-        result.ref,
-
-        {
-          keyHash:
-            hash(secret),
-
-          version:
-            version + 1,
-
-          pack,
-
-          updated:
-            at,
-
-          hits: 0,
-
-          windowStart:
-            at,
-
-          lastContact: null,
-
-          throttled: null
-        }
+    if (
+      !result ||
+      result.limited ||
+      result.pack !== pack ||
+      result.link.version !== version ||
+      result.link.job !== job
+    ) {
+      throw Error(
+        "Product unavailable or changed"
       );
-
-      tx.create(
-        result.ref.collection(
-          "events"
-        ).doc(
-          String(version + 1)
-        ),
-
-        {
-          action:
-            "issue",
-
-          at,
-
-          actor:
-            "deployment-worker",
-
-          pack
-        }
-      );
-
-      return {
-        id,
-
-        secret,
-
-        release:
-          hash(pack),
-
-        pages:
-          result.link.pages,
-
-        protocol: 1
-      };
     }
-  );
+
+    const at = Date.now();
+
+    tx.update(result.ref, {
+      keyHash: hash(secret),
+
+      version: version + 1,
+
+      pack,
+
+      updated: at,
+
+      hits: 0,
+
+      windowStart: at,
+
+      lastContact: null,
+
+      throttled: null
+    });
+
+    tx.create(
+      result.ref
+        .collection("events")
+        .doc(String(version + 1)),
+      {
+        action: "issue",
+
+        at,
+
+        actor: "deployment-worker",
+
+        pack
+      }
+    );
+
+    return {
+      id,
+
+      secret,
+
+      release: hash(pack),
+
+      pages: result.link.pages,
+
+      protocol: 1
+    };
+  });
 }
+
+// Public product directory access.
+// Product credentials grant directory access only.
 
 export async function directory(
   db: Firestore,
-
   id: string,
-
   secret: string
 ) {
-  if (!valid(secret)) {
+  if (!valid(secret)) return null;
+
+  return db.runTransaction(async tx => {
+    const result = await verified(
+      db,
+      tx,
+      id,
+      secret
+    );
+
+    if (!result) return null;
+
+    if (result.limited) return result;
+
+    const { link } = result;
+
+    return {
+      protocol: 1,
+
+      product: id,
+
+      release: hash(result.pack),
+
+      pages: link.pages.map(
+        (p: {
+          title: string;
+          path: string;
+        }) => ({
+          title: p.title,
+          path: p.path
+        })
+      )
+    };
+  });
+}
+
+// Private customer access.
+// The owner UID must originate from a verified
+// StockAI-Pro customer session.
+
+export async function ownerProduct(
+  db: Firestore,
+  tx: Transaction,
+  id: string,
+  owner: string
+) {
+  const result = await verified(
+    db,
+    tx,
+    id
+  );
+
+  if (!result || result.limited) {
     return null;
   }
 
-  return db.runTransaction(
-    async tx => {
-      const result =
-        await verified(
-          db,
-          tx,
-          id,
-          secret
-        );
+  const {
+    link,
+    pack
+  } = result;
 
-      if (!result) {
-        return null;
-      }
+  if (
+    link.owner !== owner ||
 
-      if (result.limited) {
-        return result;
-      }
+    !valid(link.keyHash) ||
 
-      const {
-        link
-      } = result;
+    link.pack !== pack ||
 
-      return {
-        protocol: 1,
+    !Number.isSafeInteger(
+      link.version
+    ) ||
 
-        product: id,
+    link.version < 1
+  ) {
+    return null;
+  }
 
-        release:
-          hash(result.pack),
+  const [
+    customer,
+    user
+  ] = await tx.getAll(
+    db.collection("customers")
+      .doc(owner),
 
-        pages:
-          link.pages.map(
-            (
-              p: {
-                title: string;
-                path: string;
-              }
-            ) => ({
-              title:
-                p.title,
-
-              path:
-                p.path
-            })
-          )
-      };
-    }
+    db.collection("users")
+      .doc(owner)
   );
+
+  if (
+    !customer.exists ||
+    user.get("role") !== "customer"
+  ) {
+    return null;
+  }
+
+  return {
+    owner,
+
+    project: String(link.project),
+
+    mode: String(link.mode),
+
+    version: Number(link.version),
+
+    release: hash(pack),
+
+    pages: link.pages.map(
+      (p: {
+        title: string;
+        path: string;
+      }) => ({
+        title: p.title,
+        path: p.path
+      })
+    ) as {
+      title: string;
+      path: string;
+    }[]
+  };
 }
