@@ -1,3 +1,5 @@
+import PackageControls from "@/components/PackageControls";
+
 import Link from "next/link";
 
 import {
@@ -26,7 +28,13 @@ export default function AdminLayout({
         <Link href="/admin-portal">
           Build quotes
         </Link>
+
+        <Link href="/admin-portal/pricing">
+          Build pricing
+        </Link>
       </nav>
+
+      <PackageControls admin />
 
       {children}
     </>
