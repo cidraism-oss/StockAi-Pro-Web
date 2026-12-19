@@ -1,14 +1,6 @@
-import {
-  createHash
-} from "node:crypto";
-
-import {
-  FieldValue
-} from "firebase-admin/firestore";
-
-import {
-  identity
-} from "@/lib/identity";
+import { createHash } from "node:crypto";
+import { FieldValue } from "firebase-admin/firestore";
+import { identity } from "@/lib/identity";
 
 import {
   safeId,
@@ -16,16 +8,16 @@ import {
 } from "@/lib/projectFinance";
 
 import {
-  creditPrice
-} from "@/lib/briefPricing";
+  defaults,
+  validate
+} from "@/lib/chatPricing";
 
 const send = (
-  data: unknown,
+  data: object,
   status = 200
 ) =>
   Response.json(data, {
     status,
-
     headers: {
       "Cache-Control":
         "private, no-store"
@@ -33,11 +25,10 @@ const send = (
   });
 
 function products(
-  data:
-    FirebaseFirestore.DocumentData = {}
+  data: FirebaseFirestore.DocumentData = {}
 ) {
-  return Object.entries(data)
-    .flatMap(([id, p]) =>
+  return Object.entries(data).flatMap(
+    ([id, p]) =>
       /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id) &&
       p &&
       typeof p.name === "string" &&
@@ -50,61 +41,49 @@ function products(
         ? [
             {
               id,
-
               name: p.name.trim()
             }
           ]
         : []
-    );
+  );
 }
 
-async function handle(
-  req: Request
-) {
+async function handle(req: Request) {
   try {
-    const u =
-      await identity(req);
+    const u = await identity(req);
 
     if (u?.role !== "customer") {
       return send(
-        {
-          error:
-            "Customer access required."
-        },
+        { error: "Customer access required." },
         403
       );
     }
 
-    const {
-      db,
-      uid
-    } = u;
+    const { db, uid } = u;
 
-    const catalogue = db.doc(
-      "settings/app_pricing"
-    );
+    const catalogue =
+      db.doc("settings/app_pricing");
 
-    const customer = db.collection(
-      "customers"
-    ).doc(uid);
+    const customer =
+      db.collection("customers").doc(uid);
 
-    const account = db.collection(
-      "users"
-    ).doc(uid);
+    const account =
+      db.collection("users").doc(uid);
 
-    const purchases = db.collection(
-      "appBuilderPurchases"
-    );
+    const purchases =
+      db.collection("appBuilderPurchases");
 
     if (req.method === "GET") {
       const [
         profile,
         user,
-        list
+        list,
+        rates
       ] = await db.getAll(
         customer,
         account,
-        catalogue
+        catalogue,
+        db.doc("settings/chatPricing")
       );
 
       if (
@@ -114,50 +93,53 @@ async function handle(
         return send({}, 403);
       }
 
-      const owned = await purchases
-        .where(
-          "ownerUid",
-          "==",
-          uid
-        )
-        .get();
+      const owned =
+        await purchases
+          .where("ownerUid", "==", uid)
+          .get();
+
+      const { markup } =
+        validate(
+          rates.data() ?? defaults
+        );
 
       return send({
         products:
           products(list.data()),
 
-        example:
-          creditPrice(10000),
+        example: {
+          cost: 10000,
+          markup: markup * 100,
+          price: 10000 + markup * 100
+        },
 
-        projects: owned.docs.map(
-          d => ({
-            id: d.id,
+        projects:
+          owned.docs.map(
+            d => ({
+              id: d.id,
 
-            name:
-              d.get("title") || d.id,
+              name:
+                d.get("title") || d.id,
 
-            mode: environment(
-              d.get("mode"),
-
-              d.get("status")
-            )
-          })
-        )
+              mode: environment(
+                d.get("mode"),
+                d.get("status")
+              )
+            })
+          )
       });
     }
 
-    const b = await req
-      .json()
-      .catch(() => null);
+    const b =
+      await req.json()
+        .catch(() => null);
 
     if (
       !safeId(b?.project) ||
       !safeId(b?.product)
     ) {
       return send(
-        {
-          error: "Check selection."
-        },
+        { error: "Check selection." },
         400
       );
     }
@@ -172,13 +154,12 @@ async function handle(
         )
         .digest("hex");
 
-    const lock = customer.collection(
-      "packageRequests"
-    ).doc(key);
+    const lock =
+      customer.collection("packageRequests")
+        .doc(key);
 
-    const tickets = customer.collection(
-      "supportTickets"
-    );
+    const tickets =
+      customer.collection("supportTickets");
 
     return await db.runTransaction(
       async tx => {
@@ -190,40 +171,29 @@ async function handle(
           prior
         ] = await tx.getAll(
           customer,
-
           account,
-
           catalogue,
-
           purchases.doc(b.project),
-
           lock
         );
 
         if (
           !profile.exists ||
-          user.get("role") !==
-            "customer" ||
+          user.get("role") !== "customer" ||
           project.get("ownerUid") !== uid
         ) {
           return send(
-            {
-              error:
-                "Project unavailable."
-            },
+            { error: "Project unavailable." },
             403
           );
         }
 
-        const product = products(
-          list.data()
-        ).find(
-          p => p.id === b.product
-        );
+        const product =
+          products(list.data())
+            .find(p => p.id === b.product);
 
         const mode = environment(
           project.get("mode"),
-
           project.get("status")
         );
 
@@ -232,10 +202,7 @@ async function handle(
           mode === "unconfirmed"
         ) {
           return send(
-            {
-              error:
-                "Check project or software."
-            },
+            { error: "Check project or software." },
             409
           );
         }
@@ -259,53 +226,35 @@ async function handle(
           }
         }
 
-        const ticket =
-          tickets.doc();
+        const ticket = tickets.doc();
 
-        tx.create(
-          ticket,
-          {
-            customerId: uid,
+        tx.create(ticket, {
+          customerId: uid,
+          status: "open",
+          priority: "normal",
+          kind: "package-expansion",
+          project: b.project,
+          product: product.id,
+          mode,
+          assistant: true,
+          voice: true,
 
-            status: "open",
+          createdAt:
+            FieldValue.serverTimestamp(),
 
-            priority: "normal",
+          message:
+            "Quote requested for " +
+            product.name +
+            " with AI and voice. Project " +
+            b.project +
+            " (" +
+            mode +
+            "). Please confirm setup and monthly changes before activation."
+        });
 
-            kind:
-              "package-expansion",
-
-            project:
-              b.project,
-
-            product:
-              product.id,
-
-            mode,
-
-            assistant: true,
-
-            voice: true,
-
-            createdAt:
-              FieldValue.serverTimestamp(),
-
-            message:
-              "Quote requested for " +
-              product.name +
-              " with AI and voice. Project " +
-              b.project +
-              " (" +
-              mode +
-              "). Please confirm setup and monthly changes before activation."
-          }
-        );
-
-        tx.set(
-          lock,
-          {
-            ticket: ticket.id
-          }
-        );
+        tx.set(lock, {
+          ticket: ticket.id
+        });
 
         return send({
           message:
@@ -315,10 +264,7 @@ async function handle(
     );
   } catch {
     return send(
-      {
-        error:
-          "Package service unavailable."
-      },
+      { error: "Package service unavailable." },
       503
     );
   }
