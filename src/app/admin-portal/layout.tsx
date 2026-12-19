@@ -15,6 +15,7 @@ export default function AdminLayout({
     <>
       <nav
         aria-label="Administration"
+
         className="mx-auto flex max-w-6xl flex-wrap gap-5 px-6 py-3 text-cyan-200"
       >
         <Link href="/">
@@ -31,6 +32,10 @@ export default function AdminLayout({
 
         <Link href="/admin-portal/pricing">
           Build pricing
+        </Link>
+
+        <Link href="/admin-portal/connections">
+          Product connections
         </Link>
       </nav>
 
