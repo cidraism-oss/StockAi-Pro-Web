@@ -3,7 +3,8 @@ import {
 } from "./databasePlan";
 
 import {
-  modules
+  modules,
+  financialModule
 } from "./databaseSchema";
 
 type Scope =
@@ -16,7 +17,6 @@ type WebsiteDesign = {
 
   pages: readonly {
     title: string;
-
     path: string;
   }[];
 };
@@ -29,8 +29,34 @@ type FileTask = {
   dependsOn: string[];
 };
 
-// Call only after the server verifies
-// the design receipt and approved scope.
+const tasks: Record<string, string> = {
+  ledger:
+    "Compute account balances from balanced journals and reject duplicate source keys",
+
+  reports:
+    "Aggregate posted debits and credits by account and reporting period",
+
+  invoices:
+    "Compute customer balances from invoice totals less allocated receipts",
+
+  suppliers:
+    "Compute supplier balances from expenses less disbursements",
+
+  costing:
+    "Sum quantity times unit cost by run and divide by positive output units",
+
+  payroll:
+    "Summarise approved gross and net pay by period without personal identifiers",
+
+  bank:
+    "Reconcile statement amounts against matches and flag unmatched or overallocated lines",
+
+  tax:
+    "Summarise draft tax lines by category and rule version without filing",
+
+  stock:
+    "Calculate on-hand units and movement value by SKU and location"
+};
 
 export function websiteSourcePlan(
   scope: Scope,
@@ -38,68 +64,77 @@ export function websiteSourcePlan(
 ) {
   if (
     design.needsReview !== false ||
+
     !Array.isArray(design.moduleIds) ||
+
     !Array.isArray(design.pages) ||
+
     !design.pages.length
   ) {
-    throw new Error(
+    throw Error(
       "A reviewed website design with pages is required"
     );
   }
 
-  const database =
-    databasePlan(scope);
+  const database = databasePlan(
+    scope
+  );
 
   const ids = new Set(
     design.moduleIds
   );
 
   if (
-    ids.size !== design.moduleIds.length ||
-    ids.size !== database.approved.length ||
+    ids.size !==
+      design.moduleIds.length ||
+
+    ids.size !==
+      database.approved.length ||
+
     database.approved.some(
       id => !ids.has(id)
     )
   ) {
-    throw new Error(
+    throw Error(
       "Design differs from approved scope"
     );
   }
 
   const pages = design.pages.map(
-    ({
-      title,
-      path
-    }) => {
+    ({ title, path }) => {
       if (
         typeof title !== "string" ||
+
         !title.trim() ||
+
+        title.length > 240 ||
+
         typeof path !== "string" ||
+
         path.length > 240 ||
-        (
-          path !== "/" &&
-          !/^\/[a-z0-9-]+(?:\/[a-z0-9-]+)*$/.test(
-            path
-          )
+
+        !/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(
+          path
         ) ||
+
         /^\/(api|_next)(\/|$)/.test(
           path
         ) ||
+
         path.split("/").some(
           part =>
-            /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(
+            /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(
               part
             )
         )
       ) {
-        throw new Error(
+        throw Error(
           "Invalid or reserved website route"
         );
       }
 
       return {
         title: title.trim(),
-
         path
       };
     }
@@ -107,34 +142,38 @@ export function websiteSourcePlan(
 
   if (
     !pages.some(
-      page => page.path === "/"
+      p => p.path === "/"
     )
   ) {
-    throw new Error(
+    throw Error(
       "Missing homepage"
     );
   }
 
   const files: FileTask[] = [];
 
-  const seen = new Set<string>();
+  const seen =
+    new Set<string>();
 
   function add(
     path: string,
+
     purpose: string,
-    ...dependencies: string[]
+
+    ...deps: string[]
   ) {
     const dependsOn = [
-      ...new Set(dependencies)
+      ...new Set(deps)
     ];
 
     if (
       seen.has(path) ||
+
       dependsOn.some(
         dep => !seen.has(dep)
       )
     ) {
-      throw new Error(
+      throw Error(
         "Duplicate file or unresolved dependency " +
         path
       );
@@ -144,14 +183,15 @@ export function websiteSourcePlan(
 
     files.push({
       path,
-
       purpose,
-
       dependsOn
     });
 
     return path;
   }
+
+  const financial =
+    ids.has("ledger");
 
   const pkg = add(
     "package.json",
@@ -186,7 +226,13 @@ export function websiteSourcePlan(
   const access = add(
     "src/server/access.ts",
 
-    "Verify actor and project permissions",
+    financial
+
+      ? "Export async authorizeFinance(req: Request, moduleId: string): Promise<boolean>. " +
+        "Require verified project membership and module permission, with separate payroll access. " +
+        "Deny by default when identity cannot be verified. Never trust client role headers."
+
+      : "Verify actor and project permissions",
 
     ts
   );
@@ -194,7 +240,15 @@ export function websiteSourcePlan(
   const data = add(
     "src/server/data.ts",
 
-    "Enforce database plan and audit writes",
+    "Enforce database plan and audit writes" +
+
+    (
+      financial
+
+        ? ". Demo uses synthetic local fixtures only. No live books or credentials."
+
+        : ""
+    ),
 
     access
   );
@@ -225,20 +279,11 @@ export function websiteSourcePlan(
     api
   );
 
-  const services = new Map<
-    string,
-    string
-  >([
-    [
-      "ai",
-      brain
-    ],
-
-    [
-      "voice",
-      api
-    ]
-  ]);
+  const services =
+    new Map<string, string>([
+      ["ai", brain],
+      ["voice", api]
+    ]);
 
   const visiting =
     new Set<string>();
@@ -257,7 +302,7 @@ export function websiteSourcePlan(
       !ids.has(id) ||
       visiting.has(id)
     ) {
-      throw new Error(
+      throw Error(
         "Invalid dependency " + id
       );
     }
@@ -269,14 +314,34 @@ export function websiteSourcePlan(
         service
       );
 
+    let purpose =
+      id === "domain"
+
+        ? "Existing domain status only. No purchasing"
+
+        : "Implement " + id;
+
+    if (financialModule(id)) {
+      if (!tasks[id]) {
+        throw Error(
+          "Missing financial implementation instructions"
+        );
+      }
+
+      purpose =
+        tasks[id] +
+
+        ". Export async function preview() returning JSON-safe aggregates. " +
+
+        "Use synthetic data only, safe integer minor units, separate currencies and no writes.";
+    }
+
     const path = add(
       "src/server/features/" +
       id +
       ".ts",
 
-      id === "domain"
-        ? "Existing domain status only. No purchasing"
-        : "Implement " + id,
+      purpose,
 
       data,
 
@@ -285,19 +350,17 @@ export function websiteSourcePlan(
 
     visiting.delete(id);
 
-    services.set(
-      id,
-      path
-    );
+    services.set(id, path);
 
     return path;
   }
 
   const endpoints: string[] = [];
 
+  const internal: string[] = [];
+
   for (
-    const id
-    of database.approved
+    const id of database.approved
   ) {
     if (
       id === "ai" ||
@@ -306,27 +369,45 @@ export function websiteSourcePlan(
       continue;
     }
 
-    endpoints.push(
-      add(
-        "src/app/api/features/" +
-        id +
-        "/route.ts",
+    const privateApi =
+      financialModule(id);
 
-        "Authorize and validate " +
-        id +
-        " requests",
+    const path = add(
+      "src/app/api/features/" +
+      id +
+      "/route.ts",
 
-        access,
+      privateApi
 
-        service(id)
-      )
+        ? "Read-only private financial demo"
+
+        : "Authorize and validate " +
+          id +
+          " requests",
+
+      access,
+
+      service(id)
     );
+
+    if (
+      privateApi ||
+
+      (
+        financial &&
+        id === "auth"
+      )
+    ) {
+      internal.push(path);
+    } else {
+      endpoints.push(path);
+    }
   }
 
   const layout = add(
     "src/app/layout.tsx",
 
-    "Navigation and shared assistant",
+    "Default function returning html with <Assistant /> directly inside body. Import from @/components/Assistant",
 
     css,
 
@@ -339,15 +420,25 @@ export function websiteSourcePlan(
     page =>
       add(
         "src/app" +
+
         (
           page.path === "/"
             ? ""
             : page.path
         ) +
+
         "/page.tsx",
 
         "Render approved route " +
-        page.path,
+        page.path +
+
+        (
+          financial
+
+            ? ". Public content only. Never call private finance APIs or embed financial records."
+
+            : ""
+        ),
 
         layout,
 
@@ -360,13 +451,23 @@ export function websiteSourcePlan(
   add(
     "tests/website.test.ts",
 
-    "Check routes, permissions, isolation and approved scope",
+    "Check routes, permissions, isolation and approved scope" +
+
+    (
+      financial
+
+        ? ". Test unauthorised finance access, read-only methods and synthetic calculations."
+
+        : ""
+    ),
 
     ...routes,
 
     data,
 
-    api
+    api,
+
+    ...internal
   );
 
   return {
