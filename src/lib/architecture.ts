@@ -1,13 +1,16 @@
 import {
-  featurePlan
+  featurePlan,
+  quotedFinance
 } from "./featurePlan";
 
-type Brief = Parameters<
-  typeof featurePlan
->[0];
+import {
+  financialModule,
+  modules as definitions
+} from "./databaseSchema";
 
 type Input = {
-  brief: Brief;
+  brief:
+    Parameters<typeof featurePlan>[0];
 
   quoted: string[];
 
@@ -19,128 +22,39 @@ type Input = {
 
   advice: {
     summary: string;
-
     steps: string[];
-
     questions: string[];
   };
 };
 
-const targets: Record<
-  string,
-  string
-> = {
-  website:
-    "Responsive website",
-
-  apps:
-    "Mobile app",
-
-  software:
-    "Desktop application",
-
-  business:
-    "Business workspace"
-};
-
-const collections: Record<
-  string,
-  string[]
-> = {
-  auth: [
-    "members"
-  ],
-
-  files: [
-    "fileMetadata"
-  ],
-
-  documents: [
-    "extractions"
-  ],
-
-  ledger: [
-    "accounts",
-
-    "journals"
-  ],
-
-  payroll: [
-    "employees",
-
-    "payRuns"
-  ],
-
-  payments: [
-    "transactions"
-  ],
-
-  shop: [
-    "catalogue",
-
-    "orders"
-  ],
-
-  email: [
-    "outbox"
-  ],
-
-  messaging: [
-    "messages"
-  ],
-
-  tracking: [
-    "vehicles",
-
-    "positions"
-  ],
-
-  booking: [
-    "reservations"
-  ],
-
-  currency: [
-    "exchangeRates"
-  ],
-
-  stock: [
-    "stockMovements"
-  ]
+const targets: Record<string, string> = {
+  website: "Responsive website",
+  apps: "Mobile app",
+  software: "Desktop application",
+  business: "Business workspace"
 };
 
 export function architecture({
   brief,
-
   quoted,
-
   pages,
-
   domain,
-
   finance,
-
   advice
 }: Input) {
-  const plan = featurePlan(
-    brief
-  );
+  const plan = featurePlan(brief);
 
   const {
     engine,
     items
   } = plan;
 
-  const web =
-    engine === "website";
+  const web = engine === "website";
 
-  const ids =
-    new Set(quoted);
+  const ids = new Set(quoted);
 
   if (
-    !Object.hasOwn(
-      targets,
-      engine
-    ) ||
+    !Object.hasOwn(targets, engine) ||
 
     !ids.has(engine) ||
 
@@ -172,7 +86,6 @@ export function architecture({
 
   if (
     web &&
-
     (
       !pages ||
 
@@ -184,11 +97,8 @@ export function architecture({
 
       ![
         "existing",
-
         "subdomain"
-      ].includes(
-        domain ?? ""
-      ) ||
+      ].includes(domain ?? "") ||
 
       ids.has("subdomain") !==
         (domain === "subdomain") ||
@@ -202,8 +112,25 @@ export function architecture({
     );
   }
 
-  const checks =
-    new Set<string>();
+  if (
+    JSON.stringify(
+      quotedFinance(quoted)
+    ) !== JSON.stringify(finance) ||
+
+    JSON.stringify(
+      quotedFinance(
+        items.map(i => i.id)
+      )
+    ) !== JSON.stringify(finance)
+  ) {
+    throw Error(
+      "Financial scope mismatch"
+    );
+  }
+
+  const checks = new Set(
+    plan.checks
+  );
 
   const modules = items.map(
     item => ({
@@ -213,11 +140,11 @@ export function architecture({
 
       kind: item.kind,
 
-      dependsOn:
-        item.dependencies,
+      dependsOn: item.dependencies,
 
-      records:
-        collections[item.id] ?? []
+      records: [
+        ...definitions[item.id].records
+      ]
     })
   );
 
@@ -230,7 +157,6 @@ export function architecture({
 
         [
           "subdomain",
-
           "extraPage"
         ].includes(id)
       ) ||
@@ -243,9 +169,7 @@ export function architecture({
     }
 
     if (
-      !/^custom_[a-z0-9_]{1,60}$/.test(
-        id
-      )
+      !/^custom_[a-z0-9_]{1,60}$/.test(id)
     ) {
       throw Error(
         "Unknown quoted item"
@@ -257,8 +181,7 @@ export function architecture({
 
       title: id,
 
-      kind:
-        "Custom development",
+      kind: "Custom development",
 
       dependsOn: [],
 
@@ -266,39 +189,22 @@ export function architecture({
     });
 
     checks.add(
-      "Define the custom module " +
-      id
+      "Define the custom module " + id
     );
   }
 
-  if (
-    ids.has("ledger") !==
-      finance.includes("ledger") ||
-
-    ids.has("payroll") !==
-      finance.includes("payroll") ||
-
-    ids.has("stock") !==
-      finance.includes("inventory")
-  ) {
-    throw Error(
-      "Financial scope mismatch"
-    );
-  }
+  const a = brief.answers;
 
   const screens: {
     id: string;
-
     title: string;
-
     path: string;
-
     role: string;
   }[] = [];
 
   if (web) {
     const specified = (
-      brief.answers.product ?? ""
+      a.product ?? ""
     ).match(
       /(?:^|\n)pages?\s*:\s*([^\n]+)/i
     );
@@ -306,16 +212,18 @@ export function architecture({
     const names =
       specified?.[1]
         .split(/[,;]/)
-        .map(
-          x => x.trim()
-        )
+        .map(x => x.trim())
         .filter(Boolean) ?? [];
 
     const exact =
       names.length === pages &&
 
       new Set(names).size ===
-        names.length;
+        names.length &&
+
+      names.every(
+        name => name.length <= 240
+      );
 
     if (!exact) {
       checks.add(
@@ -325,48 +233,38 @@ export function architecture({
 
     for (
       let i = 0;
-
       i < pages!;
-
       i++
     ) {
       screens.push({
-        id:
-          "page-" + (i + 1),
+        id: "page-" + (i + 1),
 
-        title:
-          exact
+        title: exact
+          ? names[i]
+          : i
+            ? "Page " + (i + 1)
+            : "Home",
 
-            ? names[i]
+        path: i
+          ? "/page-" + (i + 1)
+          : "/",
 
-            : i === 0
-
-              ? "Home"
-
-              : "Page " + (i + 1),
-
-        path:
-          i === 0
-
-            ? "/"
-
-            : "/page-" + (i + 1),
-
-        role:
-          "visitor"
+        role: "visitor"
       });
     }
   } else {
     screens.push({
       id: "home",
-
       title: "Overview",
-
       path: "/",
-
       role: "member"
     });
   }
+
+  const privateModules =
+    modules.filter(
+      m => financialModule(m.id)
+    );
 
   for (const m of modules) {
     if (
@@ -392,9 +290,7 @@ export function architecture({
 
       [
         "ai",
-
         "voice",
-
         "auth"
       ].includes(m.id) ||
 
@@ -408,19 +304,11 @@ export function architecture({
 
       title: m.title,
 
-      path:
-        "/" + m.id,
+      path: "/" + m.id,
 
       role:
-        [
-          "ledger",
-
-          "payroll",
-
-          "stock",
-
-          "currency"
-        ].includes(m.id)
+        financialModule(m.id) ||
+        m.id === "currency"
 
           ? "finance"
 
@@ -430,9 +318,16 @@ export function architecture({
 
   if (
     web &&
-
     modules.some(
-      m => m.records.length
+      m =>
+        m.records.length &&
+
+        !financialModule(m.id) &&
+
+        !(
+          privateModules.length &&
+          m.id === "auth"
+        )
     )
   ) {
     checks.add(
@@ -440,19 +335,14 @@ export function architecture({
     );
   }
 
-  const a = brief.answers;
-
   return {
     schema: 1,
 
-    version:
-      brief.version,
+    version: brief.version,
 
-    fingerprint:
-      brief.fingerprint,
+    fingerprint: brief.fingerprint,
 
-    target:
-      targets[engine],
+    target: targets[engine],
 
     engine,
 
@@ -462,77 +352,54 @@ export function architecture({
 
     screens,
 
-    navigation:
-      screens
-        .slice(1)
-        .map(
-          s => ({
-            from:
-              screens[0].id,
+    navigation: screens
+      .slice(1)
+      .map(s => ({
+        from: screens[0].id,
 
-            to:
-              s.id,
+        to: s.id,
 
-            role:
-              s.role,
+        role: s.role,
 
-            returnTo:
-              screens[0].id
-          })
-        ),
+        returnTo: screens[0].id
+      })),
 
     permissions: {
       default: "deny",
 
       tenant: "project",
 
-      requirements:
-        a.people ?? "",
+      requirements: a.people ?? "",
 
-      visitor:
-        web
-
-          ? [
-              "read-public-content"
-            ]
-
-          : [],
+      visitor: web
+        ? ["read-public-content"]
+        : [],
 
       member: [
         "read-own-records"
       ],
 
-      finance:
-        finance.length
-
-          ? [
-              "read-authorised-finance"
-            ]
-
-          : [],
+      finance: finance.length
+        ? ["read-authorised-finance"]
+        : [],
 
       writeAccess:
         "Requires explicit server permission"
     },
 
-    integrations:
-      items
-        .filter(
-          i =>
-            i.kind ===
-              "External service"
-        )
-        .map(
-          i => ({
-            id: i.id,
+    integrations: items
+      .filter(
+        i => i.kind === "External service"
+      )
+      .map(i => ({
+        id: i.id,
 
-            setup: i.setup,
+        setup: i.setup,
 
-            mode: "mock",
+        mode: "mock",
 
-            liveAccess: false
-          })
-        ),
+        liveAccess: false
+      })),
 
     finance,
 
@@ -541,66 +408,70 @@ export function architecture({
 
       voice: true,
 
-      microphone:
-        "opt-in",
+      microphone: "opt-in",
 
       textFallback: true,
 
-      context:
-        "current project",
+      context: "current project",
 
-      requirements:
-        a.assistant ?? "",
+      requirements: a.assistant ?? "",
 
       allowedActions: [
         "explain",
-
         "draft"
       ]
     },
 
     requirements: {
-      accepted:
-        brief.source.options
-          .filter(
-            (_, i) =>
-              brief.choices[i] ===
-                "include"
-          )
-          .map(
-            x => x.text
-          ),
+      accepted: brief.source.options
+        .filter(
+          (_, i) =>
+            brief.choices[i] === "include"
+        )
+        .map(x => x.text),
 
       followups:
         brief.source.followups,
 
-      product:
-        a.product ?? "",
+      product: a.product ?? "",
 
-      workflow:
-        a.workflow ?? "",
+      workflow: a.workflow ?? "",
 
-      industry:
-        a.industry ?? "",
+      industry: a.industry ?? "",
 
-      services:
-        a.links ?? "",
+      services: a.links ?? "",
 
-      acceptance:
-        a.success ?? ""
+      acceptance: a.success ?? "",
+
+      privateFinance:
+        privateModules.map(
+          m => ({
+            id: m.id,
+
+            records: m.records,
+
+            role:
+              m.id === "payroll"
+                ? "payroll"
+                : "finance",
+
+            method: "GET",
+
+            path:
+              "/api/features/" + m.id,
+
+            data: "synthetic-only"
+          })
+        )
     },
 
     advisory: {
-      summary:
-        advice.summary,
+      summary: advice.summary,
 
-      steps:
-        advice.steps
+      steps: advice.steps
     },
 
-    checks: [
-      ...checks
-    ],
+    checks: [...checks],
 
     needsReview:
       checks.size > 0
