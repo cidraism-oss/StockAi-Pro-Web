@@ -99,6 +99,44 @@ async function verified(
     return null;
   }
 
+  const at =
+    Date.now();
+
+  const fresh =
+    !Number.isSafeInteger(
+      link.windowStart
+    ) ||
+
+    at -
+      link.windowStart >= 60000;
+
+  if (
+    secret !== undefined &&
+
+    !fresh &&
+
+    link.hits >= 12
+  ) {
+    if (
+      !link.throttled ||
+
+      link.throttled <
+        link.windowStart
+    ) {
+      tx.update(
+        ref,
+
+        {
+          throttled: at
+        }
+      );
+    }
+
+    return {
+      limited: true
+    } as const;
+  }
+
   const job =
     db.collection(
       "coreBuildJobs"
@@ -132,7 +170,9 @@ async function verified(
 
     job.collection(
       "tasks"
-    ).doc("packageDemo")
+    ).doc(
+      "packageDemo"
+    )
   );
 
   const scope =
@@ -157,44 +197,60 @@ async function verified(
       "demosPaused"
     ) === true ||
 
-    j.get("status") !== "completed" ||
+    j.get("status") !==
+      "completed" ||
 
-    j.get("engine") !== "website" ||
+    j.get("engine") !==
+      "website" ||
 
-    scope?.delivery !== "demo" ||
+    scope?.delivery !==
+      "demo" ||
 
-    scope.quoteId !== link.job ||
+    scope.quoteId !==
+      link.job ||
 
-    scope.owner !== link.owner ||
-
-    scope.project !== link.project ||
-
-    scope.mode !== link.mode ||
-
-    purchase.get("ownerUid") !==
+    scope.owner !==
       link.owner ||
 
-    purchase.get("quoteId") !==
-      link.job ||
+    scope.project !==
+      link.project ||
+
+    scope.mode !==
+      link.mode ||
+
+    purchase.get(
+      "ownerUid"
+    ) !== link.owner ||
+
+    purchase.get(
+      "quoteId"
+    ) !== link.job ||
 
     environment(
       purchase.get("mode"),
+
       purchase.get("status")
     ) !== link.mode ||
 
-    agreement.get("owner") !==
-      link.owner ||
+    agreement.get(
+      "owner"
+    ) !== link.owner ||
 
-    agreement.get("receipt.project") !==
-      link.project ||
+    agreement.get(
+      "receipt.project"
+    ) !== link.project ||
 
-    agreement.get("terms.mode") !==
-      link.mode ||
+    agreement.get(
+      "terms.mode"
+    ) !== link.mode ||
 
-    agreement.get("terms.id") !==
-      link.job ||
+    agreement.get(
+      "terms.id"
+    ) !== link.job ||
 
-    agreement.get("paymentStatus") !== (
+    agreement.get(
+      "paymentStatus"
+    ) !== (
       link.mode === "test"
         ? "test_only"
         : "verified"
@@ -218,27 +274,54 @@ async function verified(
 
     !pack ||
 
-    task.get("status") !== "completed" ||
+    task.get("status") !==
+      "completed" ||
 
-    task.get("receipt") !== pack ||
+    task.get("receipt") !==
+      pack ||
 
     (
       secret !== undefined &&
+
       link.pack !== pack
     )
   ) {
     return null;
   }
 
+  if (secret !== undefined) {
+    tx.update(
+      ref,
+
+      {
+        lastContact:
+          at,
+
+        windowStart:
+          fresh
+            ? at
+            : link.windowStart,
+
+        hits:
+          fresh
+            ? 1
+            : link.hits + 1
+      }
+    );
+  }
+
   return {
+    limited: false,
+
     ref,
+
     link,
+
     pack
-  };
+  } as const;
 }
 
 // Trusted deployment worker only.
-// Credentials are issued after packaging.
 
 export async function issueProductKey(
   db: Firestore,
@@ -268,6 +351,8 @@ export async function issueProductKey(
       if (
         !result ||
 
+        result.limited ||
+
         result.pack !== pack ||
 
         result.link.version !== version ||
@@ -279,7 +364,8 @@ export async function issueProductKey(
         );
       }
 
-      const at = Date.now();
+      const at =
+        Date.now();
 
       tx.update(
         result.ref,
@@ -294,7 +380,16 @@ export async function issueProductKey(
           pack,
 
           updated:
-            at
+            at,
+
+          hits: 0,
+
+          windowStart:
+            at,
+
+          lastContact: null,
+
+          throttled: null
         }
       );
 
@@ -306,7 +401,8 @@ export async function issueProductKey(
         ),
 
         {
-          action: "issue",
+          action:
+            "issue",
 
           at,
 
@@ -321,6 +417,12 @@ export async function issueProductKey(
         id,
 
         secret,
+
+        release:
+          hash(pack),
+
+        pages:
+          result.link.pages,
 
         protocol: 1
       };
@@ -353,6 +455,10 @@ export async function directory(
         return null;
       }
 
+      if (result.limited) {
+        return result;
+      }
+
       const {
         link
       } = result;
@@ -373,9 +479,11 @@ export async function directory(
                 path: string;
               }
             ) => ({
-              title: p.title,
+              title:
+                p.title,
 
-              path: p.path
+              path:
+                p.path
             })
           )
       };
