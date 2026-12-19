@@ -25,9 +25,7 @@ import {
 
 type Project = {
   id: string;
-
   title: string;
-
   test: boolean;
 };
 
@@ -39,35 +37,28 @@ const button =
 
 async function request(
   user: User,
-
   url: string,
-
   body?: object
 ) {
-  const res = await fetch(
-    url,
+  const res = await fetch(url, {
+    method: body ? "POST" : "GET",
 
-    {
-      method:
-        body ? "POST" : "GET",
+    cache: "no-store",
 
-      cache: "no-store",
+    headers: {
+      Authorization:
+        "Bearer " +
+        await user.getIdToken(),
 
-      headers: {
-        Authorization:
-          "Bearer " +
-          await user.getIdToken(),
+      "Content-Type":
+        "application/json"
+    },
 
-        "Content-Type":
-          "application/json"
-      },
-
-      body:
-        body
-          ? JSON.stringify(body)
-          : undefined
-    }
-  );
+    body:
+      body
+        ? JSON.stringify(body)
+        : undefined
+  });
 
   const data = await res.json();
 
@@ -86,7 +77,6 @@ function History({
   project
 }: {
   user: User;
-
   project: Project;
 }) {
   const [rows, setRows] =
@@ -126,6 +116,33 @@ function History({
   const [accepted, setAccepted] =
     useState(false);
 
+  const [quote, setQuote] =
+    useState<{
+      available: boolean;
+      version: number;
+      maximum: number;
+      markup: number;
+    }>();
+
+  async function refresh() {
+    setAccepted(false);
+
+    setQuote(undefined);
+
+    try {
+      setQuote(
+        await request(
+          user,
+          "/api/portal/ai-pricing"
+        )
+      );
+    } catch {
+      setNotice(
+        "Pricing unavailable. Free search is still available."
+      );
+    }
+  }
+
   const mode =
     project.test
       ? "test"
@@ -134,9 +151,7 @@ function History({
   const url =
     "/api/portal/memory?" +
     new URLSearchParams({
-      project:
-        project.id,
-
+      project: project.id,
       mode
     });
 
@@ -148,19 +163,14 @@ function History({
     !!text.trim() &&
     text.length <= 800;
 
-  function edit(
-    value: string
-  ) {
+  function edit(value: string) {
     if (search) {
       setReply("");
     }
 
     setSearch(undefined);
-
     setText(value);
-
     setKey("");
-
     setAccepted(false);
   }
 
@@ -174,7 +184,6 @@ function History({
     before = 0
   ) {
     setBusy(true);
-
     setNotice("");
 
     let saved = false;
@@ -195,10 +204,7 @@ function History({
             cursor =>
               request(
                 user,
-
-                url +
-                "&before=" +
-                cursor
+                url + "&before=" + cursor
               ),
 
             prior?.best
@@ -214,9 +220,7 @@ function History({
 
         setReply(
           result.best
-            .map(
-              h => h.excerpt
-            )
+            .map(h => h.excerpt)
             .join("\n\n")
         );
 
@@ -233,7 +237,6 @@ function History({
           crypto.randomUUID();
 
         setKey(id);
-
         setReply("");
 
         if (action === "save") {
@@ -249,9 +252,7 @@ function History({
             }
           );
 
-          setNotice(
-            "Note saved."
-          );
+          setNotice("Note saved.");
         } else {
           const data =
             await request(
@@ -261,26 +262,22 @@ function History({
 
               {
                 key: id,
-
-                project:
-                  project.id,
-
+                project: project.id,
                 mode,
-
                 action,
-
                 text,
 
                 accept:
                   accepted
-                    ? 110
-                    : 0
+                    ? quote?.maximum
+                    : 0,
+
+                version:
+                  quote?.version
               }
             );
 
-          setReply(
-            data.reply
-          );
+          setReply(data.reply);
 
           setNotice(
             data.charge +
@@ -291,32 +288,21 @@ function History({
         saved = true;
 
         setSearch(undefined);
-
         setText("");
-
         setKey("");
-
         setAccepted(false);
       }
 
       const page =
         await request(
           user,
-
-          url +
-          "&before=" +
-          before
+          url + "&before=" + before
         );
 
       setRows(
         old =>
           before
-
-            ? [
-                ...old,
-                ...page.rows
-              ]
-
+            ? [...old, ...page.rows]
             : page.rows
       );
 
@@ -324,13 +310,9 @@ function History({
     } catch (e) {
       setNotice(
         saved
-
           ? "Saved. Refresh history."
-
           : e instanceof Error
-
             ? e.message
-
             : "Retry without changing the text."
       );
     } finally {
@@ -340,6 +322,10 @@ function History({
 
   useEffect(() => {
     void run("load");
+
+    if (!project.test) {
+      void refresh();
+    }
   }, []);
 
   return (
@@ -347,9 +333,9 @@ function History({
       <p>
         Search up to 100 entries at a time
         without using AI credits. Leave out
-        passwords, keys and private
-        financial details. Answers cannot
-        change quotes or start builds.
+        passwords, keys and private financial
+        details. Answers cannot change quotes
+        or start builds.
       </p>
 
       <select
@@ -363,7 +349,6 @@ function History({
 
         onChange={e => {
           setKind(e.target.value);
-
           setKey("");
         }}
       >
@@ -406,10 +391,7 @@ function History({
       )}
 
       <textarea
-        className={
-          field +
-          " block w-full"
-        }
+        className={field + " block w-full"}
 
         rows={4}
 
@@ -469,8 +451,8 @@ function History({
       {search && (
         <div className="space-y-3">
           <p>
-            {search.count}
-            {" entries checked · "}
+            {search.count} entries checked
+            {" · "}
 
             {search.cursor
               ? "Older entries available"
@@ -484,24 +466,18 @@ function History({
           )}
 
           {search.best.map(
-            ({
-              note,
-              excerpt
-            }) => (
+            ({ note, excerpt }) => (
               <article
                 key={note.seq}
-
                 className={field}
               >
                 <h2 className="text-cyan-200">
                   #{note.seq}
 
                   {" · "}
-
                   {note.kind}
 
                   {" · "}
-
                   {new Date(
                     note.at
                   ).toLocaleString()}
@@ -542,46 +518,71 @@ function History({
 
       {!project.test && (
         <div className="space-y-3 rounded-xl border border-cyan-900 p-4">
-          <label className="block">
-            <input
-              type="checkbox"
-
-              disabled={locked}
-
-              checked={accepted}
-
-              onChange={e =>
-                setAccepted(
-                  e.target.checked
-                )
-              }
-            />
-
-            {" "}
-
-            Send my draft, including any
-            added notes, and excerpts from
-            up to six recent entries to
-            OpenAI. Save the exchange in
-            project history. I accept up
-            to 110 credits (R1.10),
-            including the 10% markup.
-          </label>
-
           <button
-            className={button}
+            className="underline"
 
-            disabled={
-              !question ||
-              !accepted
-            }
+            disabled={locked}
 
-            onClick={() =>
-              run("ask")
-            }
+            onClick={refresh}
           >
-            Ask CORE
+            Refresh rates
           </button>
+
+          {quote?.available ? (
+            <>
+              <label className="block">
+                <input
+                  type="checkbox"
+
+                  disabled={locked}
+
+                  checked={accepted}
+
+                  onChange={e =>
+                    setAccepted(
+                      e.target.checked
+                    )
+                  }
+                />
+
+                {" "}
+
+                Send my draft, including any
+                added notes, and excerpts from
+                up to six recent entries to
+                OpenAI. Save the exchange in
+                project history. I accept up to
+                {" "}
+                {quote.maximum} credits
+                {" (R"}
+                {(quote.maximum / 100).toFixed(2)}
+                {"), including "}
+                {quote.markup}% markup on
+                provider usage rounded up
+                to cents.
+              </label>
+
+              <button
+                className={button}
+
+                disabled={
+                  !question ||
+                  !accepted
+                }
+
+                onClick={() =>
+                  run("ask")
+                }
+              >
+                Ask CORE
+              </button>
+            </>
+          ) : (
+            <p>
+              Paid answers unavailable.
+              You can still search notes.
+            </p>
+          )}
         </div>
       )}
 
@@ -612,15 +613,12 @@ function History({
       {!busy &&
         !rows.length &&
         !notice && (
-          <p>
-            No entries yet.
-          </p>
+          <p>No entries yet.</p>
         )}
 
       {rows.map(row => (
         <article
           key={row.seq}
-
           className={field}
         >
           <h2 className="text-cyan-200">
@@ -668,25 +666,16 @@ function Projects({
     useState("");
 
   const [status, setStatus] =
-    useState(
-      "Loading projects…"
-    );
+    useState("Loading projects…");
 
   useEffect(() => {
     let active = true;
 
-    request(
-      user,
-      "/api/portal"
-    )
+    request(user, "/api/portal")
       .then(data => {
-        if (!active) {
-          return;
-        }
+        if (!active) return;
 
-        setProjects(
-          data.projects
-        );
+        setProjects(data.projects);
 
         setStatus(
           data.projects.length
@@ -719,10 +708,7 @@ function Projects({
   return (
     <>
       <select
-        className={
-          field +
-          " w-full"
-        }
+        className={field + " w-full"}
 
         aria-label="Project"
 
@@ -745,9 +731,7 @@ function Projects({
 
             {" · "}
 
-            {p.test
-              ? "Test"
-              : "Live"}
+            {p.test ? "Test" : "Live"}
 
             {" · "}
 
@@ -759,9 +743,7 @@ function Projects({
       {project && (
         <History
           key={id}
-
           user={user}
-
           project={project}
         />
       )}
@@ -774,8 +756,7 @@ export default function ProjectMemory() {
     useState<User | null>();
 
   useEffect(() => {
-    const auth =
-      clientAuth();
+    const auth = clientAuth();
 
     if (auth) {
       return onAuthStateChanged(
@@ -791,7 +772,6 @@ export default function ProjectMemory() {
     <main className="mx-auto max-w-3xl space-y-6 px-6 py-16 text-white">
       <Link
         href="/customer-portal"
-
         className="text-cyan-200"
       >
         ← Customer portal
@@ -804,15 +784,12 @@ export default function ProjectMemory() {
       {user ? (
         <Projects
           key={user.uid}
-
           user={user}
         />
       ) : (
         <p>
           {user === undefined
-
             ? "Checking account…"
-
             : "Sign in through the customer portal."}
         </p>
       )}
