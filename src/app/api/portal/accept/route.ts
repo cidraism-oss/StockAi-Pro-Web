@@ -14,12 +14,11 @@ import {
 } from "@/lib/coreDispatch";
 
 import {
-  normalise
-} from "@/lib/projectFinance";
+  featurePlan,
+  quotedFinance
+} from "@/lib/featurePlan";
 
-import {
-  enabled
-} from "@/lib/engineQueue";
+import { enabled } from "@/lib/engineQueue";
 
 const hash = (v: unknown) =>
   createHash("sha256")
@@ -29,28 +28,25 @@ const hash = (v: unknown) =>
 const send = (
   data: object,
   status = 200
-) =>
-  Response.json(data, {
-    status,
+) => Response.json(data, {
+  status,
 
-    headers: {
-      "Cache-Control":
-        "private, no-store"
-    }
-  });
+  headers: {
+    "Cache-Control":
+      "private, no-store"
+  }
+});
 
 const fail = (
   error: string,
   status = 409
-) =>
-  send({ error }, status);
+) => send({ error }, status);
 
 async function handle(
   req: Request
 ) {
   try {
-    const u =
-      await identity(req);
+    const u = await identity(req);
 
     if (u?.role !== "customer") {
       return fail(
@@ -59,17 +55,13 @@ async function handle(
       );
     }
 
-    const {
-      db,
-      uid
-    } = u;
+    const { db, uid } = u;
 
     const post =
       req.method === "POST";
 
     const body = post
-      ? await req.json()
-          .catch(() => null)
+      ? await req.json().catch(() => null)
       : null;
 
     const id = post
@@ -79,6 +71,7 @@ async function handle(
 
     if (
       typeof id !== "string" ||
+
       !/^brief-[a-f0-9]{64}$/.test(id)
     ) {
       return fail(
@@ -87,21 +80,21 @@ async function handle(
       );
     }
 
-    const customer =
-      db.collection("customers")
-        .doc(uid);
+    const customer = db
+      .collection("customers")
+      .doc(uid);
 
-    const head =
-      customer.collection("interviews")
-        .doc("scope");
+    const head = customer
+      .collection("interviews")
+      .doc("scope");
 
-    const agreement =
-      db.collection("coreAgreements")
-        .doc(id);
+    const agreement = db
+      .collection("coreAgreements")
+      .doc(id);
 
-    const rights =
-      db.collection("coreRights")
-        .doc(id);
+    const rights = db
+      .collection("coreRights")
+      .doc(id);
 
     return await db.runTransaction(
       async tx => {
@@ -118,18 +111,17 @@ async function handle(
         ] = await tx.getAll(
           customer,
 
-          db.collection("users")
-            .doc(uid),
+          db.collection("users").doc(uid),
 
           head,
 
-          db.collection("coreQuotes")
-            .doc(id),
+          db.collection("coreQuotes").doc(id),
 
           agreement,
 
-          db.collection("corePricingRequests")
-            .doc(id),
+          db.collection(
+            "corePricingRequests"
+          ).doc(id),
 
           db.doc("settings/coreEngines"),
 
@@ -140,7 +132,10 @@ async function handle(
 
         if (
           !profile.exists ||
-          account.get("role") !== "customer" ||
+
+          account.get("role") !==
+            "customer" ||
+
           saved.get("customer") !== uid
         ) {
           return fail(
@@ -155,7 +150,8 @@ async function handle(
 
             (
               post &&
-              prior.get("digest") !== body.digest
+              prior.get("digest") !==
+                body.digest
             )
           ) {
             return fail(
@@ -180,38 +176,46 @@ async function handle(
 
           !fingerprint ||
 
-          id !== "brief-" +
+          id !==
+            "brief-" +
             hash([
               uid,
               version,
               fingerprint
             ]) ||
 
-          saved.get("briefVersion") !== version ||
+          saved.get("briefVersion") !==
+            version ||
 
-          saved.get("briefFingerprint") !== fingerprint ||
+          saved.get(
+            "briefFingerprint"
+          ) !== fingerprint ||
 
-          ticket.get("status") !== "priced" ||
+          ticket.get("status") !==
+            "priced" ||
 
           ticket.get("quoteId") !== id ||
 
           ticket.get("customer") !== uid ||
 
-          ticket.get("fingerprint") !== fingerprint
+          ticket.get("fingerprint") !==
+            fingerprint
         ) {
           return fail(
             "Use the latest confirmed brief and quote."
           );
         }
 
-        const brief =
-          await tx.get(
-            head.collection("versions")
-              .doc(String(version))
-          );
+        const brief = await tx.get(
+          head.collection("versions")
+            .doc(String(version))
+        );
 
         const q =
-          saved.data() as Omit<Quote, "id">;
+          saved.data() as Omit<
+            Quote,
+            "id"
+          >;
 
         const scope =
           brief.get("scope");
@@ -222,13 +226,16 @@ async function handle(
         if (
           brief.get("owner") !== uid ||
 
-          brief.get("fingerprint") !== fingerprint ||
+          brief.get("fingerprint") !==
+            fingerprint ||
 
-          brief.get("status") !== "Customer confirmed" ||
+          brief.get("status") !==
+            "Customer confirmed" ||
 
           brief.get("pending")?.length !== 0 ||
 
-          brief.get("answers.engine") !== q.engine ||
+          brief.get("answers.engine") !==
+            q.engine ||
 
           typeof scope !== "string" ||
 
@@ -240,11 +247,14 @@ async function handle(
 
           assessment?.verified !== true ||
 
-          assessment.fingerprint !== fingerprint ||
+          assessment.fingerprint !==
+            fingerprint ||
 
           assessment.domain === "new" ||
 
-          ticket.get("features")?.includes("domain") ||
+          ticket.get("features")?.includes(
+            "domain"
+          ) ||
 
           (
             q.engine === "website" &&
@@ -268,6 +278,77 @@ async function handle(
           );
         }
 
+        // Verify the quotation breakdown
+        // before accepting financial scope.
+
+        const rows =
+          saved.get("breakdown");
+
+        if (
+          !Array.isArray(rows) ||
+
+          rows.length !== q.lines.length ||
+
+          rows.some(
+            (row, i) =>
+              !row ||
+
+              typeof row.id !== "string" ||
+
+              row.label !==
+                q.lines[i].label ||
+
+              row.price !==
+                q.lines[i].price ||
+
+              row.cost !==
+                q.lines[i].cost ||
+
+              row.id === "domain"
+          )
+        ) {
+          return fail(
+            "Review quote lines."
+          );
+        }
+
+        let selected:
+          ReturnType<typeof quotedFinance>;
+
+        try {
+          const ids = rows.map(
+            row => row.id
+          );
+
+          selected = quotedFinance(ids);
+
+          const expected = featurePlan(
+            brief.data() as Parameters<
+              typeof featurePlan
+            >[0]
+          ).items.map(
+            item => item.id
+          );
+
+          if (
+            expected.some(
+              key => !ids.includes(key)
+            ) ||
+
+            JSON.stringify(
+              quotedFinance(expected)
+            ) !== JSON.stringify(selected)
+          ) {
+            return fail(
+              "Financial requirements changed. Request a revised quote."
+            );
+          }
+        } catch {
+          return fail(
+            "Check the confirmed brief and financial dependencies."
+          );
+        }
+
         const d = q.decision;
 
         if (
@@ -278,9 +359,13 @@ async function handle(
 
           !(
             q.status === "approved" &&
+
             d &&
+
             process.env.STOCKAI_OWNER_UID &&
-            d.actor === process.env.STOCKAI_OWNER_UID
+
+            d.actor ===
+              process.env.STOCKAI_OWNER_UID
           )
         ) {
           return fail(
@@ -305,14 +390,21 @@ async function handle(
 
         if (
           !cents(price) ||
+
           !cents(monthly) ||
-          prices.length !== q.lines.length ||
+
+          prices.length !==
+            q.lines.length ||
+
           !prices.length
         ) {
           return fail(
             "Check quotation amounts."
           );
         }
+
+        // Customer intellectual property
+        // and learning declaration.
 
         if (!declaration.exists) {
           if (!post) {
@@ -322,8 +414,7 @@ async function handle(
             });
           }
 
-          const kind =
-            body.kind;
+          const kind = body.kind;
 
           const detail =
             typeof body.detail === "string"
@@ -343,7 +434,8 @@ async function handle(
               "exclusive"
             ].includes(kind) ||
 
-            typeof body.share !== "boolean" ||
+            typeof body.share !==
+              "boolean" ||
 
             detail.length > 800 ||
 
@@ -407,8 +499,7 @@ async function handle(
           return send({ state });
         }
 
-        const r =
-          declaration.data()!;
+        const r = declaration.data()!;
 
         if (
           r.owner !== uid ||
@@ -434,11 +525,9 @@ async function handle(
         ) {
           return send(
             {
-              state:
-                r.state,
+              state: r.state,
 
-              reason:
-                r.reason ?? ""
+              reason: r.reason ?? ""
             },
 
             post ? 409 : 200
@@ -466,7 +555,8 @@ async function handle(
 
                 !process.env.STOCKAI_OWNER_UID ||
 
-                r.actor !== process.env.STOCKAI_OWNER_UID ||
+                r.actor !==
+                  process.env.STOCKAI_OWNER_UID ||
 
                 r.share !== false ||
 
@@ -498,22 +588,21 @@ async function handle(
 
           fee: r.fee,
 
-          reason:
-            r.reason ?? "",
+          reason: r.reason ?? "",
 
           share:
             standard &&
             r.share === true,
 
-          declaredAt:
-            r.at,
+          declaredAt: r.at,
 
           decidedAt:
             r.decidedAt ?? null
         };
 
         const test =
-          process.env.CORE_TEST_CUSTOMER_UID === uid;
+          process.env.CORE_TEST_CUSTOMER_UID ===
+          uid;
 
         const mode =
           test ? "test" : "live";
@@ -526,6 +615,9 @@ async function handle(
             mode
           ]);
 
+        // Financial requirements are included
+        // in the customer agreement digest.
+
         const terms = {
           id,
 
@@ -533,20 +625,21 @@ async function handle(
 
           mode,
 
-          engine:
-            q.engine,
+          engine: q.engine,
 
           currency: "ZAR",
 
           scope,
 
-          lines:
-            q.lines.map(
-              (l, i) => ({
-                label: l.label,
-                price: prices[i]
-              })
-            ),
+          finance: selected,
+
+          lines: q.lines.map(
+            (l, i) => ({
+              label: l.label,
+
+              price: prices[i]
+            })
+          ),
 
           price,
 
@@ -555,8 +648,7 @@ async function handle(
           adjustment:
             price - subtotal - r.fee,
 
-          rights:
-            rightsTerms,
+          rights: rightsTerms,
 
           pages:
             assessment.pages ?? null,
@@ -566,17 +658,21 @@ async function handle(
 
           websiteTerms:
             q.engine === "website"
+
               ? "4 initial revisions included. R25 per page after launch."
+
               : ""
         };
 
-        const digest =
-          hash([
-            terms,
-            fingerprint,
-            q.status,
-            d?.at ?? null
-          ]);
+        const digest = hash([
+          terms,
+
+          fingerprint,
+
+          q.status,
+
+          d?.at ?? null
+        ]);
 
         if (!post) {
           return send({
@@ -598,7 +694,8 @@ async function handle(
         }
 
         if (
-          platform.get("maintenance") === true
+          platform.get("maintenance") ===
+          true
         ) {
           return fail(
             "Maintenance in progress.",
@@ -619,21 +716,21 @@ async function handle(
 
           monthly,
 
-          rights:
-            rightsTerms,
+          finance: selected,
 
-          acceptedAt:
-            Date.now(),
+          rights: rightsTerms,
 
-          status:
-            test
-              ? "Test demo queued"
-              : "Awaiting verified payment"
+          acceptedAt: Date.now(),
+
+          status: test
+            ? "Test demo queued"
+            : "Awaiting verified payment"
         };
 
         if (test) {
           if (
-            platform.get("demosPaused") === true ||
+            platform.get("demosPaused") ===
+              true ||
 
             !enabled(
               flags.data() ?? {},
@@ -644,33 +741,6 @@ async function handle(
               "Test demos are paused for this engine."
             );
           }
-
-          const ids: string[] =
-            saved.get("breakdown")
-              .map(
-                (row: { id: string }) =>
-                  row.id
-              );
-
-          const selected = normalise([
-            ...(
-              ids.includes("ledger")
-                ? ["ledger"]
-                : []
-            ),
-
-            ...(
-              ids.includes("payroll")
-                ? ["payroll"]
-                : []
-            ),
-
-            ...(
-              ids.includes("stock")
-                ? ["inventory"]
-                : []
-            )
-          ]);
 
           const buildBrief =
             q.engine === "website"
@@ -683,9 +753,7 @@ async function handle(
 
               : scope;
 
-          if (
-            buildBrief.length > 12000
-          ) {
+          if (buildBrief.length > 12000) {
             return fail(
               "Shorten the build brief."
             );
@@ -698,8 +766,7 @@ async function handle(
 
             mode: "test",
 
-            brief:
-              buildBrief,
+            brief: buildBrief,
 
             ...(
               selected.length
@@ -707,6 +774,7 @@ async function handle(
                 ? {
                     finance: {
                       version: 1,
+
                       selected
                     }
                   }
@@ -718,16 +786,22 @@ async function handle(
           const dispatch =
             await prepareDemo(
               db,
+
               tx,
+
               id,
+
               q,
+
               link,
+
               true
             );
 
           tx.create(
-            db.collection("coreDemoRequests")
-              .doc(id),
+            db.collection(
+              "coreDemoRequests"
+            ).doc(id),
 
             link
           );
@@ -749,14 +823,15 @@ async function handle(
 
             fingerprint,
 
-            paymentStatus:
-              test
-                ? "test_only"
-                : "unverified"
+            paymentStatus: test
+              ? "test_only"
+              : "unverified"
           }
         );
 
-        return send({ receipt });
+        return send({
+          receipt
+        });
       }
     );
   } catch {
