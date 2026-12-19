@@ -1,6 +1,10 @@
 import "server-only";
 
 import {
+  demoSource
+} from "./demoAssistant";
+
+import {
   createHash
 } from "node:crypto";
 
@@ -69,21 +73,28 @@ export const library = [
       },
 
       dependencies: {
-        next: "15.5.31",
+        next:
+          "15.5.31",
 
-        react: "19.3.1",
+        react:
+          "19.3.1",
 
-        "react-dom": "19.3.1"
+        "react-dom":
+          "19.3.1"
       },
 
       devDependencies: {
-        typescript: "5.9.3",
+        typescript:
+          "5.9.3",
 
-        "@types/node": "22.20.8",
+        "@types/node":
+          "22.20.8",
 
-        "@types/react": "19.3.4",
+        "@types/react":
+          "19.3.4",
 
-        "@types/react-dom": "19.3.0"
+        "@types/react-dom":
+          "19.3.0"
       }
     }
   ),
@@ -112,7 +123,8 @@ export const library = [
 
         esModuleInterop: true,
 
-        module: "esnext",
+        module:
+          "esnext",
 
         moduleResolution:
           "bundler",
@@ -121,13 +133,15 @@ export const library = [
 
         isolatedModules: true,
 
-        jsx: "preserve",
+        jsx:
+          "preserve",
 
         incremental: true,
 
         plugins: [
           {
-            name: "next"
+            name:
+              "next"
           }
         ],
 
@@ -157,6 +171,8 @@ export async function reuse(
   input: unknown
 ) {
   const data = input as {
+    pages?: unknown;
+
     file?: {
       path: string;
 
@@ -179,16 +195,21 @@ export async function reuse(
 
   if (
     !file ||
+
     !Array.isArray(data?.paths) ||
+
     !data.paths.includes(
       "src/app/page.tsx"
     ) ||
+
     !data.paths.includes(
       file.path
     ) ||
+
     !Array.isArray(
       data.dependencies
     ) ||
+
     !Array.isArray(
       file.dependsOn
     )
@@ -196,9 +217,31 @@ export async function reuse(
     return null;
   }
 
+  const source =
+    demoSource(
+      file.path,
+      data.pages
+    );
+
+  if (source !== null) {
+    return {
+      incoming: 0,
+
+      outgoing: 0,
+
+      value: {
+        path:
+          file.path,
+
+        source
+      }
+    };
+  }
+
   const item = library.find(
     c =>
       c.path === file.path &&
+
       c.purpose === file.purpose
   );
 
@@ -214,17 +257,22 @@ export async function reuse(
   ) {
     if (
       deps.length ||
+
       file.dependsOn.length
     ) {
       return null;
     }
   } else if (
     file.dependsOn.length !== 1 ||
+
     file.dependsOn[0] !==
       "package.json" ||
+
     deps.length !== 1 ||
+
     deps[0]?.path !==
       "package.json" ||
+
     deps[0].source !==
       library[0].source
   ) {
@@ -242,6 +290,7 @@ export async function reuse(
 
       if (
         record.get("active") !== true ||
+
         record.get("path") !==
           item.path
       ) {
