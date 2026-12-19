@@ -8,6 +8,10 @@ import {
   screen
 } from "./buildGuard";
 
+import {
+  reuse
+} from "./componentLibrary";
+
 export type Route = {
   provider:
     | "openai"
@@ -119,6 +123,21 @@ export async function requestAI(
       throw Error(
         "Build policy check required"
       );
+    }
+
+    if (
+      instructions.startsWith(
+        "Write one complete file for a Next.js App Router TypeScript website demo."
+      )
+    ) {
+      const hit = await reuse(
+        database(),
+        data
+      );
+
+      if (hit) {
+        return hit;
+      }
     }
   }
 
