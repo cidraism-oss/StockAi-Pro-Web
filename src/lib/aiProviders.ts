@@ -1,7 +1,17 @@
 import "server-only";
 
+import {
+  database
+} from "./store";
+
+import {
+  screen
+} from "./buildGuard";
+
 export type Route = {
-  provider: "openai" | "anthropic";
+  provider:
+    | "openai"
+    | "anthropic";
 
   model: string;
 
@@ -15,7 +25,9 @@ export type Task =
   | "review"
   | "repair";
 
-function secret(r: Route) {
+function secret(
+  r: Route
+) {
   return r.provider === "openai"
     ? process.env.OPENAI_API_KEY
     : process.env.ANTHROPIC_API_KEY;
@@ -26,17 +38,17 @@ function secret(r: Route) {
 export function routes(
   task: Task
 ): Route[] {
-  const config = JSON.parse(
+  const list = JSON.parse(
     process.env.CORE_AI_ROUTES ?? "{}"
-  );
-
-  const list = config[task];
+  )[task];
 
   if (
     !Array.isArray(list) ||
     list.length > 2
   ) {
-    throw Error("Check AI routes");
+    throw Error(
+      "Check AI routes"
+    );
   }
 
   const active = list.filter(
@@ -80,44 +92,66 @@ export function routes(
 
 export async function requestAI(
   r: Route,
-
   instructions: string,
-
   input: string,
-
   schema: object,
-
   limit: number
 ) {
-  const key = secret(r);
+  if (
+    !instructions.startsWith(
+      "Classify the selected month's question."
+    )
+  ) {
+    let data: unknown = input;
+
+    try {
+      data = JSON.parse(input);
+    } catch {}
+
+    if (
+      await screen(
+        database(),
+        "provider",
+        "worker",
+        data
+      ) !== "allow"
+    ) {
+      throw Error(
+        "Build policy check required"
+      );
+    }
+  }
+
+  const key =
+    secret(r);
 
   if (!key) {
-    throw Error("Provider unavailable");
+    throw Error(
+      "Provider unavailable"
+    );
   }
 
   const open =
     r.provider === "openai";
 
   const headers = new Headers({
-    "Content-Type": "application/json"
+    "Content-Type":
+      "application/json"
   });
 
   if (open) {
     headers.set(
       "Authorization",
-
       "Bearer " + key
     );
   } else {
     headers.set(
       "x-api-key",
-
       key
     );
 
     headers.set(
       "anthropic-version",
-
       "2023-06-01"
     );
   }
@@ -174,7 +208,6 @@ export async function requestAI(
     open
       ? "https://api.openai.com/v1/responses"
       : "https://api.anthropic.com/v1/messages",
-
     {
       method: "POST",
 
@@ -184,13 +217,15 @@ export async function requestAI(
 
       cache: "no-store",
 
-      signal: AbortSignal.timeout(
-        limit <= 256
-          ? 12000
-          : 45000
-      ),
+      signal:
+        AbortSignal.timeout(
+          limit <= 256
+            ? 12000
+            : 45000
+        ),
 
-      body: JSON.stringify(payload)
+      body:
+        JSON.stringify(payload)
     }
   );
 
@@ -204,9 +239,11 @@ export async function requestAI(
     );
   }
 
-  const data = await res.json();
+  const data =
+    await res.json();
 
-  const usage = data.usage;
+  const usage =
+    data.usage;
 
   const counts = [
     usage?.input_tokens,
@@ -217,11 +254,9 @@ export async function requestAI(
       open
         ? []
         : [
-            usage?.cache_read_input_tokens ??
-              0,
+            usage?.cache_read_input_tokens ?? 0,
 
-            usage?.cache_creation_input_tokens ??
-              0
+            usage?.cache_creation_input_tokens ?? 0
           ]
     )
   ];
@@ -234,7 +269,9 @@ export async function requestAI(
         n < 10000000
     )
   ) {
-    throw Error("Missing usage");
+    throw Error(
+      "Missing usage"
+    );
   }
 
   const incoming =
@@ -242,7 +279,8 @@ export async function requestAI(
     (counts[2] ?? 0) +
     (counts[3] ?? 0);
 
-  const outgoing = counts[1];
+  const outgoing =
+    counts[1];
 
   const complete = open
     ? data.status === "completed"
@@ -250,7 +288,11 @@ export async function requestAI(
 
   const parts = open
     ? data.output?.find?.(
-        (x: { type: string }) =>
+        (
+          x: {
+            type: string;
+          }
+        ) =>
           x.type === "message"
       )?.content
     : data.content;
