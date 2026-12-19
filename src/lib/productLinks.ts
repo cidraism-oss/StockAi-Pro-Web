@@ -1,0 +1,384 @@
+import "server-only";
+
+import {
+  createHash,
+  randomBytes,
+  timingSafeEqual
+} from "node:crypto";
+
+import type {
+  Firestore,
+  Transaction
+} from "firebase-admin/firestore";
+
+import {
+  enabled
+} from "./engineQueue";
+
+import {
+  environment
+} from "./projectFinance";
+
+const hash = (text: string) =>
+  createHash("sha256")
+    .update(text)
+    .digest("hex");
+
+export const valid = (
+  id: unknown
+): id is string =>
+  typeof id === "string" &&
+  /^[a-f0-9]{64}$/.test(id);
+
+export const productId = (
+  job: string
+) =>
+  hash(
+    "website-demo-v1:" + job
+  );
+
+async function verified(
+  db: Firestore,
+
+  tx: Transaction,
+
+  id: string,
+
+  secret?: string
+) {
+  if (!valid(id)) {
+    return null;
+  }
+
+  const ref =
+    db.collection(
+      "coreProductLinks"
+    ).doc(id);
+
+  const link =
+    (await tx.get(ref)).data();
+
+  if (
+    !link ||
+
+    link.paused !== false ||
+
+    link.protocol !== 1 ||
+
+    link.permission !== "directory" ||
+
+    productId(link.job) !== id ||
+
+    ![
+      "test",
+      "live"
+    ].includes(link.mode)
+  ) {
+    return null;
+  }
+
+  if (
+    secret !== undefined &&
+
+    (
+      !valid(secret) ||
+
+      !valid(link.keyHash) ||
+
+      !timingSafeEqual(
+        Buffer.from(
+          hash(secret)
+        ),
+
+        Buffer.from(
+          link.keyHash
+        )
+      )
+    )
+  ) {
+    return null;
+  }
+
+  const job =
+    db.collection(
+      "coreBuildJobs"
+    ).doc(link.job);
+
+  const [
+    j,
+    purchase,
+    agreement,
+    platform,
+    engines,
+    task
+  ] = await tx.getAll(
+    job,
+
+    db.collection(
+      "appBuilderPurchases"
+    ).doc(link.project),
+
+    db.collection(
+      "coreAgreements"
+    ).doc(link.job),
+
+    db.doc(
+      "settings/platform"
+    ),
+
+    db.doc(
+      "settings/coreEngines"
+    ),
+
+    job.collection(
+      "tasks"
+    ).doc("packageDemo")
+  );
+
+  const scope =
+    j.get("scope");
+
+  const pack =
+    j.get(
+      "workflow.receipts.packageDemo"
+    );
+
+  if (
+    !enabled(
+      engines.data() ?? {},
+      "website"
+    ) ||
+
+    platform.get(
+      "maintenance"
+    ) === true ||
+
+    platform.get(
+      "demosPaused"
+    ) === true ||
+
+    j.get("status") !== "completed" ||
+
+    j.get("engine") !== "website" ||
+
+    scope?.delivery !== "demo" ||
+
+    scope.quoteId !== link.job ||
+
+    scope.owner !== link.owner ||
+
+    scope.project !== link.project ||
+
+    scope.mode !== link.mode ||
+
+    purchase.get("ownerUid") !==
+      link.owner ||
+
+    purchase.get("quoteId") !==
+      link.job ||
+
+    environment(
+      purchase.get("mode"),
+      purchase.get("status")
+    ) !== link.mode ||
+
+    agreement.get("owner") !==
+      link.owner ||
+
+    agreement.get("receipt.project") !==
+      link.project ||
+
+    agreement.get("terms.mode") !==
+      link.mode ||
+
+    agreement.get("terms.id") !==
+      link.job ||
+
+    agreement.get("paymentStatus") !== (
+      link.mode === "test"
+        ? "test_only"
+        : "verified"
+    ) ||
+
+    j.get(
+      "workflow.receipts.assistant"
+    ) !== link.assistant ||
+
+    j.get(
+      "workflow.receipts.generate"
+    ) !== link.source ||
+
+    !/^checked-v1-[a-f0-9]{64}$/.test(
+      j.get(
+        "workflow.receipts.tests"
+      )
+    ) ||
+
+    typeof pack !== "string" ||
+
+    !pack ||
+
+    task.get("status") !== "completed" ||
+
+    task.get("receipt") !== pack ||
+
+    (
+      secret !== undefined &&
+      link.pack !== pack
+    )
+  ) {
+    return null;
+  }
+
+  return {
+    ref,
+    link,
+    pack
+  };
+}
+
+// Trusted deployment worker only.
+// Credentials are issued after packaging.
+
+export async function issueProductKey(
+  db: Firestore,
+
+  job: string,
+
+  pack: string,
+
+  version: number
+) {
+  const id =
+    productId(job);
+
+  const secret =
+    randomBytes(32)
+      .toString("hex");
+
+  return db.runTransaction(
+    async tx => {
+      const result =
+        await verified(
+          db,
+          tx,
+          id
+        );
+
+      if (
+        !result ||
+
+        result.pack !== pack ||
+
+        result.link.version !== version ||
+
+        result.link.job !== job
+      ) {
+        throw Error(
+          "Product unavailable or changed"
+        );
+      }
+
+      const at = Date.now();
+
+      tx.update(
+        result.ref,
+
+        {
+          keyHash:
+            hash(secret),
+
+          version:
+            version + 1,
+
+          pack,
+
+          updated:
+            at
+        }
+      );
+
+      tx.create(
+        result.ref.collection(
+          "events"
+        ).doc(
+          String(version + 1)
+        ),
+
+        {
+          action: "issue",
+
+          at,
+
+          actor:
+            "deployment-worker",
+
+          pack
+        }
+      );
+
+      return {
+        id,
+
+        secret,
+
+        protocol: 1
+      };
+    }
+  );
+}
+
+export async function directory(
+  db: Firestore,
+
+  id: string,
+
+  secret: string
+) {
+  if (!valid(secret)) {
+    return null;
+  }
+
+  return db.runTransaction(
+    async tx => {
+      const result =
+        await verified(
+          db,
+          tx,
+          id,
+          secret
+        );
+
+      if (!result) {
+        return null;
+      }
+
+      const {
+        link
+      } = result;
+
+      return {
+        protocol: 1,
+
+        product: id,
+
+        release:
+          hash(result.pack),
+
+        pages:
+          link.pages.map(
+            (
+              p: {
+                title: string;
+                path: string;
+              }
+            ) => ({
+              title: p.title,
+
+              path: p.path
+            })
+          )
+      };
+    }
+  );
+}
