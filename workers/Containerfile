@@ -1,0 +1,20 @@
+FROM node:24-bookworm-slim
+
+WORKDIR /opt/check
+
+COPY package.json ./platform.json
+
+RUN node -e "const p=require('./platform.json');const all={...p.dependencies,...p.devDependencies};const names=['next','react','react-dom','typescript','@types/node','@types/react','@types/react-dom'];require('fs').writeFileSync('package.json',JSON.stringify({private:true,type:'module',dependencies:Object.fromEntries(names.map(k=>[k,all[k]]))}))" \
+ && npm install --ignore-scripts --no-audit --no-fund \
+ && npm cache clean --force \
+ && rm platform.json
+
+COPY workers/checkWebsite.ts workers/runWebsite.mjs ./
+
+ENV NEXT_TELEMETRY_DISABLED=1 CI=1
+
+USER 1000:1000
+
+ENTRYPOINT ["node"]
+
+CMD ["checkWebsite.ts"]
