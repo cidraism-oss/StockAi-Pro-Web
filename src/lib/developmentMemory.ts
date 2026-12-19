@@ -1,6 +1,10 @@
 import "server-only";
 
 import {
+  learn
+} from "./specialists";
+
+import {
   createHash
 } from "node:crypto";
 
@@ -15,21 +19,15 @@ import {
 
 type Scope = {
   owner: string;
-
   project: string;
-
   mode: "test" | "live";
 };
 
 type Outcome = {
   stage: string;
-
   attempt: number;
-
   at: number;
-
   ok: boolean;
-
   receipts: Record<string, string>;
 };
 
@@ -40,10 +38,7 @@ function history(
   if (
     !s.owner ||
     !s.project ||
-    ![
-      "test",
-      "live"
-    ].includes(s.mode)
+    !["test", "live"].includes(s.mode)
   ) {
     throw Error(
       "Invalid scope"
@@ -103,15 +98,10 @@ export async function remember(
 
   const event = {
     stage,
-
     attempt,
-
     at,
-
     ok,
-
     version: 1,
-
     shared: false
   };
 
@@ -204,37 +194,56 @@ export async function remember(
 
   const verified =
     ok &&
+
     design?.engine === "website" &&
+
     design.needsReview === false &&
+
     arch.get("owner") === scope.owner &&
+
     arch.get("project") === scope.project &&
+
     arch.get("mode") === scope.mode &&
+
     arch.get("quoteId") === id &&
+
     receipts.design ===
       "architecture-v1-" +
       arch.get("digest") &&
+
     source.get("digest") ===
       arch.get("digest") &&
+
     Number.isSafeInteger(
       source.get("total")
     ) &&
+
     source.get("total") > 0 &&
+
     source.get("completed") ===
       source.get("total") &&
+
     /^source-v1-[a-f0-9]{64}$/.test(
       receipts.generate
     ) &&
+
     report.get("base") ===
       receipts.generate &&
+
     report.get("status") ===
       "checked" &&
+
     /^[a-f0-9]{64}$/.test(
       digest
     ) &&
+
     receipts.tests ===
       "checked-v1-" + digest &&
+
     Array.isArray(patches) &&
+
     patches.length === rows.length &&
+
     patches.every(
       (p, i) =>
         p === String(i + 1) &&
@@ -242,8 +251,11 @@ export async function remember(
         rows[i].get("status") ===
           "saved"
     ) &&
+
     Array.isArray(design.screens) &&
+
     Array.isArray(design.modules) &&
+
     design.modules.every(
       (
         m: {
@@ -251,14 +263,49 @@ export async function remember(
         }
       ) =>
         typeof m?.id === "string" &&
+
         Object.hasOwn(
           modules,
           m.id
         )
     );
 
+  if (
+    verified &&
+
+    stage === "tests" &&
+
+    !arch.get("learningRecorded") &&
+
+    arch.get("learningBlocked") !== true
+  ) {
+    learn(
+      db,
+
+      tx,
+
+      scope.mode,
+
+      design.modules.map(
+        (m: { id: string }) =>
+          m.id
+      ),
+
+      issues
+    );
+
+    tx.update(
+      arch.ref,
+
+      {
+        learningRecorded: true
+      }
+    );
+  }
+
   tx.set(
     target,
+
     {
       ...event,
 
@@ -292,6 +339,7 @@ export async function remember(
               packaged:
                 stage === "packageDemo"
             }
+
           : {}
       )
     }
@@ -314,11 +362,14 @@ export async function recentBuilds(
     .get();
 
   return result.docs
+
     .filter(
       d =>
         d.get("checked") === true &&
+
         d.get("packaged") === true
     )
+
     .map(
       d => ({
         pages:
