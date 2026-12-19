@@ -72,7 +72,9 @@ async function handle(
         await (
           cursor
 
-            ? query.startAfter(cursor)
+            ? query.startAfter(
+                cursor
+              )
 
             : query
         )
@@ -91,7 +93,9 @@ async function handle(
                 protocol,
                 paused,
                 keyHash,
-                updated
+                updated,
+                lastContact,
+                throttled
               } = d.data();
 
               return {
@@ -109,6 +113,12 @@ async function handle(
 
                 issued:
                   valid(keyHash),
+
+                lastContact:
+                  lastContact ?? null,
+
+                throttled:
+                  throttled ?? null,
 
                 updated
               };
