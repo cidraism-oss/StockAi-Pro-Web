@@ -1,5 +1,10 @@
 import "server-only";
 
+import {
+  widget,
+  widgetPath
+} from "./voiceWidget";
+
 export const brainPath =
   "src/server/assistant.ts";
 
@@ -10,6 +15,10 @@ export function demoSource(
   path: string,
   pages: unknown
 ) {
+  if (path === widgetPath) {
+    return widget;
+  }
+
   if (
     path !== brainPath &&
     path !== apiPath
@@ -22,32 +31,48 @@ export function demoSource(
     !pages.length ||
     pages.length > 100
   ) {
-    throw Error("Invalid demo pages");
+    throw Error(
+      "Invalid demo pages"
+    );
   }
 
-  const publicPages = pages.map(page => {
-    const title = page?.title;
-    const route = page?.path;
+  const publicPages = pages.map(
+    page => {
+      const title = page?.title;
 
-    if (
-      typeof title !== "string" ||
-      !title.trim() ||
-      title.length > 240 ||
-      typeof route !== "string" ||
-      !/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(
-        route
-      ) ||
-      /^\/(api|_next)(\/|$)/.test(route) ||
-      route.length > 240
-    ) {
-      throw Error("Invalid public page");
+      const route = page?.path;
+
+      if (
+        typeof title !== "string" ||
+
+        !title.trim() ||
+
+        title.length > 240 ||
+
+        typeof route !== "string" ||
+
+        !/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(
+          route
+        ) ||
+
+        /^\/(api|_next)(\/|$)/.test(
+          route
+        ) ||
+
+        route.length > 240
+      ) {
+        throw Error(
+          "Invalid public page"
+        );
+      }
+
+      return {
+        title: title.trim(),
+
+        path: route
+      };
     }
-
-    return {
-      title: title.trim(),
-      path: route
-    };
-  });
+  );
 
   if (path === brainPath) {
     return (
@@ -56,10 +81,7 @@ export function demoSource(
       ";\n" +
       String.raw`
 function words(text: string) {
-  return text
-    .normalize("NFKC")
-    .toLowerCase()
-    .match(/[\p{L}\p{N}]+/gu) ?? [];
+  return text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
 export function answer(message: string) {
@@ -91,15 +113,13 @@ export function answer(message: string) {
     : pages;
 
   return {
-    kind:
-      found.length
-        ? "matches"
-        : "directory",
+    kind: found.length
+      ? "matches"
+      : "directory",
 
-    reply:
-      links
-        .map(item => item.title)
-        .join(", "),
+    reply: links
+      .map(item => item.title)
+      .join(", "),
 
     links
   };
@@ -110,9 +130,14 @@ export function answer(message: string) {
 
   return `import { answer } from "../../../server/assistant";
 
-export async function POST(request: Request) {
-  const error = (status: number) =>
-    new Response(null, { status });
+export async function POST(
+  request: Request
+) {
+  const error = (
+    status: number
+  ) => new Response(null, {
+    status
+  });
 
   if (
     request.headers
@@ -123,23 +148,29 @@ export async function POST(request: Request) {
     return error(415);
   }
 
-  const reader = request.body?.getReader();
+  const reader =
+    request.body?.getReader();
 
   if (!reader) {
     return error(400);
   }
 
   try {
-    const decoder = new TextDecoder(
-      "utf-8",
-      { fatal: true }
-    );
+    const decoder =
+      new TextDecoder(
+        "utf-8",
+        {
+          fatal: true
+        }
+      );
 
     let size = 0;
+
     let raw = "";
 
     while (true) {
-      const part = await reader.read();
+      const part =
+        await reader.read();
 
       if (part.done) {
         break;
@@ -155,7 +186,9 @@ export async function POST(request: Request) {
 
       raw += decoder.decode(
         part.value,
-        { stream: true }
+        {
+          stream: true
+        }
       );
     }
 
@@ -167,7 +200,9 @@ export async function POST(request: Request) {
 
     if (
       typeof text !== "string" ||
+
       !text.trim() ||
+
       text.length > 1000
     ) {
       return error(400);
@@ -177,7 +212,8 @@ export async function POST(request: Request) {
       answer(text),
       {
         headers: {
-          "Cache-Control": "no-store"
+          "Cache-Control":
+            "no-store"
         }
       }
     );
