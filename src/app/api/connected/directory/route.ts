@@ -46,6 +46,26 @@ export async function GET(
         key[2]
       );
 
+    if (
+      result &&
+      "limited" in result
+    ) {
+      return new Response(
+        null,
+
+        {
+          status: 429,
+
+          headers: {
+            ...headers,
+
+            "Retry-After":
+              "60"
+          }
+        }
+      );
+    }
+
     return result
 
       ? Response.json(
