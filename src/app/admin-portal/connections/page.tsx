@@ -7,7 +7,6 @@ import {
 
 import {
   onAuthStateChanged,
-
   type User
 } from "firebase/auth";
 
@@ -23,6 +22,10 @@ type Item = {
   mode: string;
 
   protocol: number;
+
+  lastContact: number | null;
+
+  throttled: number | null;
 
   version: number;
 
@@ -135,7 +138,9 @@ function Manager({
 
       say(
         change
+
           ? "Change saved. List refreshed."
+
           : ""
       );
     } catch (e) {
@@ -290,6 +295,34 @@ function Manager({
                 "en-ZA"
               )}
             </p>
+
+            <p>
+              Last verified directory request
+              {" · "}
+
+              {item.lastContact
+
+                ? new Date(
+                    item.lastContact
+                  ).toLocaleString(
+                    "en-ZA"
+                  )
+
+                : "No contact recorded"}
+            </p>
+
+            {item.throttled && (
+              <p className="text-amber-200">
+                Last rate limit
+                {" · "}
+
+                {new Date(
+                  item.throttled
+                ).toLocaleString(
+                  "en-ZA"
+                )}
+              </p>
+            )}
 
             <button
               disabled={busy}
