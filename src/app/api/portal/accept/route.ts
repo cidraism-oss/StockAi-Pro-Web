@@ -1,10 +1,6 @@
-import {
-  createHash
-} from "node:crypto";
+import { createHash } from "node:crypto";
 
-import {
-  identity
-} from "@/lib/identity";
+import { identity } from "@/lib/identity";
 
 import {
   cents,
@@ -25,48 +21,40 @@ import {
   enabled
 } from "@/lib/engineQueue";
 
-const hash = (
-  v: unknown
-) =>
+const hash = (v: unknown) =>
   createHash("sha256")
-    .update(
-      JSON.stringify(v)
-    )
+    .update(JSON.stringify(v))
     .digest("hex");
 
 const send = (
-  data: unknown,
-
+  data: object,
   status = 200
 ) =>
-  Response.json(
-    data,
+  Response.json(data, {
+    status,
 
-    {
-      status,
-
-      headers: {
-        "Cache-Control":
-          "private, no-store"
-      }
+    headers: {
+      "Cache-Control":
+        "private, no-store"
     }
-  );
+  });
+
+const fail = (
+  error: string,
+  status = 409
+) =>
+  send({ error }, status);
 
 async function handle(
   req: Request
 ) {
   try {
-    const u = await identity(req);
+    const u =
+      await identity(req);
 
-    if (
-      u?.role !== "customer"
-    ) {
-      return send(
-        {
-          error:
-            "Customer sign-in required."
-        },
-
+    if (u?.role !== "customer") {
+      return fail(
+        "Customer sign-in required.",
         403
       );
     }
@@ -80,49 +68,40 @@ async function handle(
       req.method === "POST";
 
     const body = post
-
-      ? await req
-          .json()
+      ? await req.json()
           .catch(() => null)
-
       : null;
 
     const id = post
-
       ? body?.id
-
-      : new URL(
-          req.url
-        ).searchParams.get("id");
+      : new URL(req.url)
+          .searchParams.get("id");
 
     if (
       typeof id !== "string" ||
-
       !/^brief-[a-f0-9]{64}$/.test(id)
     ) {
-      return send(
-        {
-          error: "Invalid quote."
-        },
-
+      return fail(
+        "Invalid quote.",
         400
       );
     }
 
     const customer =
-      db.collection(
-        "customers"
-      ).doc(uid);
+      db.collection("customers")
+        .doc(uid);
 
     const head =
-      customer.collection(
-        "interviews"
-      ).doc("scope");
+      customer.collection("interviews")
+        .doc("scope");
 
     const agreement =
-      db.collection(
-        "coreAgreements"
-      ).doc(id);
+      db.collection("coreAgreements")
+        .doc(id);
+
+    const rights =
+      db.collection("coreRights")
+        .doc(id);
 
     return await db.runTransaction(
       async tx => {
@@ -134,77 +113,53 @@ async function handle(
           prior,
           ticket,
           flags,
-          platform
+          platform,
+          declaration
         ] = await tx.getAll(
           customer,
 
-          db.collection(
-            "users"
-          ).doc(uid),
+          db.collection("users")
+            .doc(uid),
 
           head,
 
-          db.collection(
-            "coreQuotes"
-          ).doc(id),
+          db.collection("coreQuotes")
+            .doc(id),
 
           agreement,
 
-          db.collection(
-            "corePricingRequests"
-          ).doc(id),
+          db.collection("corePricingRequests")
+            .doc(id),
 
-          db.doc(
-            "settings/coreEngines"
-          ),
+          db.doc("settings/coreEngines"),
 
-          db.doc(
-            "settings/platform"
-          )
+          db.doc("settings/platform"),
+
+          rights
         );
 
         if (
           !profile.exists ||
-
-          account.get(
-            "role"
-          ) !== "customer" ||
-
-          saved.get(
-            "customer"
-          ) !== uid
+          account.get("role") !== "customer" ||
+          saved.get("customer") !== uid
         ) {
-          return send(
-            {
-              error:
-                "Quote unavailable."
-            },
-
+          return fail(
+            "Quote unavailable.",
             403
           );
         }
 
         if (prior.exists) {
           if (
-            prior.get(
-              "owner"
-            ) !== uid ||
+            prior.get("owner") !== uid ||
 
             (
               post &&
-
-              prior.get(
-                "digest"
-              ) !== body.digest
+              prior.get("digest") !== body.digest
             )
           ) {
-            return send(
-              {
-                error:
-                  "Reload the accepted quote."
-              },
-
-              409
+            return fail(
+              "Reload the accepted quote."
             );
           }
 
@@ -221,71 +176,42 @@ async function handle(
           latest.get("fingerprint");
 
         if (
-          !Number.isSafeInteger(
-            version
-          ) ||
+          !Number.isSafeInteger(version) ||
 
           !fingerprint ||
 
-          id !==
-            "brief-" +
-
+          id !== "brief-" +
             hash([
               uid,
-
               version,
-
               fingerprint
             ]) ||
 
-          saved.get(
-            "briefVersion"
-          ) !== version ||
+          saved.get("briefVersion") !== version ||
 
-          saved.get(
-            "briefFingerprint"
-          ) !== fingerprint ||
+          saved.get("briefFingerprint") !== fingerprint ||
 
-          ticket.get(
-            "status"
-          ) !== "priced" ||
+          ticket.get("status") !== "priced" ||
 
-          ticket.get(
-            "quoteId"
-          ) !== id ||
+          ticket.get("quoteId") !== id ||
 
-          ticket.get(
-            "customer"
-          ) !== uid ||
+          ticket.get("customer") !== uid ||
 
-          ticket.get(
-            "fingerprint"
-          ) !== fingerprint
+          ticket.get("fingerprint") !== fingerprint
         ) {
-          return send(
-            {
-              error:
-                "Use the latest confirmed brief and quote."
-            },
-
-            409
+          return fail(
+            "Use the latest confirmed brief and quote."
           );
         }
 
         const brief =
           await tx.get(
-            head.collection(
-              "versions"
-            ).doc(
-              String(version)
-            )
+            head.collection("versions")
+              .doc(String(version))
           );
 
         const q =
-          saved.data() as Omit<
-            Quote,
-            "id"
-          >;
+          saved.data() as Omit<Quote, "id">;
 
         const scope =
           brief.get("scope");
@@ -294,25 +220,15 @@ async function handle(
           ticket.get("assessment");
 
         if (
-          brief.get(
-            "owner"
-          ) !== uid ||
+          brief.get("owner") !== uid ||
 
-          brief.get(
-            "fingerprint"
-          ) !== fingerprint ||
+          brief.get("fingerprint") !== fingerprint ||
 
-          brief.get(
-            "status"
-          ) !== "Customer confirmed" ||
+          brief.get("status") !== "Customer confirmed" ||
 
-          brief.get(
-            "pending"
-          )?.length !== 0 ||
+          brief.get("pending")?.length !== 0 ||
 
-          brief.get(
-            "answers.engine"
-          ) !== q.engine ||
+          brief.get("answers.engine") !== q.engine ||
 
           typeof scope !== "string" ||
 
@@ -320,20 +236,15 @@ async function handle(
 
           scope.length > 12000 ||
 
-          saved.get(
-            "currency"
-          ) !== "ZAR" ||
+          saved.get("currency") !== "ZAR" ||
 
           assessment?.verified !== true ||
 
-          assessment.fingerprint !==
-            fingerprint ||
+          assessment.fingerprint !== fingerprint ||
 
           assessment.domain === "new" ||
 
-          ticket.get(
-            "features"
-          )?.includes("domain") ||
+          ticket.get("features")?.includes("domain") ||
 
           (
             q.engine === "website" &&
@@ -342,9 +253,7 @@ async function handle(
               ![
                 "existing",
                 "subdomain"
-              ].includes(
-                assessment.domain
-              ) ||
+              ].includes(assessment.domain) ||
 
               !Number.isSafeInteger(
                 assessment.pages
@@ -354,13 +263,8 @@ async function handle(
             )
           )
         ) {
-          return send(
-            {
-              error:
-                "Scope or domain needs review."
-            },
-
-            409
+          return fail(
+            "Scope or domain needs review."
           );
         }
 
@@ -374,32 +278,19 @@ async function handle(
 
           !(
             q.status === "approved" &&
-
             d &&
-
             process.env.STOCKAI_OWNER_UID &&
-
-            d.actor ===
-              process.env.STOCKAI_OWNER_UID
+            d.actor === process.env.STOCKAI_OWNER_UID
           )
         ) {
-          return send(
-            {
-              error:
-                "This quote is not approved."
-            },
-
-            409
+          return fail(
+            "This quote is not approved."
           );
         }
 
         const prices = d
-
           ? d.prices
-
-          : q.lines.map(
-              l => l.price
-            );
+          : q.lines.map(l => l.price);
 
         const subtotal =
           total(prices);
@@ -414,39 +305,224 @@ async function handle(
 
         if (
           !cents(price) ||
-
           !cents(monthly) ||
-
-          prices.length !==
-            q.lines.length ||
-
+          prices.length !== q.lines.length ||
           !prices.length
         ) {
-          return send(
-            {
-              error:
-                "Check quotation amounts."
-            },
-
-            409
+          return fail(
+            "Check quotation amounts."
           );
         }
 
+        if (!declaration.exists) {
+          if (!post) {
+            return send({
+              declare: true,
+              version
+            });
+          }
+
+          const kind =
+            body.kind;
+
+          const detail =
+            typeof body.detail === "string"
+              ? body.detail.trim()
+              : "";
+
+          if (
+            body.action !== "declare" ||
+
+            body.version !== version ||
+
+            body.confirm !== true ||
+
+            ![
+              "standard",
+              "restricted",
+              "exclusive"
+            ].includes(kind) ||
+
+            typeof body.share !== "boolean" ||
+
+            detail.length > 800 ||
+
+            (
+              kind !== "standard" &&
+              (!detail || body.share)
+            )
+          ) {
+            return fail(
+              "Complete the declaration.",
+              400
+            );
+          }
+
+          const state =
+            kind === "standard"
+              ? "cleared"
+              : "pending";
+
+          const record = {
+            owner: uid,
+
+            version,
+
+            fingerprint,
+
+            kind,
+
+            state,
+
+            detail,
+
+            share:
+              kind === "standard" &&
+              body.share,
+
+            base: price,
+
+            monthly,
+
+            fee: 0,
+
+            at: Date.now(),
+
+            quoteTime:
+              saved.updateTime!
+          };
+
+          tx.create(
+            rights,
+            record
+          );
+
+          tx.create(
+            rights.collection("events")
+              .doc("declaration"),
+
+            record
+          );
+
+          return send({ state });
+        }
+
+        const r =
+          declaration.data()!;
+
+        if (
+          r.owner !== uid ||
+
+          r.version !== version ||
+
+          r.fingerprint !== fingerprint ||
+
+          r.monthly !== monthly ||
+
+          !cents(r.base) ||
+
+          !cents(r.fee)
+        ) {
+          return fail(
+            "Review the declaration."
+          );
+        }
+
+        if (
+          r.state === "pending" ||
+          r.state === "rejected"
+        ) {
+          return send(
+            {
+              state:
+                r.state,
+
+              reason:
+                r.reason ?? ""
+            },
+
+            post ? 409 : 200
+          );
+        }
+
+        const standard =
+          r.kind === "standard";
+
+        if (
+          standard
+
+            ? (
+                r.state !== "cleared" ||
+                r.fee !== 0
+              )
+
+            : (
+                ![
+                  "exclusive",
+                  "restricted"
+                ].includes(r.kind) ||
+
+                r.state !== "approved" ||
+
+                !process.env.STOCKAI_OWNER_UID ||
+
+                r.actor !== process.env.STOCKAI_OWNER_UID ||
+
+                r.share !== false ||
+
+                !d ||
+
+                d.at !== r.decidedAt
+              )
+        ) {
+          return fail(
+            "Owner review required."
+          );
+        }
+
+        if (
+          price !== total([
+            r.base,
+            r.fee
+          ])
+        ) {
+          return fail(
+            "Price changed. Contact support."
+          );
+        }
+
+        const rightsTerms = {
+          kind: r.kind,
+
+          detail: r.detail,
+
+          fee: r.fee,
+
+          reason:
+            r.reason ?? "",
+
+          share:
+            standard &&
+            r.share === true,
+
+          declaredAt:
+            r.at,
+
+          decidedAt:
+            r.decidedAt ?? null
+        };
+
         const test =
-          process.env
-            .CORE_TEST_CUSTOMER_UID === uid;
+          process.env.CORE_TEST_CUSTOMER_UID === uid;
 
         const mode =
           test ? "test" : "live";
 
         const project =
           "project-" +
-
           hash([
             uid,
-
             id,
-
             mode
           ]);
 
@@ -457,7 +533,8 @@ async function handle(
 
           mode,
 
-          engine: q.engine,
+          engine:
+            q.engine,
 
           currency: "ZAR",
 
@@ -465,15 +542,9 @@ async function handle(
 
           lines:
             q.lines.map(
-              (
-                l,
-                i
-              ) => ({
-                label:
-                  l.label,
-
-                price:
-                  prices[i]
+              (l, i) => ({
+                label: l.label,
+                price: prices[i]
               })
             ),
 
@@ -482,7 +553,10 @@ async function handle(
           monthly,
 
           adjustment:
-            price - subtotal,
+            price - subtotal - r.fee,
+
+          rights:
+            rightsTerms,
 
           pages:
             assessment.pages ?? null,
@@ -492,56 +566,42 @@ async function handle(
 
           websiteTerms:
             q.engine === "website"
-
               ? "4 initial revisions included. R25 per page after launch."
-
               : ""
         };
 
-        const digest = hash([
-          terms,
-
-          fingerprint,
-
-          q.status,
-
-          d?.at ?? null
-        ]);
+        const digest =
+          hash([
+            terms,
+            fingerprint,
+            q.status,
+            d?.at ?? null
+          ]);
 
         if (!post) {
           return send({
             ...terms,
-
             digest
           });
         }
 
         if (
+          body.action !== "accept" ||
+
           body.confirm !== true ||
 
           body.digest !== digest
         ) {
-          return send(
-            {
-              error:
-                "Quote changed. Review again."
-            },
-
-            409
+          return fail(
+            "Quote changed. Review again."
           );
         }
 
         if (
-          platform.get(
-            "maintenance"
-          ) === true
+          platform.get("maintenance") === true
         ) {
-          return send(
-            {
-              error:
-                "Maintenance in progress."
-            },
-
+          return fail(
+            "Maintenance in progress.",
             503
           );
         }
@@ -559,88 +619,66 @@ async function handle(
 
           monthly,
 
+          rights:
+            rightsTerms,
+
           acceptedAt:
             Date.now(),
 
           status:
             test
-
               ? "Test demo queued"
-
               : "Awaiting verified payment"
         };
 
         if (test) {
           if (
-            platform.get(
-              "demosPaused"
-            ) === true ||
+            platform.get("demosPaused") === true ||
 
             !enabled(
               flags.data() ?? {},
-
               q.engine
             )
           ) {
-            return send(
-              {
-                error:
-                  "Test demos are paused for this engine."
-              },
-
-              409
+            return fail(
+              "Test demos are paused for this engine."
             );
           }
 
           const ids: string[] =
-            saved.get(
-              "breakdown"
-            ).map(
-              (
-                row: {
-                  id: string;
-                }
-              ) => row.id
-            );
+            saved.get("breakdown")
+              .map(
+                (row: { id: string }) =>
+                  row.id
+              );
 
-          const selected =
-            normalise([
-              ...(
-                ids.includes("ledger")
+          const selected = normalise([
+            ...(
+              ids.includes("ledger")
+                ? ["ledger"]
+                : []
+            ),
 
-                  ? ["ledger"]
+            ...(
+              ids.includes("payroll")
+                ? ["payroll"]
+                : []
+            ),
 
-                  : []
-              ),
-
-              ...(
-                ids.includes("payroll")
-
-                  ? ["payroll"]
-
-                  : []
-              ),
-
-              ...(
-                ids.includes("stock")
-
-                  ? ["inventory"]
-
-                  : []
-              )
-            ]);
+            ...(
+              ids.includes("stock")
+                ? ["inventory"]
+                : []
+            )
+          ]);
 
           const buildBrief =
             q.engine === "website"
 
               ? scope +
-
                 "\nConfirmed website: " +
-
                 terms.pages +
-
                 " pages, domain: " +
-
                 terms.domain
 
               : scope;
@@ -648,13 +686,8 @@ async function handle(
           if (
             buildBrief.length > 12000
           ) {
-            return send(
-              {
-                error:
-                  "Shorten the build brief."
-              },
-
-              409
+            return fail(
+              "Shorten the build brief."
             );
           }
 
@@ -665,7 +698,8 @@ async function handle(
 
             mode: "test",
 
-            brief: buildBrief,
+            brief:
+              buildBrief,
 
             ...(
               selected.length
@@ -673,7 +707,6 @@ async function handle(
                 ? {
                     finance: {
                       version: 1,
-
                       selected
                     }
                   }
@@ -685,22 +718,16 @@ async function handle(
           const dispatch =
             await prepareDemo(
               db,
-
               tx,
-
               id,
-
               q,
-
               link,
-
               true
             );
 
           tx.create(
-            db.collection(
-              "coreDemoRequests"
-            ).doc(id),
+            db.collection("coreDemoRequests")
+              .doc(id),
 
             link
           );
@@ -724,25 +751,17 @@ async function handle(
 
             paymentStatus:
               test
-
                 ? "test_only"
-
                 : "unverified"
           }
         );
 
-        return send({
-          receipt
-        });
+        return send({ receipt });
       }
     );
   } catch {
-    return send(
-      {
-        error:
-          "Unable to confirm. Reload to check your agreement."
-      },
-
+    return fail(
+      "Unable to confirm. Reload to check your agreement.",
       503
     );
   }
@@ -750,6 +769,5 @@ async function handle(
 
 export {
   handle as GET,
-
   handle as POST
 };
