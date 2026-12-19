@@ -14,62 +14,56 @@ import {
   clientAuth
 } from "@/lib/clientAuth";
 
+import {
+  ceiling,
+  type Pricing
+} from "@/lib/chatPricing";
+
 type Item = {
   id: string;
-
   name: string;
-
   mode?: string;
 };
 
-type Data = {
-  adjustment?: number;
-
-  version?: number;
-
-  projects?: Item[];
-
-  products?: Item[];
-
-  example?: {
-    cost: number;
-    price: number;
-  };
+type Change = Pricing & {
+  reason: string;
+  at: number;
 };
+
+const field =
+  "block w-full bg-slate-800 rounded p-2 my-2";
+
+const button =
+  "rounded bg-cyan-300 text-black px-4 py-2";
+
+const pricing =
+  "/api/portal/ai-pricing";
 
 async function call(
   user: User,
-  admin: boolean,
+  url: string,
   body?: object
 ) {
-  const res = await fetch(
-    admin
-      ? "/api/admin/pricing"
-      : "/api/portal/packages",
-    {
-      method:
-        body ? "POST" : "GET",
+  const res = await fetch(url, {
+    method: body ? "POST" : "GET",
+    cache: "no-store",
 
-      cache: "no-store",
+    headers: {
+      Authorization:
+        "Bearer " +
+        await user.getIdToken(),
 
-      headers: {
-        Authorization:
-          "Bearer " +
-          await user.getIdToken(),
+      "Content-Type":
+        "application/json"
+    },
 
-        "Content-Type":
-          "application/json"
-      },
+    body:
+      body
+        ? JSON.stringify(body)
+        : undefined
+  });
 
-      body:
-        body
-          ? JSON.stringify(body)
-          : undefined
-    }
-  );
-
-  const data =
-    await res.json();
+  const data = await res.json();
 
   if (!res.ok) {
     throw Error(
@@ -86,10 +80,8 @@ export default function PackageControls({
 }: {
   admin?: boolean;
 }) {
-  const [
-    user,
-    setUser
-  ] = useState<User | null>(null);
+  const [user, set] =
+    useState<User | null>(null);
 
   useEffect(() => {
     const auth = clientAuth();
@@ -97,31 +89,48 @@ export default function PackageControls({
     if (auth) {
       return onAuthStateChanged(
         auth,
-        setUser
+        set
       );
     }
   }, []);
 
-  return user
-    ? (
+  return user ? (
+    <div
+      key={user.uid}
+      className="mx-auto max-w-6xl px-6 text-white print:hidden"
+    >
+      <Panel
+        user={user}
+        admin={admin}
+      />
+
+      {admin && (
         <Panel
-          key={user.uid}
           user={user}
-          admin={admin}
+          admin
+          chat
         />
-      )
-    : null;
+      )}
+    </div>
+  ) : null;
 }
 
 function Panel({
   user,
-  admin
+  admin,
+  chat = false
 }: {
   user: User;
   admin: boolean;
+  chat?: boolean;
 }) {
-  const [data, set] =
-    useState<Data>();
+  const [data, set] = useState<{
+    version?: number;
+    projects?: Item[];
+    products?: Item[];
+    history?: Change[];
+    available?: boolean;
+  }>();
 
   const [busy, lock] =
     useState(false);
@@ -132,21 +141,38 @@ function Panel({
   const [value, change] =
     useState(0);
 
+  const [p, update] =
+    useState<Pricing>();
+
+  const url = chat
+    ? pricing
+    : admin
+      ? "/api/admin/pricing"
+      : "/api/portal/packages";
+
   async function load() {
     lock(true);
+    say("");
 
     try {
       const result =
-        await call(
-          user,
-          admin
-        );
+        await call(user, url);
 
       set(result);
 
       change(
         result.adjustment ?? 0
       );
+
+      if (chat) {
+        update(result.settings);
+      }
+
+      if (!admin) {
+        change(
+          result.example.markup / 100
+        );
+      }
     } catch (e) {
       say(
         e instanceof Error
@@ -158,16 +184,13 @@ function Panel({
     }
   }
 
-  const field =
-    "block w-full bg-slate-800 rounded p-2 my-2";
-
   return (
     <details
-      className="mx-auto max-w-6xl px-6 py-3 text-white print:hidden"
+      className="py-3"
+
       onToggle={e => {
         if (
           e.currentTarget.open &&
-          !data &&
           !busy
         ) {
           void load();
@@ -175,22 +198,24 @@ function Panel({
       }}
     >
       <summary className="cursor-pointer text-cyan-200">
-        {admin
-          ? "Adjust pricing for extra work"
-          : "Expand my package"}
+        {chat
+          ? "AI conversation pricing"
+          : admin
+            ? "Adjust pricing for extra work"
+            : "Expand my package"}
       </summary>
 
       {data && (
         <form
           className="mt-3 max-w-xl"
+
           onSubmit={async e => {
             e.preventDefault();
 
             if (busy) return;
 
-            const form = new FormData(
-              e.currentTarget
-            );
+            const form =
+              new FormData(e.currentTarget);
 
             lock(true);
             say("");
@@ -200,25 +225,29 @@ function Panel({
                 await call(
                   user,
 
-                  admin,
+                  url,
 
-                  admin
+                  chat
                     ? {
-                        action:
-                          "adjust",
-
-                        version:
-                          data.version,
-
-                        adjustment:
-                          value,
-
-                        note:
-                          form.get("note")
+                        ...p,
+                        reason: form.get("note")
                       }
-                    : Object.fromEntries(
-                        form
-                      )
+
+                    : admin
+                      ? {
+                          action: "adjust",
+
+                          version:
+                            data.version,
+
+                          adjustment:
+                            value,
+
+                          note:
+                            form.get("note")
+                        }
+
+                      : Object.fromEntries(form)
                 );
 
               if (admin) {
@@ -226,10 +255,10 @@ function Panel({
               } else {
                 say(result.message);
               }
-            } catch (error) {
+            } catch (err) {
               say(
-                error instanceof Error
-                  ? error.message
+                err instanceof Error
+                  ? err.message
                   : "Refresh and retry."
               );
             } finally {
@@ -237,12 +266,121 @@ function Panel({
             }
           }}
         >
-          <fieldset disabled={busy}>
-            {admin ? (
+          <fieldset
+            disabled={busy}
+            className="space-y-3"
+          >
+            {chat && p ? (
+              <>
+                <p>
+                  OpenAI for project questions
+                  {" · "}
+                  {data.available
+                    ? "Available"
+                    : "Offline"}
+                </p>
+
+                <label>
+                  <input
+                    type="checkbox"
+
+                    checked={p.enabled}
+
+                    onChange={e =>
+                      update({
+                        ...p,
+                        enabled:
+                          e.target.checked
+                      })
+                    }
+                  />
+
+                  {" "}Allow paid answers
+                </label>
+
+                {([
+                  [
+                    "markup",
+                    "Markup (%)",
+                    0,
+                    100
+                  ],
+
+                  [
+                    "provider",
+                    "Provider estimate limit (cents)",
+                    1,
+                    100000
+                  ],
+
+                  [
+                    "customer",
+                    "Customer safety limit (credits)",
+                    1,
+                    200000
+                  ],
+
+                  [
+                    "tokens",
+                    "Maximum output tokens",
+                    64,
+                    2048
+                  ]
+                ] as const).map(
+                  ([key, label, min, max]) => (
+                    <label
+                      className="block"
+                      key={key}
+                    >
+                      {label}
+
+                      <input
+                        className={field}
+
+                        type="number"
+
+                        min={min}
+
+                        max={max}
+
+                        required
+
+                        value={
+                          Number.isNaN(p[key])
+                            ? ""
+                            : p[key]
+                        }
+
+                        onChange={e =>
+                          update({
+                            ...p,
+
+                            [key]:
+                              e.target.valueAsNumber
+                          })
+                        }
+                      />
+                    </label>
+                  )
+                )}
+
+                <p>
+                  Maximum reservation
+                  {" "}
+                  {ceiling(
+                    p.provider,
+                    p.markup
+                  )}
+                  {" "}credits.
+                  The customer limit must
+                  cover this amount.
+                </p>
+              </>
+            ) : admin ? (
               <>
                 <p>
                   Base rates stay fixed.
-                  New quotes adjust extra pages,
+                  Adjust extra pages,
                   modules and custom work.
                 </p>
 
@@ -251,49 +389,43 @@ function Panel({
 
                   <input
                     className="block w-full my-3"
+
                     type="range"
+
                     min="-20"
+
                     max="20"
+
                     value={value}
+
                     onChange={e =>
                       change(
-                        Number(
-                          e.target.value
-                        )
+                        Number(e.target.value)
                       )
                     }
                   />
                 </label>
 
                 <p>
-                  {value}% adjustment · R100
-                  of extra work becomes R
-                  {100 + value}
+                  {value}% adjustment
+                  {" · "}
+                  R100 becomes R{100 + value}
                 </p>
-
-                <input
-                  className={field}
-                  name="note"
-                  required
-                  maxLength={800}
-                  placeholder="Reason for change"
-                />
               </>
             ) : (
               <>
                 <p>
                   AI and voice are standard.
-                  Request a quote before changing
-                  your subscription.
+                  Request a quote before
+                  changing your subscription.
                 </p>
 
-                {data.example && (
+                {!message && !busy && (
                   <p>
-                    AI usage example · R
-                    {data.example.cost / 100}
-                    {" "}of OpenAI usage costs R
-                    {data.example.price / 100}
-                    {" "}with the 10% markup.
+                    Example across multiple
+                    conversations · R100 of
+                    billable usage plus {value}%
+                    costs R{100 + value}.
                   </p>
                 )}
 
@@ -310,20 +442,21 @@ function Panel({
                     </option>
 
                     {data.projects?.map(
-                      p => (
+                      x => (
                         <option
-                          key={p.id}
-                          value={p.id}
+                          key={x.id}
+
+                          value={x.id}
+
                           disabled={
-                            p.mode ===
-                            "unconfirmed"
+                            x.mode === "unconfirmed"
                           }
                         >
-                          {p.name}
+                          {x.name}
                           {" · "}
-                          {p.mode}
+                          {x.mode}
                           {" · "}
-                          {p.id}
+                          {x.id}
                         </option>
                       )
                     )}
@@ -343,12 +476,12 @@ function Panel({
                     </option>
 
                     {data.products?.map(
-                      p => (
+                      x => (
                         <option
-                          key={p.id}
-                          value={p.id}
+                          key={x.id}
+                          value={x.id}
                         >
-                          {p.name}
+                          {x.name}
                         </option>
                       )
                     )}
@@ -356,20 +489,32 @@ function Panel({
                 </label>
 
                 {!data.projects?.length && (
-                  <p>
-                    No linked builds yet.
-                  </p>
+                  <p>No linked builds yet.</p>
                 )}
 
                 {!data.products?.length && (
-                  <p>
-                    No software available yet.
-                  </p>
+                  <p>No software available yet.</p>
                 )}
               </>
             )}
 
-            <button className="rounded bg-cyan-300 text-black px-4 py-2">
+            {admin && (
+              <input
+                className={field}
+
+                name="note"
+
+                required
+
+                maxLength={
+                  chat ? 500 : 800
+                }
+
+                placeholder="Reason for change"
+              />
+            )}
+
+            <button className={button}>
               {admin
                 ? "Save and reload pricing"
                 : "Request upgrade quote"}
@@ -383,6 +528,40 @@ function Panel({
           ? "Working…"
           : message}
       </p>
+
+      {chat && data?.history?.map(
+        h => (
+          <p
+            key={h.version}
+            className="mt-3 break-words"
+          >
+            {new Date(
+              h.at
+            ).toLocaleString("en-ZA")}
+
+            {" · v"}
+            {h.version}
+
+            {" · "}
+            {h.enabled ? "On" : "Off"}
+
+            {" · "}
+            {h.markup}%
+
+            {" · "}
+            {h.provider}c
+
+            {" · "}
+            {h.customer} credits
+
+            {" · "}
+            {h.tokens} tokens
+
+            {" · "}
+            {h.reason}
+          </p>
+        )
+      )}
     </details>
   );
 }
