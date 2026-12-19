@@ -5,6 +5,54 @@ import {
   widgetPath
 } from "./voiceWidget";
 
+import {
+  financialModule
+} from "./databaseSchema";
+
+export function financeRoute(
+  id: string
+) {
+  if (!financialModule(id)) {
+    throw Error(
+      "Unknown financial module"
+    );
+  }
+
+  return `import { authorizeFinance } from "../../../../server/access";
+import { preview } from "../../../../server/features/${id}";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
+  const headers = { "Cache-Control": "private, no-store" };
+
+  try {
+    if (await authorizeFinance(req, "${id}") !== true) {
+      return new Response(null, {
+        status: 403,
+        headers
+      });
+    }
+
+    return Response.json(
+      {
+        demo: true,
+        data: await preview()
+      },
+      {
+        headers
+      }
+    );
+  } catch {
+    return new Response(null, {
+      status: 503,
+      headers
+    });
+  }
+}
+`;
+}
+
 export const brainPath =
   "src/server/assistant.ts";
 
@@ -15,6 +63,17 @@ export function demoSource(
   path: string,
   pages: unknown
 ) {
+  const key =
+    /^src\/app\/api\/features\/([a-z]+)\/route\.ts$/
+      .exec(path)?.[1];
+
+  if (
+    key &&
+    financialModule(key)
+  ) {
+    return financeRoute(key);
+  }
+
   if (path === widgetPath) {
     return widget;
   }
@@ -28,7 +87,9 @@ export function demoSource(
 
   if (
     !Array.isArray(pages) ||
+
     !pages.length ||
+
     pages.length > 100
   ) {
     throw Error(
