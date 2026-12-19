@@ -1,10 +1,6 @@
-import {
-  createHash
-} from "node:crypto";
+import { createHash } from "node:crypto";
 
-import {
-  identity
-} from "@/lib/identity";
+import { identity } from "@/lib/identity";
 
 import {
   cents,
@@ -16,6 +12,7 @@ import {
 } from "@/lib/briefPricing";
 
 import {
+  financeIds,
   featurePlan
 } from "@/lib/featurePlan";
 
@@ -34,8 +31,10 @@ const send = (
 
 const ids = (
   "website extraPage subdomain apps software business ai voice auth files documents " +
-  "ledger payroll payments shop email messaging maps tracking booking currency stock"
-).split(" ");
+  "payments shop email messaging maps tracking booking currency"
+)
+  .split(" ")
+  .concat(financeIds);
 
 async function handle(
   req: Request
@@ -45,13 +44,16 @@ async function handle(
 
     if (
       u?.role !== "admin" ||
+
       !process.env.STOCKAI_OWNER_UID ||
+
       u.uid !==
         process.env.STOCKAI_OWNER_UID
     ) {
       return send(
         {
-          error: "Owner access required."
+          error:
+            "Owner access required."
         },
         403
       );
@@ -59,21 +61,17 @@ async function handle(
 
     const { db, uid } = u;
 
-    const card = db.doc(
-      "settings/coreRateCard"
-    );
+    const card =
+      db.doc("settings/coreRateCard");
 
-    const audit = db.collection(
-      "corePricingAudit"
-    );
+    const audit =
+      db.collection("corePricingAudit");
 
-    const tickets = db.collection(
-      "corePricingRequests"
-    );
+    const tickets =
+      db.collection("corePricingRequests");
 
-    const settings = db.doc(
-      "settings/coreQuotes"
-    );
+    const settings =
+      db.doc("settings/coreQuotes");
 
     if (req.method === "GET") {
       const [
@@ -124,18 +122,15 @@ async function handle(
           d => ({
             id: d.id,
 
-            reason:
-              d.get("reason"),
+            reason: d.get("reason"),
 
-            version:
-              d.get("version")
+            version: d.get("version")
           })
         ),
 
-        changes:
-          changes.docs.map(
-            d => d.data()
-          )
+        changes: changes.docs.map(
+          d => d.data()
+        )
       });
     }
 
@@ -169,13 +164,13 @@ async function handle(
           saved.get("rates") ?? {};
 
         if (
-          (
-            saved.get("version") ?? 0
-          ) !== b.version
+          (saved.get("version") ?? 0) !==
+          b.version
         ) {
           return send(
             {
-              error: "Reload rates first."
+              error:
+                "Reload rates first."
             },
             409
           );
@@ -192,8 +187,11 @@ async function handle(
 
           if (
             !Number.isInteger(value) ||
+
             Math.abs(value) > 20 ||
+
             !note ||
+
             note.length > 800
           ) {
             return send(
@@ -207,6 +205,7 @@ async function handle(
 
           tx.set(
             card,
+
             {
               version,
 
@@ -214,6 +213,7 @@ async function handle(
                 _adjustment: value
               }
             },
+
             {
               merge: true
             }
@@ -221,6 +221,7 @@ async function handle(
 
           tx.create(
             audit.doc(),
+
             {
               actor: uid,
 
@@ -256,28 +257,37 @@ async function handle(
 
           if (
             typeof id !== "string" ||
+
             (
               b.create &&
               Object.hasOwn(rates, id)
             ) ||
+
             (
               !ids.includes(id) &&
+
               !/^custom_[a-z0-9_]{1,60}$/.test(
                 id
               )
             ) ||
+
             ![
               cost,
               price,
               runningCost,
               monthly
             ].every(cents) ||
+
             typeof verified !==
               "boolean" ||
+
             !note ||
+
             note.length > 800 ||
+
             (
               !Object.hasOwn(rates, id) &&
+
               Object.keys(rates)
                 .filter(
                   k => k !== "_adjustment"
@@ -295,6 +305,7 @@ async function handle(
 
           if (
             ["ai", "voice"].includes(id) &&
+
             (price || monthly)
           ) {
             return send(
@@ -322,6 +333,7 @@ async function handle(
 
           tx.set(
             card,
+
             {
               version,
 
@@ -329,6 +341,7 @@ async function handle(
                 [id]: rate
               }
             },
+
             {
               merge: true
             }
@@ -336,6 +349,7 @@ async function handle(
 
           tx.create(
             audit.doc(),
+
             {
               actor: uid,
 
@@ -365,7 +379,9 @@ async function handle(
             "preview",
             "issue"
           ].includes(b.action) ||
+
           typeof b.id !== "string" ||
+
           !/^brief-[a-f0-9]{64}$/.test(
             b.id
           )
@@ -381,9 +397,9 @@ async function handle(
         const ref =
           tickets.doc(b.id);
 
-        const quote = db.collection(
-          "coreQuotes"
-        ).doc(b.id);
+        const quote = db
+          .collection("coreQuotes")
+          .doc(b.id);
 
         const [
           ticket,
@@ -398,6 +414,7 @@ async function handle(
         if (
           ticket.get("status") !==
             "checking" ||
+
           existing.exists
         ) {
           return send(
@@ -415,14 +432,13 @@ async function handle(
         const v =
           ticket.get("version");
 
-        const customer = db.collection(
-          "customers"
-        ).doc(owner);
+        const customer = db
+          .collection("customers")
+          .doc(owner);
 
-        const head =
-          customer.collection(
-            "interviews"
-          ).doc("scope");
+        const head = customer
+          .collection("interviews")
+          .doc("scope");
 
         const [
           current,
@@ -432,25 +448,23 @@ async function handle(
         ] = await tx.getAll(
           head,
 
-          head.collection(
-            "versions"
-          ).doc(String(v)),
+          head.collection("versions")
+            .doc(String(v)),
 
           customer,
 
-          db.collection(
-            "users"
-          ).doc(owner)
+          db.collection("users")
+            .doc(owner)
         );
 
-        const doc =
-          record.data();
+        const doc = record.data();
 
         if (
           current.get("latest") !== v
         ) {
           tx.update(
             ref,
+
             {
               status: "superseded",
 
@@ -469,18 +483,27 @@ async function handle(
 
         if (
           !profile.exists ||
+
           user.get("role") !==
             "customer" ||
+
           !doc ||
+
           doc.owner !== owner ||
+
           doc.version !== v ||
+
           doc.fingerprint !==
             ticket.get("fingerprint") ||
+
           doc.fingerprint !==
             current.get("fingerprint") ||
+
           doc.status !==
             "Customer confirmed" ||
+
           doc.pending.length ||
+
           doc.scope.length > 12000
         ) {
           return send(
@@ -513,15 +536,16 @@ async function handle(
 
             checks: plan.checks,
 
-            fingerprint:
-              doc.fingerprint
+            fingerprint: doc.fingerprint
           });
         }
 
         if (
           b.fingerprint !==
             doc.fingerprint ||
+
           !Array.isArray(b.extras) ||
+
           b.extras.some(
             (e: any) =>
               !e ||
@@ -557,11 +581,13 @@ async function handle(
 
           ...(
             plan.engine === "website"
+
               ? {
                   pages: b.pages,
 
                   domain: b.domain
                 }
+
               : {}
           )
         };
@@ -606,29 +632,31 @@ async function handle(
 
         const status =
           result.cost > result.price ||
+
           result.runningCost >
             result.monthly
+
             ? "pending"
+
             : decision;
 
-        const digest =
-          createHash("sha256")
-            .update(
-              JSON.stringify([
-                b.id,
+        const digest = createHash("sha256")
+          .update(
+            JSON.stringify([
+              b.id,
 
-                assessment,
+              assessment,
 
-                result,
+              result,
 
-                threshold,
+              threshold,
 
-                status,
+              status,
 
-                b.version
-              ])
-            )
-            .digest("hex");
+              b.version
+            ])
+          )
+          .digest("hex");
 
         if (b.action === "preview") {
           return send({
@@ -644,6 +672,7 @@ async function handle(
 
         if (
           b.confirm !== true ||
+
           digest !== b.digest
         ) {
           return send(
@@ -656,6 +685,7 @@ async function handle(
 
         tx.create(
           quote,
+
           {
             ...result.estimate,
 
@@ -682,8 +712,14 @@ async function handle(
 
         tx.update(
           ref,
+
           {
             assessment,
+
+            features:
+              plan.items.map(
+                i => i.id
+              ),
 
             status: "priced",
 
@@ -695,6 +731,7 @@ async function handle(
 
         tx.create(
           audit.doc(),
+
           {
             actor: uid,
 
