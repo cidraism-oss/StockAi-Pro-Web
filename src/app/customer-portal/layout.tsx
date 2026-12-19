@@ -1,3 +1,5 @@
+import CreditWallet from "@/components/CreditWallet";
+
 import PackageControls from "@/components/PackageControls";
 
 import Link from "next/link";
@@ -35,6 +37,8 @@ export default function CustomerLayout({
       </nav>
 
       <PackageControls />
+
+      <CreditWallet />
 
       {children}
 
