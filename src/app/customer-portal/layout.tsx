@@ -1,3 +1,5 @@
+import PackageControls from "@/components/PackageControls";
+
 import Link from "next/link";
 
 import ServiceDesk from "../../components/ServiceDesk";
@@ -31,6 +33,8 @@ export default function CustomerLayout({
           Project memory →
         </Link>
       </nav>
+
+      <PackageControls />
 
       {children}
 
