@@ -9,13 +9,14 @@ export default function AdminTemplate({
     <>
       <nav
         aria-label="Catalogue management"
-        className="mx-auto max-w-6xl px-6 py-2"
+        className="mx-auto flex max-w-6xl flex-wrap gap-5 px-6 py-2 text-cyan-200 underline"
       >
-        <Link
-          className="text-cyan-200 underline"
-          href="/admin-portal/products"
-        >
+        <Link href="/admin-portal/products">
           Manage software and pricing →
+        </Link>
+
+        <Link href="/admin-portal/guard">
+          Build restrictions →
         </Link>
       </nav>
 
