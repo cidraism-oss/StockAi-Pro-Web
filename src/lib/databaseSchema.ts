@@ -1,3 +1,13 @@
+import {
+  financeIds
+} from "./featurePlan";
+
+export const financialModule = (
+  id: string
+) => financeIds.some(
+  key => key === id
+);
+
 type Role =
   | "identity"
   | "files"
@@ -17,31 +27,54 @@ function record(
 ) {
   return {
     service,
-
     appendOnly,
 
     fields: {
       ...fields,
-
       createdAt: "serverTimestamp"
     },
 
     index: {
       equality: filter,
-
       descending: "createdAt"
     }
   };
 }
+
+const money = {
+  amountMinor: "uint",
+  currency: "currency"
+};
+
+const posted = {
+  journalId: "ref:journals",
+  sourceKey: "text"
+};
+
+const period = {
+  startsAt: "timestamp",
+  endsAt: "timestamp",
+  currency: "currency"
+};
+
+const bill = {
+  ...posted,
+
+  number: "text",
+  issuedAt: "timestamp",
+  dueAt: "timestamp",
+  subtotalMinor: "uint",
+  taxMinor: "uint",
+  totalMinor: "uint",
+  currency: "currency"
+};
 
 export const schema = {
   auditEvents: record(
     "audit",
     {
       actor: "principal",
-
       action: "text",
-
       target: "localPath"
     },
     "actor",
@@ -52,9 +85,7 @@ export const schema = {
     "assistant",
     {
       subject: "principal",
-
       summary: "text",
-
       expiresAt: "timestamp"
     },
     "subject"
@@ -64,9 +95,7 @@ export const schema = {
     "identity",
     {
       subject: "principal",
-
       role: "text",
-
       active: "boolean"
     },
     "subject"
@@ -76,9 +105,7 @@ export const schema = {
     "files",
     {
       uploader: "principal",
-
       objectKey: "localPath",
-
       mime: "text"
     },
     "uploader"
@@ -88,7 +115,6 @@ export const schema = {
     "files",
     {
       fileId: "ref:fileMetadata",
-
       result: "text"
     },
     "fileId",
@@ -99,9 +125,7 @@ export const schema = {
     "finance",
     {
       code: "text",
-
       name: "text",
-
       currency: "currency"
     },
     "code"
@@ -111,14 +135,120 @@ export const schema = {
     "finance",
     {
       sourceKey: "text",
-
       currency: "currency",
-
+      postedAt: "timestamp",
       lines: "journalLines",
-
       reversalOf: "optionalRef:journals"
     },
     "sourceKey",
+    true
+  ),
+
+  reportRuns: record(
+    "finance",
+    {
+      ...period,
+      kind: "text",
+      requestedBy: "principal",
+      cutoff: "timestamp"
+    },
+    "kind",
+    true
+  ),
+
+  reportLines: record(
+    "finance",
+    {
+      reportId: "ref:reportRuns",
+      accountId: "ref:accounts",
+      debitMinor: "uint",
+      creditMinor: "uint"
+    },
+    "reportId",
+    true
+  ),
+
+  customers: record(
+    "finance",
+    {
+      code: "text",
+      name: "text"
+    },
+    "code"
+  ),
+
+  invoices: record(
+    "finance",
+    {
+      ...bill,
+      customerId: "ref:customers"
+    },
+    "customerId",
+    true
+  ),
+
+  receipts: record(
+    "finance",
+    {
+      ...money,
+      ...posted,
+      invoiceId: "ref:invoices"
+    },
+    "invoiceId",
+    true
+  ),
+
+  suppliers: record(
+    "finance",
+    {
+      code: "text",
+      name: "text"
+    },
+    "code"
+  ),
+
+  expenses: record(
+    "finance",
+    {
+      ...bill,
+      supplierId: "ref:suppliers",
+      accountId: "ref:accounts"
+    },
+    "supplierId",
+    true
+  ),
+
+  disbursements: record(
+    "finance",
+    {
+      ...money,
+      ...posted,
+      expenseId: "ref:expenses"
+    },
+    "expenseId",
+    true
+  ),
+
+  costRuns: record(
+    "finance",
+    {
+      itemKey: "text",
+      units: "positiveInt",
+      currency: "currency"
+    },
+    "itemKey",
+    true
+  ),
+
+  costInputs: record(
+    "finance",
+    {
+      runId: "ref:costRuns",
+      category: "text",
+      quantity: "positiveInt",
+      unitMinor: "uint"
+    },
+    "runId",
     true
   ),
 
@@ -126,7 +256,6 @@ export const schema = {
     "payroll",
     {
       employeeNumber: "text",
-
       name: "text"
     },
     "employeeNumber"
@@ -136,18 +265,80 @@ export const schema = {
     "payroll",
     {
       employeeId: "ref:employees",
-
       journalId: "ref:journals",
-
       period: "text",
-
       grossMinor: "uint",
-
       netMinor: "uint",
-
       currency: "currency"
     },
     "employeeId",
+    true
+  ),
+
+  bankLines: record(
+    "finance",
+    {
+      ...money,
+      accountId: "ref:accounts",
+      externalKey: "text",
+      direction: "text",
+      bookedAt: "timestamp"
+    },
+    "accountId",
+    true
+  ),
+
+  bankMatches: record(
+    "finance",
+    {
+      lineId: "ref:bankLines",
+      journalId: "ref:journals",
+
+      ...money,
+
+      matchedBy: "principal"
+    },
+    "lineId",
+    true
+  ),
+
+  taxDrafts: record(
+    "finance",
+    {
+      ...period,
+      jurisdiction: "text",
+      taxType: "text",
+      ruleVersion: "text",
+      preparedBy: "principal"
+    },
+    "taxType",
+    true
+  ),
+
+  taxLines: record(
+    "finance",
+    {
+      draftId: "ref:taxDrafts",
+      journalId: "ref:journals",
+      category: "text",
+      baseMinor: "uint",
+      taxMinor: "uint"
+    },
+    "draftId",
+    true
+  ),
+
+  stockMovements: record(
+    "operations",
+    {
+      sku: "text",
+      delta: "nonzeroInt",
+      sourceKey: "text",
+      unitCostMinor: "uint",
+      currency: "currency",
+      location: "text"
+    },
+    "sku",
     true
   ),
 
@@ -155,10 +346,7 @@ export const schema = {
     "finance",
     {
       providerReference: "text",
-
-      amountMinor: "uint",
-
-      currency: "currency"
+      ...money
     },
     "providerReference",
     true
@@ -168,11 +356,8 @@ export const schema = {
     "commerce",
     {
       sku: "text",
-
       name: "text",
-
       priceMinor: "uint",
-
       currency: "currency"
     },
     "sku"
@@ -182,9 +367,7 @@ export const schema = {
     "commerce",
     {
       customerKey: "text",
-
       totalMinor: "uint",
-
       currency: "currency"
     },
     "customerKey"
@@ -194,11 +377,8 @@ export const schema = {
     "commerce",
     {
       orderId: "ref:orders",
-
       productId: "ref:catalogue",
-
       quantity: "positiveInt",
-
       unitMinor: "uint"
     },
     "orderId"
@@ -208,9 +388,7 @@ export const schema = {
     "communications",
     {
       recipient: "text",
-
       template: "text",
-
       status: "text"
     },
     "status"
@@ -220,9 +398,7 @@ export const schema = {
     "communications",
     {
       thread: "text",
-
       sender: "principal",
-
       body: "text"
     },
     "thread"
@@ -240,9 +416,7 @@ export const schema = {
     "operations",
     {
       vehicleId: "ref:vehicles",
-
       location: "geoPoint",
-
       observedAt: "timestamp"
     },
     "vehicleId",
@@ -253,9 +427,7 @@ export const schema = {
     "operations",
     {
       resource: "text",
-
       startsAt: "timestamp",
-
       endsAt: "timestamp"
     },
     "resource"
@@ -265,97 +437,125 @@ export const schema = {
     "finance",
     {
       base: "currency",
-
       quote: "currency",
-
       rate: "positiveDecimal"
     },
     "base",
     true
-  ),
-
-  stockMovements: record(
-    "operations",
-    {
-      sku: "text",
-
-      delta: "nonzeroInt",
-
-      sourceKey: "text"
-    },
-    "sku",
-    true
   )
 };
 
-export const modules: Record<
-  string,
-  {
-    requires: string[];
+type Definition = {
+  requires: string[];
 
-    records: (keyof typeof schema)[];
-  }
-> = {
+  records: (keyof typeof schema)[];
+};
+
+export const modules:
+  Record<string, Definition> = {
   ai: {
     requires: [],
-
     records: []
   },
 
   voice: {
     requires: ["ai"],
-
     records: []
   },
 
   auth: {
     requires: [],
-
     records: ["members"]
   },
 
   files: {
     requires: [],
-
     records: ["fileMetadata"]
   },
 
   documents: {
-    requires: [
-      "files",
-      "auth"
-    ],
-
+    requires: ["files", "auth"],
     records: ["extractions"]
   },
 
   ledger: {
     requires: ["auth"],
-
     records: [
       "accounts",
       "journals"
     ]
   },
 
+  reports: {
+    requires: ["ledger"],
+    records: [
+      "reportRuns",
+      "reportLines"
+    ]
+  },
+
+  invoices: {
+    requires: ["ledger"],
+    records: [
+      "customers",
+      "invoices",
+      "receipts"
+    ]
+  },
+
+  suppliers: {
+    requires: ["ledger"],
+    records: [
+      "suppliers",
+      "expenses",
+      "disbursements"
+    ]
+  },
+
+  costing: {
+    requires: ["ledger"],
+    records: [
+      "costRuns",
+      "costInputs"
+    ]
+  },
+
   payroll: {
     requires: ["ledger"],
-
     records: [
       "employees",
       "payRuns"
     ]
   },
 
+  bank: {
+    requires: ["ledger"],
+    records: [
+      "bankLines",
+      "bankMatches"
+    ]
+  },
+
+  tax: {
+    requires: ["ledger"],
+    records: [
+      "taxDrafts",
+      "taxLines"
+    ]
+  },
+
+  stock: {
+    requires: ["ledger"],
+    records: ["stockMovements"]
+  },
+
   payments: {
     requires: [],
-
     records: ["transactions"]
   },
 
   shop: {
     requires: [],
-
     records: [
       "catalogue",
       "orders",
@@ -365,28 +565,21 @@ export const modules: Record<
 
   email: {
     requires: [],
-
     records: ["outbox"]
   },
 
   messaging: {
     requires: [],
-
     records: ["messages"]
   },
 
   maps: {
     requires: [],
-
     records: []
   },
 
   tracking: {
-    requires: [
-      "maps",
-      "auth"
-    ],
-
+    requires: ["maps", "auth"],
     records: [
       "vehicles",
       "positions"
@@ -395,25 +588,16 @@ export const modules: Record<
 
   booking: {
     requires: [],
-
     records: ["reservations"]
   },
 
   currency: {
     requires: ["ledger"],
-
     records: ["exchangeRates"]
-  },
-
-  stock: {
-    requires: ["auth"],
-
-    records: ["stockMovements"]
   },
 
   domain: {
     requires: [],
-
     records: []
   }
 };
