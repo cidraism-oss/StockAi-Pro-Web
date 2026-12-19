@@ -5,8 +5,13 @@ import {
 } from "node:crypto";
 
 import {
-  posix
-} from "node:path";
+  financeId,
+  financeIds
+} from "./featurePlan";
+
+import {
+  financeRoute
+} from "./demoAssistant";
 
 import ts from "typescript";
 
@@ -32,7 +37,6 @@ import {
 
 import {
   environment,
-  features,
   normalise,
   safeId
 } from "./projectFinance";
@@ -57,219 +61,46 @@ const stop = (
   reason: string
 ) => ({
   ok: false,
+
   retryable: false,
+
   reason
 } as const);
 
-// Check generated financial service wiring.
-// Runtime permission tests belong in isolation.
-
-function wired(
+function implementation(
   files: ReadonlyMap<string, string>,
-  id: string
+
+  path: string,
+
+  name: string
 ) {
-  const service =
-    "src/server/features/" + id;
-
-  const route =
-    "src/app/api/features/" +
-    id +
-    "/route.ts";
-
-  if (
-    !files.get(service + ".ts")?.trim() ||
-    !files.get(route)
-  ) {
-    return false;
-  }
-
   const tree = ts.createSourceFile(
-    route,
+    path,
 
-    files.get(route)!,
+    files.get(path) ?? "",
 
     ts.ScriptTarget.Latest,
 
     true
   );
 
-  const imports =
-    new Map<string, string>();
+  return tree.statements.some(
+    node =>
+      ts.isFunctionDeclaration(node) &&
 
-  for (const node of tree.statements) {
-    if (
-      !ts.isImportDeclaration(node) ||
+      node.name?.text === name &&
 
-      !ts.isStringLiteral(
-        node.moduleSpecifier
-      )
-    ) {
-      continue;
-    }
-
-    const clause =
-      node.importClause;
-
-    if (
-      !clause ||
-      clause.isTypeOnly
-    ) {
-      continue;
-    }
-
-    const spec =
-      node.moduleSpecifier.text;
-
-    if (
-      !spec.startsWith("@/") &&
-      !spec.startsWith(".")
-    ) {
-      continue;
-    }
-
-    const path = (
-      spec.startsWith("@/")
-
-        ? "src/" + spec.slice(2)
-
-        : posix.join(
-            posix.dirname(route),
-            spec
-          )
-    ).replace(/\.ts$/, "");
-
-    if (clause.name) {
-      imports.set(
-        clause.name.text,
-        path
-      );
-    }
-
-    const names =
-      clause.namedBindings;
-
-    if (
-      names &&
-      ts.isNamespaceImport(names)
-    ) {
-      imports.set(
-        names.name.text,
-        path
-      );
-    }
-
-    if (
-      names &&
-      ts.isNamedImports(names)
-    ) {
-      for (const n of names.elements) {
-        if (!n.isTypeOnly) {
-          imports.set(
-            n.name.text,
-            path
-          );
-        }
-      }
-    }
-  }
-
-  let handlers = 0;
-
-  for (const node of tree.statements) {
-    if (ts.isExportDeclaration(node)) {
-      return false;
-    }
-
-    if (
-      !ts.canHaveModifiers(node) ||
-
-      !ts.getModifiers(node)?.some(
+      node.modifiers?.some(
         m =>
           m.kind ===
           ts.SyntaxKind.ExportKeyword
+      ) &&
+
+      node.body?.statements.some(
+        ts.isReturnStatement
       )
-    ) {
-      continue;
-    }
-
-    if (ts.isVariableStatement(node)) {
-      return false;
-    }
-
-    if (
-      !ts.isFunctionDeclaration(node) ||
-
-      !node.body ||
-
-      !/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(
-        node.name?.text ?? ""
-      )
-    ) {
-      continue;
-    }
-
-    handlers++;
-
-    let access = false;
-
-    let used = false;
-
-    function visit(n: ts.Node) {
-      if (ts.isFunctionLike(n)) {
-        return;
-      }
-
-      ts.forEachChild(
-        n,
-        visit
-      );
-
-      if (!ts.isCallExpression(n)) {
-        return;
-      }
-
-      const callee =
-        n.expression;
-
-      const base =
-        ts.isPropertyAccessExpression(
-          callee
-        )
-
-          ? callee.expression
-
-          : callee;
-
-      if (!ts.isIdentifier(base)) {
-        return;
-      }
-
-      const path =
-        imports.get(base.text);
-
-      if (
-        path === "src/server/access"
-      ) {
-        access = true;
-      }
-
-      if (path === service) {
-        used = access;
-      }
-    }
-
-    visit(node.body);
-
-    if (!used) {
-      return false;
-    }
-  }
-
-  return handlers > 0;
+  );
 }
-
-// Financial verification stage for
-// authorised website demonstration builds.
 
 export function financeHandler(
   db: Firestore,
@@ -357,56 +188,21 @@ export function financeHandler(
       );
     }
 
-    const selected = normalise(
-      f.selected
-    );
+    const selected =
+      normalise(f.selected);
 
     if (
       !selected.length ||
 
-      !same(
-        selected,
-        f.selected
-      )
+      !same(selected, f.selected)
     ) {
       return stop(
         "Check approved modules"
       );
     }
 
-    // Additional financial modules require
-    // dedicated website verification rules.
-
-    const extra = selected.filter(
-      k =>
-        ![
-          "ledger",
-          "payroll",
-          "inventory"
-        ].includes(k)
-    );
-
-    if (extra.length) {
-      return stop(
-        "Missing dedicated website checks for " +
-
-        extra.map(
-          k => features[k]
-        ).join(", ")
-      );
-    }
-
-    // Translate financial plan identifiers
-    // into generated website module names.
-
-    const ids: string[] = selected.map(
-      k =>
-        k === "inventory"
-
-          ? "stock"
-
-          : k
-    );
+    const ids: string[] =
+      selected.map(financeId);
 
     const job = db
       .collection("coreBuildJobs")
@@ -425,10 +221,7 @@ export function financeHandler(
     }
 
     const checked =
-      await inspectWebsite(
-        db,
-        id
-      );
+      await inspectWebsite(db, id);
 
     signal.throwIfAborted();
 
@@ -440,8 +233,12 @@ export function financeHandler(
       checked.receipt !==
         receipts.generate ||
 
-      !files.get(
-        "src/server/access.ts"
+      !implementation(
+        files,
+
+        "src/server/access.ts",
+
+        "authorizeFinance"
       ) ||
 
       !files.get(
@@ -453,19 +250,27 @@ export function financeHandler(
       );
     }
 
-    // Each approved financial module must
-    // have matching server implementation
-    // and authorised API wiring.
-
-    for (const key of [
-      "ledger",
-      "payroll",
-      "stock"
-    ]) {
+    for (const key of financeIds) {
       if (ids.includes(key)) {
-        if (!wired(files, key)) {
+        if (
+          !implementation(
+            files,
+
+            "src/server/features/" +
+              key +
+              ".ts",
+
+            "preview"
+          ) ||
+
+          files.get(
+            "src/app/api/features/" +
+            key +
+            "/route.ts"
+          ) !== financeRoute(key)
+        ) {
           return stop(
-            "Review access and service calls for " +
+            "Review private demo implementation for " +
             key
           );
         }
@@ -489,8 +294,35 @@ export function financeHandler(
       }
     }
 
-    // Revalidate approvals and ownership
-    // against the latest database records.
+    // Inspect public-facing files for
+    // direct private finance references.
+
+    for (const [path, source] of files) {
+      if (
+        !/^(src\/components\/|src\/app\/(?!api\/))/.test(
+          path
+        )
+      ) {
+        continue;
+      }
+
+      if (
+        ids.some(
+          key =>
+            source.includes(
+              "/api/features/" + key
+            ) ||
+
+            source.includes(
+              "/server/features/" + key
+            )
+        )
+      ) {
+        return stop(
+          "Review public finance reference"
+        );
+      }
+    }
 
     return db.runTransaction(
       async tx => {
@@ -660,8 +492,7 @@ export function financeHandler(
           account.get("project") !==
             project ||
 
-          account.get("mode") !==
-            mode ||
+          account.get("mode") !== mode ||
 
           purchase.get(
             "ownerUid"
@@ -693,6 +524,22 @@ export function financeHandler(
             "terms.mode"
           ) !== mode ||
 
+          !same(
+            agreement.get(
+              "terms.finance"
+            ),
+
+            selected
+          ) ||
+
+          !same(
+            agreement.get(
+              "receipt.finance"
+            ),
+
+            selected
+          ) ||
+
           agreement.get(
             "terms.engine"
           ) !== "website" ||
@@ -712,12 +559,8 @@ export function financeHandler(
           );
         }
 
-        // Verify the approved architecture
-        // and financial assistant permissions.
-
-        const d = design.get(
-          "design"
-        );
+        const d =
+          design.get("design");
 
         if (
           design.get("owner") !==
@@ -776,6 +619,24 @@ export function financeHandler(
             ]
           ) ||
 
+          !Array.isArray(d.screens) ||
+
+          !d.screens.length ||
+
+          d.screens.some(
+            (s: {
+              role: string;
+            }) =>
+              s.role !== "visitor"
+          ) ||
+
+          !Array.isArray(
+            d.requirements?.privateFinance
+          ) ||
+
+          d.requirements.privateFinance
+            .length !== ids.length ||
+
           !Array.isArray(d.modules)
         ) {
           return stop(
@@ -783,24 +644,66 @@ export function financeHandler(
           );
         }
 
-        for (const key of [
-          "ledger",
+        for (const key of financeIds) {
+          const found =
+            d.modules.filter(
+              (m: {
+                id: string;
+              }) => m.id === key
+            );
 
-          "payroll",
+          const rules =
+            d.requirements.privateFinance
+              .filter(
+                (p: {
+                  id: string;
+                }) => p.id === key
+              );
 
-          "stock"
-        ]) {
-          const found = d.modules.filter(
-            (m: {
-              id: string;
-            }) => m.id === key
-          );
+          const rule = rules[0];
+
+          if (
+            rules.length !==
+              Number(ids.includes(key)) ||
+
+            (
+              rule &&
+
+              (
+                rule.method !== "GET" ||
+
+                rule.data !==
+                  "synthetic-only" ||
+
+                rule.role !== (
+                  key === "payroll"
+
+                    ? "payroll"
+
+                    : "finance"
+                ) ||
+
+                rule.path !==
+                  "/api/features/" +
+                  key ||
+
+                !same(
+                  rule.records,
+
+                  modules[key].records
+                )
+              )
+            )
+          ) {
+            return stop(
+              "Review financial workflow for " +
+              key
+            );
+          }
 
           if (
             found.length !==
-              Number(
-                ids.includes(key)
-              ) ||
+              Number(ids.includes(key)) ||
 
             (
               found.length &&
@@ -819,14 +722,11 @@ export function financeHandler(
           }
         }
 
-        // Issue a deterministic verification
-        // receipt bound to the approved build.
-
         return {
           ok: true as const,
 
           receipt:
-            "finance-v1-" +
+            "finance-v2-" +
 
             hash([
               id,
