@@ -1,6 +1,10 @@
 import "server-only";
 
 import {
+  assign
+} from "./specialists";
+
+import {
   createHash
 } from "node:crypto";
 
@@ -80,9 +84,8 @@ const schema = {
   }
 };
 
-type Generate = NonNullable<
-  Handlers["generate"]
->;
+type Generate =
+  NonNullable<Handlers["generate"]>;
 
 function generator(
   db: Firestore,
@@ -117,31 +120,30 @@ function generator(
       mode
     } = s;
 
-    const job = db.collection(
-      "coreBuildJobs"
-    ).doc(id);
+    const job =
+      db.collection(
+        "coreBuildJobs"
+      ).doc(id);
 
-    const tasks = job.collection(
-      "tasks"
-    );
+    const tasks =
+      job.collection("tasks");
 
-    const artifacts = job.collection(
-      "artifacts"
-    );
+    const artifacts =
+      job.collection("artifacts");
 
-    const manifest = artifacts.doc(
-      "source-v1"
-    );
+    const manifest =
+      artifacts.doc("source-v1");
 
-    const usage = db.collection(
-      "coreProjectUsage"
-    ).doc(
-      hash([
-        owner,
-        project,
-        mode
-      ])
-    );
+    const usage =
+      db.collection(
+        "coreProjectUsage"
+      ).doc(
+        hash([
+          owner,
+          project,
+          mode
+        ])
+      );
 
     const [
       saved,
@@ -164,15 +166,16 @@ function generator(
     const terms =
       agreement.get("terms");
 
-    const version = await db.collection(
-      "customers"
-    )
-      .doc(owner)
-      .collection("interviews")
-      .doc("scope")
-      .collection("versions")
-      .doc(String(terms.version))
-      .get();
+    const version =
+      await db.collection(
+        "customers"
+      )
+        .doc(owner)
+        .collection("interviews")
+        .doc("scope")
+        .collection("versions")
+        .doc(String(terms.version))
+        .get();
 
     const rows: {
       id: string;
@@ -180,54 +183,63 @@ function generator(
       "breakdown"
     );
 
-    const design = architecture({
-      brief:
-        version.data() as
-          Parameters<
+    const design =
+      architecture({
+        brief:
+          version.data() as Parameters<
             typeof architecture
           >[0]["brief"],
 
-      quoted: rows.map(
-        row => row.id
-      ),
+        quoted:
+          rows.map(
+            row => row.id
+          ),
 
-      pages: terms.pages,
+        pages:
+          terms.pages,
 
-      domain: terms.domain,
+        domain:
+          terms.domain,
 
-      finance:
-        build.finance?.selected ?? [],
+        finance:
+          build.finance?.selected ?? [],
 
-      advice
-    });
+        advice
+      });
 
     const digest = hash({
       owner,
-
       project,
-
       mode,
 
       quoteId: id,
 
-      operation: id + ":design",
+      operation:
+        id + ":design",
 
       design
     });
 
     if (
       design.engine !== "website" ||
+
       design.needsReview ||
+
       saved.get("digest") !== digest ||
+
       receipts.design !==
         "architecture-v1-" + digest ||
+
       agreement.get("owner") !== owner ||
+
       agreement.get(
         "receipt.project"
       ) !== project ||
+
       agreement.get(
         "fingerprint"
       ) !== design.fingerprint ||
+
       agreement.get(
         "paymentStatus"
       ) !== (
@@ -235,13 +247,19 @@ function generator(
           ? "test_only"
           : "verified"
       ) ||
+
       terms.id !== id ||
+
       terms.mode !== mode ||
+
       terms.engine !== "website" ||
+
       version.get("owner") !== owner ||
+
       version.get(
         "scope"
       ) !== terms.scope ||
+
       design.version !== terms.version
     ) {
       throw Error(
@@ -254,33 +272,59 @@ function generator(
         m => m.id
       );
 
-    const plan = websiteSourcePlan(
-      {
-        owner,
+    const plan =
+      websiteSourcePlan(
+        {
+          owner,
+          project,
+          mode,
 
-        project,
+          delivery: "demo",
 
-        mode,
+          approvedIds:
+            moduleIds
+        },
 
-        delivery: "demo",
+        {
+          moduleIds,
 
-        approvedIds: moduleIds
-      },
-      {
-        moduleIds,
+          needsReview:
+            design.needsReview,
 
-        needsReview:
-          design.needsReview,
+          pages:
+            design.screens
+        }
+      );
 
-        pages:
-          design.screens
-      }
-    );
+    const existing =
+      await manifest.get();
+
+    const specialist =
+      existing.exists
+
+        ? existing.get("specialist")
+
+        : await assign(
+            db,
+            mode,
+            moduleIds
+          );
 
     const key = hash([
       digest,
+
       plan,
-      instructions
+
+      instructions,
+
+      ...(
+        specialist
+          ? [
+              specialist.profiles,
+              specialist.guidance
+            ]
+          : []
+      )
     ]);
 
     const sources =
@@ -308,17 +352,19 @@ function generator(
       const index =
         hashes.length;
 
-      const ref = manifest.collection(
-        "files"
-      ).doc(
-        hash(file.path)
-      );
+      const ref =
+        manifest.collection(
+          "files"
+        ).doc(
+          hash(file.path)
+        );
 
-      const fingerprint = hash([
-        key,
-        index,
-        hashes
-      ]);
+      const fingerprint =
+        hash([
+          key,
+          index,
+          hashes
+        ]);
 
       const state =
         await db.runTransaction(
@@ -362,58 +408,69 @@ function generator(
 
             const approved =
               data.status === "automatic"
+
                 ? classify(
                     data,
                     data.threshold
                   ) === "automatic"
-                : data.status ===
-                    "approved" &&
-                  !!process.env
-                    .STOCKAI_OWNER_UID &&
+
+                : data.status === "approved" &&
+                  !!process.env.STOCKAI_OWNER_UID &&
                   data.decision?.actor ===
-                    process.env
-                      .STOCKAI_OWNER_UID;
+                    process.env.STOCKAI_OWNER_UID;
 
             if (
               signal.aborted ||
+
               !approved ||
+
               !enabled(
                 flags.data() ?? {},
                 "website"
               ) ||
+
               j.get("token") !== token ||
-              j.get("status") !==
-                "running" ||
-              j.get("active.stage") !==
-                "generate" ||
+
+              j.get("status") !== "running" ||
+
+              j.get("active.stage") !== "generate" ||
+
               !task.get("lease") ||
+
               task.get("lease") !==
                 j.get("active.lease") ||
-              task.get("status") !==
-                "running" ||
-              task.get("operation") !==
-                operation ||
-              prior.get("status") !==
-                "completed" ||
-              prior.get("receipt") !==
-                receipts.design ||
+
+              task.get("status") !== "running" ||
+
+              task.get("operation") !== operation ||
+
+              prior.get("status") !== "completed" ||
+
+              prior.get("receipt") !== receipts.design ||
+
               j.get(
                 "workflow.receipts.design"
               ) !== receipts.design ||
+
               expired(
                 j.get("updated"),
                 j.get("active.deadline")
               ) ||
+
               !a.updateTime?.isEqual(
                 agreement.updateTime!
               ) ||
+
               !q.updateTime?.isEqual(
                 quote.updateTime!
               ) ||
-              p.get("ownerUid") !==
-                owner ||
+
+              p.get("ownerUid") !== owner ||
+
               p.get("quoteId") !== id ||
+
               p.get("mode") !== mode ||
+
               (
                 current.exists &&
                 current.get("key") !== key
@@ -436,11 +493,12 @@ function generator(
               }
 
               if (
-                old.get("status") ===
-                  "complete" &&
+                old.get("status") === "complete" &&
+
                 typeof old.get(
                   "source"
                 ) === "string" &&
+
                 hash(
                   old.get("source")
                 ) === old.get("digest")
@@ -479,14 +537,14 @@ function generator(
             if (!current.exists) {
               tx.create(
                 manifest,
+
                 {
                   key,
-
                   digest,
-
                   plan,
-
                   total,
+
+                  specialist,
 
                   completed: 0
                 }
@@ -495,10 +553,12 @@ function generator(
 
             tx.set(
               ref,
+
               {
                 fingerprint,
 
-                path: file.path,
+                path:
+                  file.path,
 
                 status: "pending",
 
@@ -544,6 +604,17 @@ function generator(
           JSON.stringify({
             file,
 
+            ...(
+              specialist?.guidance.length
+
+                ? {
+                    qualityChecks:
+                      specialist.guidance
+                  }
+
+                : {}
+            ),
+
             paths:
               plan.files.map(
                 f => f.path
@@ -575,13 +646,9 @@ function generator(
         const response =
           await requestAI(
             r,
-
             instructions,
-
             input,
-
             schema,
-
             8000
           );
 
@@ -602,23 +669,28 @@ function generator(
 
         const out = value as {
           path?: string;
-
           source?: string;
         } | null;
 
         const code =
           out?.path === file.path &&
-          typeof out.source ===
-            "string" &&
+
+          typeof out.source === "string" &&
+
           out.source.trim() &&
+
           !out.source
             .trimStart()
             .startsWith("```") &&
+
           !out.source.includes("\0") &&
+
           Buffer.byteLength(
             out.source
           ) <= 200000
+
             ? out.source
+
             : null;
 
         const costCents =
@@ -650,6 +722,7 @@ function generator(
               record.get(
                 "status"
               ) !== "pending" ||
+
               record.get(
                 "fingerprint"
               ) !== fingerprint
@@ -666,11 +739,10 @@ function generator(
 
             tx.set(
               usage,
+
               {
                 owner,
-
                 project,
-
                 mode,
 
                 ...counters,
@@ -678,6 +750,7 @@ function generator(
                 updated:
                   Date.now()
               },
+
               {
                 merge: true
               }
@@ -685,6 +758,7 @@ function generator(
 
             tx.update(
               ref,
+
               {
                 status:
                   code
@@ -692,9 +766,7 @@ function generator(
                     : "invalid",
 
                 incoming,
-
                 outgoing,
-
                 costCents,
 
                 source:
@@ -711,6 +783,7 @@ function generator(
             if (code) {
               tx.update(
                 manifest,
+
                 {
                   completed:
                     index + 1
@@ -761,7 +834,6 @@ function generator(
 }
 
 // Trusted server entry point.
-// Advance one queue stage per invocation.
 
 export function runWebsiteStep(
   db: Firestore,
@@ -770,9 +842,7 @@ export function runWebsiteStep(
 ) {
   return runNextTask(
     db,
-
     id,
-
     token,
 
     {
