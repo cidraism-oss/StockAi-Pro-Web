@@ -18,6 +18,10 @@ export default function AdminTemplate({
         <Link href="/admin-portal/guard">
           Build restrictions →
         </Link>
+
+        <Link href="/admin-portal/library">
+          Component library →
+        </Link>
       </nav>
 
       {children}
