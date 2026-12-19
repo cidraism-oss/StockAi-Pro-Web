@@ -45,19 +45,25 @@ async function handle(
 
     if (
       u?.role !== "admin" ||
+
       !process.env.STOCKAI_OWNER_UID ||
+
       u.uid !==
         process.env.STOCKAI_OWNER_UID
     ) {
       return send(
         {
-          error: "Owner access required."
+          error:
+            "Owner access required."
         },
         403
       );
     }
 
-    const { db, uid } = u;
+    const {
+      db,
+      uid
+    } = u;
 
     const card = db.doc(
       "settings/coreRateCard"
@@ -77,7 +83,7 @@ async function handle(
 
     if (req.method === "GET") {
       const [
-        saved,
+        rates,
         pending,
         changes,
         config
@@ -94,34 +100,31 @@ async function handle(
           .get(),
 
         audit
-          .orderBy("at", "desc")
+          .orderBy(
+            "at",
+            "desc"
+          )
           .limit(15)
           .get(),
 
         settings.get()
       ]);
 
-      const {
-        _adjustment = 0,
-        ...rates
-      } = saved.get("rates") ?? {};
-
       return send({
         ids,
 
-        rates,
-
-        adjustment: _adjustment,
-
         version:
-          saved.get("version") ?? 0,
+          rates.get("version") ?? 0,
+
+        rates:
+          rates.get("rates") ?? {},
 
         threshold:
           config.get("threshold") ??
           1000000,
 
-        pending: pending.docs.map(
-          d => ({
+        pending:
+          pending.docs.map(d => ({
             id: d.id,
 
             reason:
@@ -129,8 +132,7 @@ async function handle(
 
             version:
               d.get("version")
-          })
-        ),
+          })),
 
         changes:
           changes.docs.map(
@@ -145,11 +147,15 @@ async function handle(
 
     if (
       !b ||
-      !cents(b.version)
+
+      !Number.isSafeInteger(
+        b.version
+      )
     ) {
       return send(
         {
-          error: "Invalid request."
+          error:
+            "Invalid request."
         },
         400
       );
@@ -175,74 +181,14 @@ async function handle(
         ) {
           return send(
             {
-              error: "Reload rates first."
+              error:
+                "Rates changed. Reload first."
             },
             409
           );
         }
 
         const at = Date.now();
-
-        const version =
-          b.version + 1;
-
-        if (b.action === "adjust") {
-          const value =
-            b.adjustment;
-
-          if (
-            !Number.isInteger(value) ||
-            Math.abs(value) > 20 ||
-            !note ||
-            note.length > 800
-          ) {
-            return send(
-              {
-                error:
-                  "Check adjustment and reason."
-              },
-              400
-            );
-          }
-
-          tx.set(
-            card,
-            {
-              version,
-
-              rates: {
-                _adjustment: value
-              }
-            },
-            {
-              merge: true
-            }
-          );
-
-          tx.create(
-            audit.doc(),
-            {
-              actor: uid,
-
-              at,
-
-              version,
-
-              id: "Complexity",
-
-              note:
-                (rates._adjustment ?? 0) +
-                "% → " +
-                value +
-                "% · " +
-                note
-            }
-          );
-
-          return send({
-            ok: true
-          });
-        }
 
         if (b.action === "rate") {
           const {
@@ -255,33 +201,39 @@ async function handle(
           } = b;
 
           if (
-            typeof id !== "string" ||
             (
               b.create &&
               Object.hasOwn(rates, id)
             ) ||
+
+            typeof id !== "string" ||
+
             (
               !ids.includes(id) &&
+
               !/^custom_[a-z0-9_]{1,60}$/.test(
                 id
               )
             ) ||
+
             ![
               cost,
               price,
               runningCost,
               monthly
             ].every(cents) ||
+
             typeof verified !==
               "boolean" ||
+
             !note ||
+
             note.length > 800 ||
+
             (
               !Object.hasOwn(rates, id) &&
-              Object.keys(rates)
-                .filter(
-                  k => k !== "_adjustment"
-                ).length >= 200
+
+              Object.keys(rates).length >= 200
             )
           ) {
             return send(
@@ -293,42 +245,32 @@ async function handle(
             );
           }
 
-          if (
-            ["ai", "voice"].includes(id) &&
-            (price || monthly)
-          ) {
-            return send(
-              {
-                error:
-                  "AI and voice are included. Set both selling prices to zero."
-              },
-              400
-            );
-          }
-
           const rate = {
             cost,
-
             price,
-
             runningCost,
-
             monthly,
-
             verified,
 
             override: true
           };
 
+          const version =
+            b.version + 1;
+
           tx.set(
             card,
+
             {
               version,
 
               rates: {
+                ...rates,
+
                 [id]: rate
               }
             },
+
             {
               merge: true
             }
@@ -336,6 +278,7 @@ async function handle(
 
           tx.create(
             audit.doc(),
+
             {
               actor: uid,
 
@@ -365,21 +308,25 @@ async function handle(
             "preview",
             "issue"
           ].includes(b.action) ||
+
           typeof b.id !== "string" ||
+
           !/^brief-[a-f0-9]{64}$/.test(
             b.id
           )
         ) {
           return send(
             {
-              error: "Invalid request."
+              error:
+                "Invalid request."
             },
             400
           );
         }
 
-        const ref =
-          tickets.doc(b.id);
+        const ref = tickets.doc(
+          b.id
+        );
 
         const quote = db.collection(
           "coreQuotes"
@@ -398,12 +345,13 @@ async function handle(
         if (
           ticket.get("status") !==
             "checking" ||
+
           existing.exists
         ) {
           return send(
             {
               error:
-                "Request no longer open."
+                "This request is no longer open."
             },
             409
           );
@@ -415,9 +363,10 @@ async function handle(
         const v =
           ticket.get("version");
 
-        const customer = db.collection(
-          "customers"
-        ).doc(owner);
+        const customer =
+          db.collection(
+            "customers"
+          ).doc(owner);
 
         const head =
           customer.collection(
@@ -443,25 +392,21 @@ async function handle(
           ).doc(owner)
         );
 
-        const doc =
-          record.data();
+        const doc = record.data();
 
         if (
           current.get("latest") !== v
         ) {
-          tx.update(
-            ref,
-            {
-              status: "superseded",
+          tx.update(ref, {
+            status: "superseded",
 
-              updated: at
-            }
-          );
+            updated: at
+          });
 
           return send(
             {
               error:
-                "Superseded brief removed. Reload."
+                "Superseded brief removed from queue. Reload."
             },
             409
           );
@@ -469,24 +414,33 @@ async function handle(
 
         if (
           !profile.exists ||
+
           user.get("role") !==
             "customer" ||
+
           !doc ||
+
           doc.owner !== owner ||
+
           doc.version !== v ||
+
           doc.fingerprint !==
             ticket.get("fingerprint") ||
+
           doc.fingerprint !==
             current.get("fingerprint") ||
+
           doc.status !==
             "Customer confirmed" ||
+
           doc.pending.length ||
+
           doc.scope.length > 12000
         ) {
           return send(
             {
               error:
-                "Check customer and confirmed scope."
+                "Check the customer and confirmed scope."
             },
             409
           );
@@ -521,7 +475,9 @@ async function handle(
         if (
           b.fingerprint !==
             doc.fingerprint ||
+
           !Array.isArray(b.extras) ||
+
           b.extras.some(
             (e: any) =>
               !e ||
@@ -571,15 +527,10 @@ async function handle(
         try {
           result = priceBrief(
             owner,
-
             v,
-
             doc.fingerprint,
-
             plan,
-
             assessment,
-
             rates
           );
         } catch (e) {
@@ -606,9 +557,12 @@ async function handle(
 
         const status =
           result.cost > result.price ||
+
           result.runningCost >
             result.monthly
+
             ? "pending"
+
             : decision;
 
         const digest =
@@ -616,16 +570,10 @@ async function handle(
             .update(
               JSON.stringify([
                 b.id,
-
                 assessment,
-
                 result,
-
                 threshold,
-
-                status,
-
-                b.version
+                status
               ])
             )
             .digest("hex");
@@ -644,57 +592,54 @@ async function handle(
 
         if (
           b.confirm !== true ||
+
           digest !== b.digest
         ) {
           return send(
             {
-              error: "Preview again."
+              error:
+                "Preview again and confirm."
             },
             409
           );
         }
 
-        tx.create(
-          quote,
-          {
-            ...result.estimate,
+        tx.create(quote, {
+          ...result.estimate,
 
-            created: at,
+          created: at,
 
-            threshold,
+          threshold,
 
-            status,
+          status,
 
-            briefVersion: v,
+          briefVersion: v,
 
-            briefFingerprint:
-              doc.fingerprint,
+          briefFingerprint:
+            doc.fingerprint,
 
-            currency: "ZAR",
+          currency: "ZAR",
 
-            breakdown:
-              result.rows,
+          breakdown:
+            result.rows,
 
-            rateVersion:
-              b.version
-          }
-        );
+          rateVersion:
+            b.version
+        });
 
-        tx.update(
-          ref,
-          {
-            assessment,
+        tx.update(ref, {
+          assessment,
 
-            status: "priced",
+          status: "priced",
 
-            quoteId: b.id,
+          quoteId: b.id,
 
-            updated: at
-          }
-        );
+          updated: at
+        });
 
         tx.create(
           audit.doc(),
+
           {
             actor: uid,
 
@@ -719,7 +664,7 @@ async function handle(
     return send(
       {
         error:
-          "Pricing unavailable. Refresh before retrying."
+          "Pricing unavailable. Refresh and check before retrying."
       },
       503
     );
