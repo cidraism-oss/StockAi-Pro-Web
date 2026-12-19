@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  scanNotes,
+  type Note
+} from "@/lib/memorySearch";
+
 import Link from "next/link";
 
 import {
@@ -20,15 +25,10 @@ import {
 
 type Project = {
   id: string;
-  title: string;
-  test: boolean;
-};
 
-type Row = {
-  seq: number;
-  at: number;
-  kind: string;
-  text: string;
+  title: string;
+
+  test: boolean;
 };
 
 const field =
@@ -39,7 +39,9 @@ const button =
 
 async function request(
   user: User,
+
   url: string,
+
   body?: object
 ) {
   const res = await fetch(
@@ -84,10 +86,11 @@ function History({
   project
 }: {
   user: User;
+
   project: Project;
 }) {
   const [rows, setRows] =
-    useState<Row[]>([]);
+    useState<Note[]>([]);
 
   const [next, setNext] =
     useState(0);
@@ -112,6 +115,13 @@ function History({
 
   const [reply, setReply] =
     useState("");
+
+  const [search, setSearch] =
+    useState<
+      Awaited<
+        ReturnType<typeof scanNotes>
+      >
+    >();
 
   const [accepted, setAccepted] =
     useState(false);
@@ -141,6 +151,12 @@ function History({
   function edit(
     value: string
   ) {
+    if (search) {
+      setReply("");
+    }
+
+    setSearch(undefined);
+
     setText(value);
 
     setKey("");
@@ -164,6 +180,53 @@ function History({
     let saved = false;
 
     try {
+      if (action === "search") {
+        const prior =
+          search?.cursor
+            ? search
+            : undefined;
+
+        const result =
+          await scanNotes(
+            text,
+
+            prior?.cursor ?? 0,
+
+            cursor =>
+              request(
+                user,
+
+                url +
+                "&before=" +
+                cursor
+              ),
+
+            prior?.best
+          );
+
+        setSearch({
+          ...result,
+
+          count:
+            result.count +
+            (prior?.count ?? 0)
+        });
+
+        setReply(
+          result.best
+            .map(
+              h => h.excerpt
+            )
+            .join("\n\n")
+        );
+
+        setNotice(
+          "Search used 0 AI credits."
+        );
+
+        return;
+      }
+
       if (action !== "load") {
         const id =
           key ||
@@ -223,15 +286,17 @@ function History({
             data.charge +
             " credits charged."
           );
-
-          if (action === "search") {
-            return;
-          }
         }
 
         saved = true;
 
-        edit("");
+        setSearch(undefined);
+
+        setText("");
+
+        setKey("");
+
+        setAccepted(false);
       }
 
       const page =
@@ -280,8 +345,8 @@ function History({
   return (
     <section className="space-y-4">
       <p>
-        Save notes or search the latest
-        20 entries for free. Leave out
+        Search up to 100 entries at a time
+        without using AI credits. Leave out
         passwords, keys and private
         financial details. Answers cannot
         change quotes or start builds.
@@ -289,9 +354,13 @@ function History({
 
       <select
         className={field}
+
         aria-label="Note category"
+
         value={kind}
+
         disabled={locked}
+
         onChange={e => {
           setKind(e.target.value);
 
@@ -391,9 +460,85 @@ function History({
             run("search")
           }
         >
-          Search notes
+          {search?.cursor
+            ? "Search older notes"
+            : "Search notes"}
         </button>
       </div>
+
+      {search && (
+        <div className="space-y-3">
+          <p>
+            {search.count}
+            {" entries checked · "}
+
+            {search.cursor
+              ? "Older entries available"
+              : "End of history"}
+          </p>
+
+          {!search.best.length && (
+            <p>
+              No matching keywords so far.
+            </p>
+          )}
+
+          {search.best.map(
+            ({
+              note,
+              excerpt
+            }) => (
+              <article
+                key={note.seq}
+
+                className={field}
+              >
+                <h2 className="text-cyan-200">
+                  #{note.seq}
+
+                  {" · "}
+
+                  {note.kind}
+
+                  {" · "}
+
+                  {new Date(
+                    note.at
+                  ).toLocaleString()}
+                </h2>
+
+                <p className="whitespace-pre-wrap break-words">
+                  {excerpt}
+                </p>
+
+                <button
+                  className="underline"
+
+                  disabled={locked}
+
+                  onClick={() => {
+                    edit(
+                      text +
+                      "\nNote #" +
+                      note.seq +
+                      " — " +
+                      excerpt
+                    );
+
+                    setReply("");
+
+                    setNotice(
+                      "Review the draft and shorten it if necessary before sending."
+                    );
+                  }}
+                >
+                  Add excerpt to draft
+                </button>
+              </article>
+            )
+          )}
+        </div>
+      )}
 
       {!project.test && (
         <div className="space-y-3 rounded-xl border border-cyan-900 p-4">
@@ -414,11 +559,12 @@ function History({
 
             {" "}
 
-            Send my question and excerpts
-            from up to six recent entries
-            to OpenAI. Save the exchange
-            in project history. I accept
-            up to 110 credits (R1.10),
+            Send my draft, including any
+            added notes, and excerpts from
+            up to six recent entries to
+            OpenAI. Save the exchange in
+            project history. I accept up
+            to 110 credits (R1.10),
             including the 10% markup.
           </label>
 
@@ -445,7 +591,7 @@ function History({
           : notice}
       </p>
 
-      {reply && (
+      {!search && reply && (
         <p className="whitespace-pre-wrap break-words rounded-xl bg-cyan-950 p-4">
           {reply}
         </p>
