@@ -1,7 +1,5 @@
 "use client";
 
-import CoreVoice from "@/components/CoreVoice";
-
 import Link from "next/link";
 
 import {
@@ -13,6 +11,8 @@ import {
   onAuthStateChanged,
   type User
 } from "firebase/auth";
+
+import CoreVoice from "@/components/CoreVoice";
 
 import {
   clientAuth
@@ -31,37 +31,48 @@ type Row = {
   text: string;
 };
 
+const field =
+  "rounded-xl bg-slate-900 p-3 text-white";
+
+const button =
+  "rounded-xl bg-cyan-300 px-4 py-2 text-slate-950 disabled:opacity-40";
+
 async function request(
   user: User,
   url: string,
   body?: object
 ) {
-  const res = await fetch(url, {
-    method: body ? "POST" : "GET",
+  const res = await fetch(
+    url,
 
-    cache: "no-store",
+    {
+      method:
+        body ? "POST" : "GET",
 
-    headers: {
-      Authorization:
-        "Bearer " +
-        await user.getIdToken(),
+      cache: "no-store",
 
-      "Content-Type":
-        "application/json"
-    },
+      headers: {
+        Authorization:
+          "Bearer " +
+          await user.getIdToken(),
 
-    body:
-      body
-        ? JSON.stringify(body)
-        : undefined
-  });
+        "Content-Type":
+          "application/json"
+      },
+
+      body:
+        body
+          ? JSON.stringify(body)
+          : undefined
+    }
+  );
 
   const data = await res.json();
 
   if (!res.ok) {
-    throw new Error(
+    throw Error(
       data.error ||
-      "Unable to load your account."
+      "Request unavailable."
     );
   }
 
@@ -75,22 +86,17 @@ function History({
   user: User;
   project: Project;
 }) {
-  const [
-    listening,
-    setListening
-  ] = useState(false);
-
   const [rows, setRows] =
     useState<Row[]>([]);
 
   const [next, setNext] =
     useState(0);
 
-  const [kind, setKind] =
-    useState("Message");
-
   const [text, setText] =
     useState("");
+
+  const [kind, setKind] =
+    useState("Message");
 
   const [key, setKey] =
     useState("");
@@ -98,23 +104,58 @@ function History({
   const [busy, setBusy] =
     useState(true);
 
+  const [listening, setListening] =
+    useState(false);
+
   const [notice, setNotice] =
     useState("");
+
+  const [reply, setReply] =
+    useState("");
+
+  const [accepted, setAccepted] =
+    useState(false);
+
+  const mode =
+    project.test
+      ? "test"
+      : "live";
 
   const url =
     "/api/portal/memory?" +
     new URLSearchParams({
-      project: project.id,
+      project:
+        project.id,
 
-      mode:
-        project.test
-          ? "test"
-          : "live"
+      mode
     });
 
-  async function load(
-    before = 0,
-    save = false
+  const locked =
+    busy || listening;
+
+  const question =
+    !locked &&
+    !!text.trim() &&
+    text.length <= 800;
+
+  function edit(
+    value: string
+  ) {
+    setText(value);
+
+    setKey("");
+
+    setAccepted(false);
+  }
+
+  async function run(
+    action:
+      | "load"
+      | "save"
+      | "search"
+      | "ask",
+
+    before = 0
   ) {
     setBusy(true);
 
@@ -123,57 +164,109 @@ function History({
     let saved = false;
 
     try {
-      if (save) {
+      if (action !== "load") {
         const id =
-          key || crypto.randomUUID();
+          key ||
+          crypto.randomUUID();
 
         setKey(id);
 
-        await request(
-          user,
-          url,
-          {
-            key: id,
-            kind,
-            text
+        setReply("");
+
+        if (action === "save") {
+          await request(
+            user,
+
+            url,
+
+            {
+              key: id,
+              kind,
+              text
+            }
+          );
+
+          setNotice(
+            "Note saved."
+          );
+        } else {
+          const data =
+            await request(
+              user,
+
+              "/api/portal/assistant",
+
+              {
+                key: id,
+
+                project:
+                  project.id,
+
+                mode,
+
+                action,
+
+                text,
+
+                accept:
+                  accepted
+                    ? 110
+                    : 0
+              }
+            );
+
+          setReply(
+            data.reply
+          );
+
+          setNotice(
+            data.charge +
+            " credits charged."
+          );
+
+          if (action === "search") {
+            return;
           }
-        );
+        }
 
         saved = true;
 
-        setText("");
-
-        setKey("");
+        edit("");
       }
 
-      const page = await request(
-        user,
-        url + "&before=" + before
-      );
+      const page =
+        await request(
+          user,
 
-      setRows(old =>
-        before
-          ? [
-              ...old,
-              ...page.rows
-            ]
-          : page.rows
+          url +
+          "&before=" +
+          before
+        );
+
+      setRows(
+        old =>
+          before
+
+            ? [
+                ...old,
+                ...page.rows
+              ]
+
+            : page.rows
       );
 
       setNext(page.next);
-
-      if (saved) {
-        setNotice(
-          "Saved to project history."
-        );
-      }
     } catch (e) {
       setNotice(
         saved
-          ? "Saved. Refresh to see the latest history."
+
+          ? "Saved. Refresh history."
+
           : e instanceof Error
+
             ? e.message
-            : "Please retry."
+
+            : "Retry without changing the text."
       );
     } finally {
       setBusy(false);
@@ -181,130 +274,170 @@ function History({
   }
 
   useEffect(() => {
-    void load();
+    void run("load");
   }, []);
 
   return (
     <section className="space-y-4">
       <p>
-        Notes stay in this project’s
-        history. They do not change an
-        approved quote or trigger a build.
-        Leave out passwords, keys and
-        private financial details.
+        Save notes or search the latest
+        20 entries for free. Leave out
+        passwords, keys and private
+        financial details. Answers cannot
+        change quotes or start builds.
       </p>
 
-      <form
-        className="space-y-3"
-        onSubmit={e => {
-          e.preventDefault();
+      <select
+        className={field}
+        aria-label="Note category"
+        value={kind}
+        disabled={locked}
+        onChange={e => {
+          setKind(e.target.value);
 
-          if (
-            !busy &&
-            !listening &&
-            text.trim() &&
-            text.length <= 2000
-          ) {
-            void load(0, true);
-          }
+          setKey("");
         }}
       >
-        <select
-          aria-label="Category"
-          className="rounded bg-slate-900 p-3"
-          disabled={
-            busy || listening
+        {[
+          "Message",
+          "Business",
+          "Design",
+          "Requirement",
+          "Integration"
+        ].map(k => (
+          <option key={k}>
+            {k}
+          </option>
+        ))}
+      </select>
+
+      {!busy && (
+        <CoreVoice
+          draft={text}
+
+          reply={
+            reply ||
+            rows.find(
+              r => r.kind === "CORE"
+            )?.text
           }
-          value={kind}
-          onChange={e => {
-            setKind(e.target.value);
 
-            setKey("");
-          }}
-        >
-          {[
-            "Message",
-            "Business",
-            "Design",
-            "Requirement",
-            "Integration"
-          ].map(k => (
-            <option key={k}>
-              {k}
-            </option>
-          ))}
-        </select>
+          listening={listening}
 
-        {!busy && (
-          <CoreVoice
-            draft={text}
-            reply={
-              rows.find(
-                r => r.kind === "CORE"
-              )?.text
-            }
-            listening={listening}
-            setListening={setListening}
-            append={words => {
-              setText(old =>
-                old
-                  ? old + " " + words
-                  : words
-              );
+          setListening={setListening}
 
-              setKey("");
-            }}
-          />
-        )}
-
-        <textarea
-          aria-label="Project note"
-          disabled={
-            busy || listening
+          append={words =>
+            edit(
+              text
+                ? text + " " + words
+                : words
+            )
           }
-          value={text}
-          className="block w-full rounded border border-cyan-900 bg-slate-950 p-4"
-          rows={4}
-          placeholder="What should CORE remember?"
-          onChange={e => {
-            setText(e.target.value);
-
-            setKey("");
-          }}
         />
+      )}
 
-        <p>
-          {text.length}/2000
-          {" "}
-          {text.length > 2000 &&
-            "Shorten the draft to save."}
-        </p>
+      <textarea
+        className={
+          field +
+          " block w-full"
+        }
 
+        rows={4}
+
+        value={text}
+
+        aria-label="Note or question"
+
+        disabled={locked}
+
+        placeholder="Ask CORE or save a note"
+
+        onChange={e =>
+          edit(e.target.value)
+        }
+      />
+
+      <p>
+        {text.length} characters
+        {" · "}
+        Questions up to 800
+        {" · "}
+        Notes up to 2,000
+      </p>
+
+      <div className="flex flex-wrap gap-3">
         <button
-          className="rounded bg-cyan-300 px-5 py-2 text-black disabled:opacity-50"
+          className={button}
+
           disabled={
-            busy ||
-            listening ||
+            locked ||
             !text.trim() ||
             text.length > 2000
+          }
+
+          onClick={() =>
+            run("save")
           }
         >
           Save note
         </button>
 
         <button
-          type="button"
-          className="ml-5 underline"
-          disabled={
-            busy || listening
-          }
+          className={button}
+
+          disabled={!question}
+
           onClick={() =>
-            void load()
+            run("search")
           }
         >
-          Refresh history
+          Search notes
         </button>
-      </form>
+      </div>
+
+      {!project.test && (
+        <div className="space-y-3 rounded-xl border border-cyan-900 p-4">
+          <label className="block">
+            <input
+              type="checkbox"
+
+              disabled={locked}
+
+              checked={accepted}
+
+              onChange={e =>
+                setAccepted(
+                  e.target.checked
+                )
+              }
+            />
+
+            {" "}
+
+            Send my question and excerpts
+            from up to six recent entries
+            to OpenAI. Save the exchange
+            in project history. I accept
+            up to 110 credits (R1.10),
+            including the 10% markup.
+          </label>
+
+          <button
+            className={button}
+
+            disabled={
+              !question ||
+              !accepted
+            }
+
+            onClick={() =>
+              run("ask")
+            }
+          >
+            Ask CORE
+          </button>
+        </div>
+      )}
 
       <p role="status">
         {busy
@@ -312,9 +445,27 @@ function History({
           : notice}
       </p>
 
+      {reply && (
+        <p className="whitespace-pre-wrap break-words rounded-xl bg-cyan-950 p-4">
+          {reply}
+        </p>
+      )}
+
+      <button
+        disabled={locked}
+
+        className="underline"
+
+        onClick={() =>
+          run("load")
+        }
+      >
+        Refresh history
+      </button>
+
       {!busy &&
-        !notice &&
-        !rows.length && (
+        !rows.length &&
+        !notice && (
           <p>
             No entries yet.
           </p>
@@ -323,11 +474,14 @@ function History({
       {rows.map(row => (
         <article
           key={row.seq}
-          className="rounded-xl bg-slate-900/80 p-4"
+
+          className={field}
         >
           <h2 className="text-cyan-200">
             {row.kind}
+
             {" · "}
+
             {new Date(
               row.at
             ).toLocaleString()}
@@ -341,11 +495,12 @@ function History({
 
       {!!next && (
         <button
-          disabled={
-            busy || listening
-          }
+          disabled={locked}
+
+          className="underline"
+
           onClick={() =>
-            void load(next)
+            run("load", next)
           }
         >
           Show older entries
@@ -367,7 +522,9 @@ function Projects({
     useState("");
 
   const [status, setStatus] =
-    useState("Loading projects…");
+    useState(
+      "Loading projects…"
+    );
 
   useEffect(() => {
     let active = true;
@@ -377,9 +534,13 @@ function Projects({
       "/api/portal"
     )
       .then(data => {
-        if (!active) return;
+        if (!active) {
+          return;
+        }
 
-        setProjects(data.projects);
+        setProjects(
+          data.projects
+        );
 
         setStatus(
           data.projects.length
@@ -390,7 +551,7 @@ function Projects({
       .catch(() => {
         if (active) {
           setStatus(
-            "Could not load projects. Check your sign-in and reload."
+            "Check your sign-in and reload."
           );
         }
       });
@@ -400,9 +561,10 @@ function Projects({
     };
   }, [user]);
 
-  const project = projects.find(
-    p => p.id === id
-  );
+  const project =
+    projects.find(
+      p => p.id === id
+    );
 
   if (status) {
     return <p>{status}</p>;
@@ -411,9 +573,15 @@ function Projects({
   return (
     <>
       <select
+        className={
+          field +
+          " w-full"
+        }
+
         aria-label="Project"
-        className="w-full rounded bg-slate-900 p-3"
+
         value={id}
+
         onChange={e =>
           setId(e.target.value)
         }
@@ -428,9 +596,15 @@ function Projects({
             value={p.id}
           >
             {p.title}
+
             {" · "}
-            {p.test ? "Test" : "Live"}
+
+            {p.test
+              ? "Test"
+              : "Live"}
+
             {" · "}
+
             {p.id}
           </option>
         ))}
@@ -439,8 +613,10 @@ function Projects({
       {project && (
         <History
           key={id}
-          project={project}
+
           user={user}
+
+          project={project}
         />
       )}
     </>
@@ -452,7 +628,8 @@ export default function ProjectMemory() {
     useState<User | null>();
 
   useEffect(() => {
-    const auth = clientAuth();
+    const auth =
+      clientAuth();
 
     if (auth) {
       return onAuthStateChanged(
@@ -468,6 +645,7 @@ export default function ProjectMemory() {
     <main className="mx-auto max-w-3xl space-y-6 px-6 py-16 text-white">
       <Link
         href="/customer-portal"
+
         className="text-cyan-200"
       >
         ← Customer portal
@@ -480,12 +658,15 @@ export default function ProjectMemory() {
       {user ? (
         <Projects
           key={user.uid}
+
           user={user}
         />
       ) : (
         <p>
           {user === undefined
+
             ? "Checking account…"
+
             : "Sign in through the customer portal."}
         </p>
       )}
