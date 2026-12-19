@@ -14,7 +14,12 @@ import {
   clientAuth
 } from "@/lib/clientAuth";
 
-type Result = {
+type Line = {
+  label: string;
+  price: number;
+};
+
+type Estimate = {
   id: string;
   version: number;
   status: string;
@@ -23,55 +28,145 @@ type Result = {
   summary?: string;
   maxPages?: number;
   packageText?: string;
-
-  lines?: {
-    label: string;
-    price: number;
-  }[];
-
-  monthly?: number;
+  lines?: Line[];
   price?: number;
+  monthly?: number;
 };
 
-const zar = (
-  n: number
-) =>
+type Rights = {
+  kind: string;
+  share: boolean;
+  detail: string;
+  reason: string;
+  fee: number;
+};
+
+type Amounts = {
+  version: number;
+  price: number;
+  monthly: number;
+  rights?: Rights;
+};
+
+type Review = Partial<Amounts> & {
+  declare?: boolean;
+  state?: string;
+  reason?: string;
+  digest?: string;
+
+  receipt?: Amounts & {
+    project: string;
+    status: string;
+    acceptedAt: number;
+  };
+
+  scope?: string;
+  mode?: string;
+  pages?: number;
+  domain?: string;
+  websiteTerms?: string;
+  lines?: Line[];
+  adjustment?: number;
+};
+
+const zar = (n: number) =>
   (n / 100).toLocaleString(
     "en-ZA",
 
     {
       style: "currency",
-
       currency: "ZAR"
     }
   );
 
-type Receipt = {
-  project: string;
-  status: string;
-  acceptedAt: number;
-  price: number;
-  monthly: number;
-};
+const field =
+  "block w-full rounded bg-slate-800 p-3";
 
-type Offer = {
-  digest: string;
-  scope: string;
-  mode: string;
-  version: number;
-  price: number;
-  monthly: number;
-  pages: number | null;
-  domain: string | null;
-  websiteTerms: string;
+const button =
+  "rounded bg-cyan-300 px-4 py-2 text-black disabled:opacity-50";
 
-  lines: {
-    label: string;
-    price: number;
-  }[];
+async function call(
+  user: User,
+  path: string,
+  body?: object
+) {
+  const res =
+    await fetch(
+      "/api/portal/" + path,
 
-  adjustment: number;
-};
+      {
+        method:
+          body ? "POST" : "GET",
+
+        cache: "no-store",
+
+        headers: {
+          Authorization:
+            "Bearer " +
+            await user.getIdToken(),
+
+          "Content-Type":
+            "application/json"
+        },
+
+        body:
+          body
+            ? JSON.stringify(body)
+            : undefined
+      }
+    );
+
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw Error(
+      data.error ||
+      "Refresh the review."
+    );
+  }
+
+  return data;
+}
+
+function Terms({
+  rights
+}: {
+  rights?: Rights;
+}) {
+  if (!rights) return null;
+
+  return (
+    <div className="space-y-2 rounded bg-slate-950 p-3 break-words">
+      <p>
+        IP classification · {rights.kind}
+      </p>
+
+      <p>
+        Shared technical statistics ·{" "}
+        {rights.share
+          ? "Allowed"
+          : "Excluded"}
+      </p>
+
+      {rights.detail && (
+        <p>
+          Requested scope · {rights.detail}
+        </p>
+      )}
+
+      {rights.reason && (
+        <p>
+          Owner response · {rights.reason}
+        </p>
+      )}
+
+      <p>
+        Once-off rights fee ·{" "}
+        {zar(rights.fee)}
+      </p>
+    </div>
+  );
+}
 
 function Acceptance({
   user,
@@ -80,11 +175,11 @@ function Acceptance({
   user: User;
   id: string;
 }) {
-  const [offer, setOffer] =
-    useState<Offer>();
+  const [data, set] =
+    useState<Review>();
 
-  const [receipt, setReceipt] =
-    useState<Receipt>();
+  const [kind, choose] =
+    useState("");
 
   const [checked, check] =
     useState(false);
@@ -96,103 +191,60 @@ function Acceptance({
     useState("");
 
   async function review(
-    submit: boolean
+    body?: object
   ) {
-    if (
-      busy ||
-
-      (
-        submit &&
-        (!checked || !offer)
-      )
-    ) {
-      return;
-    }
+    if (busy) return;
 
     lock(true);
-
     say("");
+    check(false);
 
     try {
-      const res = await fetch(
-        "/api/portal/accept" +
-
-        (
-          submit
-
-            ? ""
-
-            : "?id=" + id
-        ),
-
-        {
-          method:
-            submit ? "POST" : "GET",
-
-          cache: "no-store",
-
-          headers: {
-            Authorization:
-              "Bearer " +
-              await user.getIdToken(),
-
-            "Content-Type":
-              "application/json"
-          },
-
-          body:
-            submit
-
-              ? JSON.stringify({
-                  id,
-
-                  digest:
-                    offer?.digest,
-
-                  confirm: true
-                })
-
-              : undefined
-        }
-      );
-
       const result =
-        await res.json();
+        await call(
+          user,
 
-      if (!res.ok) {
-        throw Error(
-          result.error ||
-          "Please reload."
-        );
-      }
+          "accept" +
+          (body ? "" : "?id=" + id),
 
-      if (result.receipt) {
-        setReceipt(
-          result.receipt
+          body
+            ? {
+                ...body,
+                id,
+                confirm: true
+              }
+            : undefined
         );
-      } else {
-        setOffer(result);
-      }
+
+      set(
+        result.state === "cleared"
+
+          ? await call(
+              user,
+              "accept?id=" + id
+            )
+
+          : result
+      );
     } catch (e) {
-      setOffer(undefined);
+      set(undefined);
 
       say(
         e instanceof Error
-
           ? e.message
-
-          : "Check your agreement before retrying."
+          : "Reload the agreement."
       );
     } finally {
-      check(false);
-
       lock(false);
     }
   }
 
+  const receipt =
+    data?.receipt;
+
   if (receipt) {
     return (
-      <div className="space-y-2 break-words text-cyan-200">
+      <div className="space-y-2 break-words">
         <h3>
           {receipt.status}
         </h3>
@@ -203,22 +255,20 @@ function Acceptance({
         </p>
 
         <p>
-          {
-            new Date(
-              receipt.acceptedAt
-            ).toLocaleString()
-          }
+          {new Date(
+            receipt.acceptedAt
+          ).toLocaleString()}
 
           {" · "}
 
-          {zar(receipt.price)}
-          {" "}once
+          {zar(receipt.price)} once
 
           {" · "}
 
-          {zar(receipt.monthly)}
-          {" "}monthly
+          {zar(receipt.monthly)} monthly
         </p>
+
+        <Terms rights={receipt.rights} />
 
         <p>
           No payment has been collected
@@ -229,151 +279,294 @@ function Acceptance({
   }
 
   return (
-    <div className="space-y-4 border-t border-cyan-900 pt-4">
+    <fieldset
+      disabled={busy}
+
+      className="space-y-4 border-t border-cyan-900 pt-4"
+    >
       <button
-        disabled={busy}
-
-        onClick={() =>
-          review(false)
-        }
-
         className="text-cyan-200 underline"
+
+        onClick={() => review()}
       >
-        Review final quote or retrieve receipt
+        Review IP requirements,
+        final quote or receipt
       </button>
 
-      {offer && (
-        <>
+      {data?.declare && (
+        <form
+          className="space-y-3"
+
+          onSubmit={e => {
+            e.preventDefault();
+
+            const form =
+              new FormData(
+                e.currentTarget
+              );
+
+            void review({
+              action: "declare",
+
+              version:
+                data.version,
+
+              kind,
+
+              share:
+                form.has("share"),
+
+              detail:
+                form.get("detail") ?? ""
+            });
+          }}
+        >
           <h3>
-            Confirm brief v{offer.version}
+            Confidentiality and ownership
+            {" · "}
+            Brief v{data.version}
           </h3>
 
-          <details>
-            <summary>
-              Read confirmed scope
-            </summary>
+          <p>
+            Choose carefully. This declaration
+            is fixed for this brief version.
+            A change requires a new version.
+            Do not include secrets or source
+            code.
+          </p>
 
-            <p className="whitespace-pre-wrap break-words">
-              {offer.scope}
-            </p>
-          </details>
+          <select
+            className={field}
 
-          {offer.pages && (
-            <p>
-              {offer.pages} pages
-              {" · "}
+            required
 
-              {offer.domain}
-              {" · "}
+            aria-label="Rights classification"
 
-              {offer.websiteTerms}
-            </p>
-          )}
+            value={kind}
 
-          {offer.lines.map(
-            (line, i) => (
-              <p key={i}>
-                {line.label}
+            onChange={e =>
+              choose(e.target.value)
+            }
+          >
+            <option value="">
+              Select a classification
+            </option>
 
-                {" · "}
+            <option value="standard">
+              Standard · no special
+              ownership request
+            </option>
 
-                {zar(line.price)}
+            <option value="restricted">
+              Restricted · confidential
+              processes
+            </option>
+
+            <option value="exclusive">
+              Exclusive · request
+              exclusive rights
+            </option>
+          </select>
+
+          {kind === "standard" ? (
+            <label className="block">
+              <input
+                type="checkbox"
+                name="share"
+              />
+
+              {" "}
+
+              Allow aggregate technical
+              check and repair statistics
+              to improve similar builds.
+              Optional. This does not share
+              my code or notes.
+            </label>
+          ) : kind && (
+            <>
+              <p>
+                Owner review is required.
+                Shared learning is excluded.
+                Approval covers pricing and
+                scope only. Confirm any
+                separate ownership terms
+                before accepting.
               </p>
-            )
+
+              <textarea
+                className={field}
+
+                name="detail"
+
+                required
+
+                maxLength={800}
+
+                placeholder="Which parts require protection or exclusivity?"
+              />
+            </>
           )}
-
-          {offer.adjustment !== 0 && (
-            <p>
-              Adjustment ·{" "}
-
-              {zar(offer.adjustment)}
-            </p>
-          )}
-
-          <strong>
-            {zar(offer.price)}
-            {" "}once
-
-            {" · "}
-
-            {zar(offer.monthly)}
-            {" "}monthly
-          </strong>
 
           <p>
-            {
-              offer.mode === "test"
-
-                ? "Test only. Confirming queues a demo without payment."
-
-                : "Acceptance records your agreement. Development waits for verified payment. No payment is taken here."
-            }
+            AI providers may process the brief
+            during development. Keep confidential
+            material out of the brief until the
+            processing terms are settled.
           </p>
 
           <label className="block">
             <input
               type="checkbox"
-
-              checked={checked}
-
-              disabled={busy}
-
-              onChange={e =>
-                check(
-                  e.target.checked
-                )
-              }
+              required
+              key={kind}
             />
 
             {" "}
 
-            I accept this scope and the
-            displayed once-off and
-            monthly amounts.
+            I confirm this declaration.
           </label>
 
-          <button
-            className="rounded bg-cyan-300 px-4 py-2 text-black disabled:opacity-50"
-
-            disabled={
-              !checked || busy
-            }
-
-            onClick={() =>
-              review(true)
-            }
-          >
-            {
-              offer.mode === "test"
-
-                ? "Queue test demo"
-
-                : "Accept quotation"
-            }
+          <button className={button}>
+            Save declaration
           </button>
-        </>
+        </form>
       )}
 
+      {data?.state === "pending" && (
+        <p>
+          Waiting for owner review.
+          Check again using the review button.
+        </p>
+      )}
+
+      {data?.state === "rejected" && (
+        <p className="break-words">
+          Declined · {data.reason}
+          {" "}
+          Submit a revised brief to change
+          the request.
+        </p>
+      )}
+
+      {data?.digest &&
+        data.price !== undefined &&
+        data.monthly !== undefined && (
+          <>
+            <h3>
+              Confirm brief v{data.version}
+            </h3>
+
+            <details>
+              <summary>
+                Read confirmed scope
+              </summary>
+
+              <p className="whitespace-pre-wrap break-words">
+                {data.scope}
+              </p>
+            </details>
+
+            {!!data.pages && (
+              <p>
+                {data.pages} pages
+                {" · "}
+                {data.domain}
+                {" · "}
+                {data.websiteTerms}
+              </p>
+            )}
+
+            {data.lines?.map(
+              (l, i) => (
+                <p key={i}>
+                  {l.label}
+                  {" · "}
+                  {zar(l.price)}
+                </p>
+              )
+            )}
+
+            {!!data.adjustment && (
+              <p>
+                Build adjustment ·{" "}
+                {zar(data.adjustment)}
+              </p>
+            )}
+
+            <Terms
+              rights={data.rights}
+            />
+
+            <strong>
+              {zar(data.price)} once
+              {" · "}
+              {zar(data.monthly)} monthly
+            </strong>
+
+            <p>
+              {data.mode === "test"
+
+                ? "Test only. Confirming queues a demo without payment."
+
+                : "Acceptance records your agreement. Development waits for verified payment. No payment is taken here."}
+            </p>
+
+            <label className="block">
+              <input
+                type="checkbox"
+
+                checked={checked}
+
+                onChange={e =>
+                  check(e.target.checked)
+                }
+              />
+
+              {" "}
+
+              I accept the scope,
+              declaration and displayed
+              charges.
+            </label>
+
+            <button
+              disabled={!checked}
+
+              className={button}
+
+              onClick={() =>
+                review({
+                  action: "accept",
+
+                  digest:
+                    data.digest
+                })
+              }
+            >
+              {data.mode === "test"
+                ? "Queue test demo"
+                : "Accept quotation"}
+            </button>
+          </>
+        )}
+
       <p role="status">
-        {
-          busy
-
-            ? "Checking agreement…"
-
-            : error
-        }
+        {busy
+          ? "Checking agreement…"
+          : error}
       </p>
-    </div>
+    </fieldset>
   );
 }
 
-function Estimate({
+function Pricing({
   user
 }: {
   user: User;
 }) {
   const [data, set] =
-    useState<Result>();
+    useState<Estimate>();
 
   const [busy, lock] =
     useState(false);
@@ -399,79 +592,47 @@ function Estimate({
     if (busy) return;
 
     lock(true);
-
     say("");
+    set(undefined);
 
     try {
-      const post =
-        standard !== undefined;
+      set(
+        await call(
+          user,
 
-      const res = await fetch(
-        "/api/portal/estimate",
+          "estimate",
 
-        {
-          method:
-            post ? "POST" : "GET",
+          standard === undefined
 
-          cache: "no-store",
+            ? undefined
 
-          headers: {
-            Authorization:
-              "Bearer " +
-              await user.getIdToken(),
+            : {
+                id:
+                  data?.id,
 
-            "Content-Type":
-              "application/json"
-          },
+                key:
+                  data?.key,
 
-          body:
-            post
+                confirm: true,
 
-              ? JSON.stringify({
-                  id: data?.id,
+                standard,
 
-                  key: data?.key,
+                pages:
+                  Number(pages),
 
-                  confirm: true,
-
-                  standard,
-
-                  pages:
-                    Number(pages),
-
-                  domain
-                })
-
-              : undefined
-        }
+                domain
+              }
+        )
       );
 
-      const result =
-        await res.json();
-
-      if (!res.ok) {
-        throw Error(
-          result.error ||
-          "Please reload."
-        );
-      }
-
-      set(result);
-
       count("");
-
       select("");
-
       agree(false);
     } catch (e) {
-      set(undefined);
-
       say(
         e instanceof Error
-
           ? e.message
-
-          : "Please reload."
+          : "Refresh pricing."
       );
     } finally {
       lock(false);
@@ -482,23 +643,22 @@ function Estimate({
     (data?.price ?? 0) -
 
     (data?.lines ?? []).reduce(
-      (n, l) =>
-        n + l.price,
-
+      (n, l) => n + l.price,
       0
     );
 
   return (
     <section className="mx-auto max-w-3xl space-y-4 px-6 pb-10 text-white">
       <h2 className="text-2xl font-semibold">
-        Project pricing
+        Project pricing and rights
       </h2>
 
       <p>
-        Pricing uses your latest saved
-        version. Refresh after changes.
-        Requesting a quote does not start
-        a build or take payment.
+        Refresh after saving your brief.
+        Requesting a quote starts no build
+        or payment. Declare any confidential
+        or exclusive requirements before
+        accepting.
       </p>
 
       <button
@@ -506,15 +666,15 @@ function Estimate({
 
         className="text-cyan-200 underline"
 
-        onClick={() =>
-          load()
-        }
+        onClick={() => load()}
       >
         Check latest version and pricing
       </button>
 
       <p role="status">
-        {busy ? "Checking…" : error}
+        {busy
+          ? "Checking…"
+          : error}
       </p>
 
       {data && (
@@ -544,7 +704,6 @@ function Estimate({
                   <p className="text-cyan-200">
                     Standard package
                     {" · "}
-
                     {data.summary}
                   </p>
 
@@ -565,13 +724,10 @@ function Estimate({
 
                           value={pages}
 
-                          className="block rounded bg-slate-800 p-2"
+                          className={field}
 
                           onChange={e => {
-                            count(
-                              e.target.value
-                            );
-
+                            count(e.target.value);
                             agree(false);
                           }}
                         />
@@ -584,13 +740,10 @@ function Estimate({
 
                         value={domain}
 
-                        className="rounded bg-slate-800 p-2"
+                        className={field}
 
                         onChange={e => {
-                          select(
-                            e.target.value
-                          );
-
+                          select(e.target.value);
                           agree(false);
                         }}
                       >
@@ -611,31 +764,29 @@ function Estimate({
 
                   <label className="block">
                     <input
-                      required
-
                       type="checkbox"
+
+                      required
 
                       checked={confirmed}
 
                       onChange={e =>
-                        agree(
-                          e.target.checked
-                        )
+                        agree(e.target.checked)
                       }
                     />
 
                     {" "}
 
-                    This package covers my
-                    full request. I need no
-                    additional features or
-                    integrations.
+                    This package covers
+                    my feature requirements.
+                    I need no additional
+                    features or integrations.
                   </label>
 
                   <button
                     disabled={!confirmed}
 
-                    className="rounded bg-cyan-300 p-3 text-black disabled:opacity-50"
+                    className={button}
                   >
                     Request standard pricing
                   </button>
@@ -660,35 +811,28 @@ function Estimate({
             </>
           )}
 
-          {data.status ===
-            "checking" && (
-              <p>
-                Awaiting pricing review.
-                Use the button above to
-                check again.
-              </p>
-            )}
+          {data.status === "checking" && (
+            <p>
+              Awaiting pricing review.
+              Check again above.
+            </p>
+          )}
 
-          {data.status ===
-            "pending" && (
-              <p>
-                Awaiting owner approval.
-              </p>
-            )}
+          {data.status === "pending" && (
+            <p>
+              Awaiting owner approval.
+            </p>
+          )}
 
-          {data.status ===
-            "rejected" && (
-              <p>
-                Quote declined.
-                Contact support to
-                discuss changes.
-              </p>
-            )}
+          {data.status === "rejected" && (
+            <p>
+              Quote declined. Contact support
+              to discuss changes.
+            </p>
+          )}
 
           {data.lines &&
-
             data.price !== undefined &&
-
             data.monthly !== undefined && (
               <>
                 <p>
@@ -700,63 +844,49 @@ function Estimate({
                 </p>
 
                 {data.lines.map(
-                  (line, i) => (
+                  (l, i) => (
                     <p key={i}>
-                      {line.label}
-
+                      {l.label}
                       {" · "}
-
-                      {zar(line.price)}
+                      {zar(l.price)}
                     </p>
                   )
                 )}
 
-                {adjustment !== 0 && (
+                {!!adjustment && (
                   <p>
-                    Owner adjustment
+                    Adjustments including
+                    approved rights fees
                     {" · "}
-
                     {zar(adjustment)}
                   </p>
                 )}
 
-                <p className="font-semibold">
-                  Once-off total
+                <p>
+                  Quote at last refresh
                   {" · "}
-
-                  {zar(data.price)}
-                </p>
-
-                <p className="font-semibold">
-                  Monthly total
+                  {zar(data.price)} once
                   {" · "}
-
-                  {zar(data.monthly)}
+                  {zar(data.monthly)} monthly
                 </p>
 
                 {website && (
                   <p>
                     Four initial revisions
-                    included. Post-launch
-                    changes cost{" "}
-
-                    {zar(2500)}
-
-                    {" "}per page.
+                    included. Post-launch changes
+                    cost {zar(2500)} per page.
                   </p>
                 )}
+
+                <Acceptance
+                  key={data.id}
+
+                  user={user}
+
+                  id={data.id}
+                />
               </>
             )}
-
-          {data.lines && (
-            <Acceptance
-              key={data.id}
-
-              user={user}
-
-              id={data.id}
-            />
-          )}
 
           <p>
             New domain registration
@@ -773,7 +903,7 @@ export default function BriefTemplate({
 }: {
   children: React.ReactNode;
 }) {
-  const [user, setUser] =
+  const [user, set] =
     useState<User | null>(null);
 
   useEffect(() => {
@@ -782,12 +912,9 @@ export default function BriefTemplate({
     if (auth) {
       return onAuthStateChanged(
         auth,
-
-        setUser
+        set
       );
     }
-
-    setUser(null);
   }, []);
 
   return (
@@ -795,9 +922,8 @@ export default function BriefTemplate({
       {children}
 
       {user && (
-        <Estimate
+        <Pricing
           key={user.uid}
-
           user={user}
         />
       )}
