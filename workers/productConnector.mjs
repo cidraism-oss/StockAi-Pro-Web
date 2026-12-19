@@ -16,7 +16,9 @@ const valid = s =>
 function clean(pages) {
   if (
     !Array.isArray(pages) ||
+
     !pages.length ||
+
     pages.length > 100
   ) {
     throw Error();
@@ -25,7 +27,10 @@ function clean(pages) {
   const seen = new Set();
 
   return pages.map(
-    ({ title, path }) => {
+    ({
+      title,
+      path
+    }) => {
       if (
         typeof title !== "string" ||
 
@@ -67,9 +72,7 @@ async function json(
 
   let size = 0;
 
-  for await (
-    const chunk of stream
-  ) {
+  for await (const chunk of stream) {
     size += chunk.length;
 
     if (size > limit) {
@@ -94,63 +97,47 @@ function answer(
   const words = s =>
     s.normalize("NFKC")
       .toLowerCase()
-      .match(
-        /[\p{L}\p{N}]+/gu
-      ) ?? [];
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
 
-  const query =
-    new Set(
-      words(message)
+  const query = new Set(
+    words(message)
+  );
+
+  const ranked = pages.map(
+    page => {
+      const terms =
+        words(page.title);
+
+      return {
+        page,
+
+        score:
+          terms.filter(
+            t => query.has(t)
+          ).length /
+          Math.max(1, terms.length)
+      };
+    }
+  )
+    .filter(
+      x => x.score > 0
+    )
+    .sort(
+      (a, b) => b.score - a.score
     );
 
-  const ranked =
-    pages.map(
-      page => {
-        const terms =
-          words(page.title);
-
-        return {
-          page,
-
-          score:
-            terms.filter(
-              t => query.has(t)
-            ).length /
-
-            Math.max(
-              1,
-              terms.length
-            )
-        };
-      }
-    )
-      .filter(
-        x => x.score > 0
-      )
-      .sort(
-        (a, b) =>
-          b.score - a.score
-      );
-
-  const links =
-    ranked.length
-
-      ? ranked.map(
-          x => x.page
-        )
-
-      : pages;
+  const links = ranked.length
+    ? ranked.map(x => x.page)
+    : pages;
 
   return {
-    kind:
-      ranked.length
-        ? "matches"
-        : "directory",
+    kind: ranked.length
+      ? "matches"
+      : "directory",
 
-    reply:
-      links.map(
-        p => p.title
-      ).join(", "),
+    reply: links
+      .map(p => p.title)
+      .join(", "),
 
     links
   };
@@ -158,8 +145,11 @@ function answer(
 
 export function connector({
   id,
+
   secret,
+
   release,
+
   pages
 }) {
   if (
@@ -174,8 +164,7 @@ export function connector({
     );
   }
 
-  const local =
-    clean(pages);
+  const local = clean(pages);
 
   let next = 0;
 
@@ -183,31 +172,25 @@ export function connector({
 
   async function pull() {
     try {
-      const res =
-        await fetch(
-          endpoint,
+      const res = await fetch(
+        endpoint,
+        {
+          headers: {
+            Authorization:
+              "Bearer " +
+              id +
+              "." +
+              secret
+          },
 
-          {
-            headers: {
-              Authorization:
-                "Bearer " +
-                id +
-                "." +
-                secret
-            },
+          redirect: "error",
 
-            redirect:
-              "error",
+          cache: "no-store",
 
-            cache:
-              "no-store",
-
-            signal:
-              AbortSignal.timeout(
-                2500
-              )
-          }
-        );
+          signal:
+            AbortSignal.timeout(2500)
+        }
+      );
 
       if (
         res.status !== 200 ||
@@ -218,11 +201,10 @@ export function connector({
         return local;
       }
 
-      const data =
-        await json(
-          res.body,
-          262144
-        );
+      const data = await json(
+        res.body,
+        262144
+      );
 
       if (
         data.protocol !== 1 ||
@@ -238,8 +220,7 @@ export function connector({
         clean(data.pages);
 
       if (
-        remote.length !==
-          local.length ||
+        remote.length !== local.length ||
 
         remote.some(
           (p, i) =>
@@ -270,132 +251,148 @@ export function connector({
       !pending &&
       Date.now() >= next
     ) {
-      next =
-        Date.now() + 15000;
+      next = Date.now() + 15000;
 
-      pending =
-        pull().finally(
-          () => {
-            pending = undefined;
-          }
-        );
+      pending = pull().finally(
+        () => {
+          pending = undefined;
+        }
+      );
     }
 
-    return answer(
-      pending
-        ? await pending
-        : local,
+    return {
+      ...answer(
+        pending
+          ? await pending
+          : local,
 
-      message
-    );
+        message
+      ),
+
+      connected: true
+    };
   };
 }
 
 export function serve(config) {
-  const ask =
-    connector(config);
+  const ask = connector(config);
 
-  let windowStart =
-    Date.now();
+  let windowStart = Date.now();
 
   let count = 0;
 
-  const server =
-    createServer(
-      {
-        requestTimeout: 5000,
+  const server = createServer(
+    {
+      requestTimeout: 5000,
 
-        headersTimeout: 5000
-      },
+      headersTimeout: 5000
+    },
 
-      async (req, res) => {
-        res.setHeader(
-          "Cache-Control",
-          "no-store"
+    async (req, res) => {
+      res.setHeader(
+        "Cache-Control",
+        "no-store"
+      );
+
+      const fail = code => {
+        res.writeHead(
+          code,
+          {
+            Connection: "close"
+          }
         );
 
-        const fail = code => {
-          res.writeHead(
-            code,
+        res.end();
+      };
 
-            {
-              Connection:
-                "close"
-            }
-          );
+      // Only the public product identifier
+      // is transferred to the CORE workspace.
 
-          res.end();
-        };
+      if (
+        req.method === "GET" &&
 
-        if (
-          req.method !== "POST" ||
+        req.url ===
+          "/api/assistant?workspace=1"
+      ) {
+        res.writeHead(
+          303,
+          {
+            Location:
+              "https://www.stockai-pro.co.za/connected/" +
+              config.id,
 
-          req.url !== "/api/assistant"
-        ) {
-          return fail(404);
-        }
-
-        if (
-          req.headers["content-type"]
-            ?.split(";")[0]
-            .trim() !== "application/json"
-        ) {
-          return fail(415);
-        }
-
-        if (
-          Date.now() -
-            windowStart >= 60000
-        ) {
-          count = 0;
-
-          windowStart =
-            Date.now();
-        }
-
-        if (++count > 120) {
-          return fail(429);
-        }
-
-        if (
-          Number(
-            req.headers["content-length"]
-          ) > 8192
-        ) {
-          return fail(413);
-        }
-
-        try {
-          const body =
-            await json(
-              req,
-              8192
-            );
-
-          const result =
-            await ask(
-              body.message
-            );
-
-          res.writeHead(
-            200,
-
-            {
-              "Content-Type":
-                "application/json"
-            }
-          );
-
-          res.end(
-            JSON.stringify(result)
-          );
-        } catch {
-          if (!res.destroyed) {
-            fail(400);
+            "Referrer-Policy":
+              "no-referrer"
           }
+        );
+
+        return res.end();
+      }
+
+      if (
+        req.method !== "POST" ||
+
+        req.url !== "/api/assistant"
+      ) {
+        return fail(404);
+      }
+
+      if (
+        req.headers["content-type"]
+          ?.split(";")[0]
+          .trim() !== "application/json"
+      ) {
+        return fail(415);
+      }
+
+      if (
+        Date.now() -
+        windowStart >= 60000
+      ) {
+        count = 0;
+
+        windowStart = Date.now();
+      }
+
+      if (++count > 120) {
+        return fail(429);
+      }
+
+      if (
+        Number(
+          req.headers["content-length"]
+        ) > 8192
+      ) {
+        return fail(413);
+      }
+
+      try {
+        const body = await json(
+          req,
+          8192
+        );
+
+        const result =
+          await ask(body.message);
+
+        res.writeHead(
+          200,
+          {
+            "Content-Type":
+              "application/json"
+          }
+        );
+
+        res.end(
+          JSON.stringify(result)
+        );
+      } catch {
+        if (!res.destroyed) {
+          fail(400);
         }
       }
-    );
+    }
+  );
 
   server.maxConnections = 32;
 
@@ -414,21 +411,19 @@ if (
     ).href
 ) {
   try {
-    const server =
-      serve(
-        await json(
-          process.stdin,
-          262144
-        )
-      );
+    const server = serve(
+      await json(
+        process.stdin,
+        262144
+      )
+    );
 
     server.once(
       "listening",
 
-      () =>
-        console.log(
-          server.address().port
-        )
+      () => console.log(
+        server.address().port
+      )
     );
   } catch {
     console.error(
