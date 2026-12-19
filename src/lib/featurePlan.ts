@@ -1,10 +1,14 @@
+import {
+  features,
+  normalise,
+  options,
+  type Feature
+} from "./projectFinance";
+
 type Brief = {
   version: number;
-
   fingerprint: string;
-
   status: string;
-
   pending: string[];
 
   answers: Record<string, string>;
@@ -14,13 +18,11 @@ type Brief = {
   source: {
     options: {
       category: string;
-
       text: string;
     }[];
 
     followups: {
       question: string;
-
       answer: string;
     }[];
   };
@@ -33,15 +35,10 @@ type Kind =
 
 type Rule = [
   string,
-
   Kind,
-
   RegExp,
-
   string,
-
   string,
-
   string[]?
 ];
 
@@ -50,6 +47,73 @@ const core = "CORE module";
 const external = "External service";
 
 const custom = "Custom development";
+
+export const financeId = (
+  key: Feature
+) =>
+  key === "inventory"
+    ? "stock"
+    : key;
+
+export const financeIds =
+  options.map(financeId);
+
+export function quotedFinance(
+  ids: string[]
+) {
+  const set = new Set(ids);
+
+  const selected = normalise(
+    options.filter(
+      key => set.has(financeId(key))
+    )
+  );
+
+  if (
+    set.size !== ids.length ||
+
+    (
+      selected.length &&
+
+      (
+        !set.has("ledger") ||
+        !set.has("auth")
+      )
+    )
+  ) {
+    throw Error(
+      "Check duplicate items, ledger and user access."
+    );
+  }
+
+  return selected;
+}
+
+function finance(
+  key: Feature,
+  pattern: RegExp,
+  setup: string
+): Rule {
+  return [
+    features[key],
+
+    key === "payroll"
+      ? custom
+      : core,
+
+    pattern,
+
+    setup,
+
+    "Finance module and storage",
+
+    [
+      key === "ledger"
+        ? "auth"
+        : "ledger"
+    ]
+  ];
+}
 
 const rules: Record<string, Rule> = {
   ai: [
@@ -75,9 +139,7 @@ const rules: Record<string, Rule> = {
 
     "Check premium speech usage",
 
-    [
-      "ai"
-    ]
+    ["ai"]
   ],
 
   auth: [
@@ -115,43 +177,80 @@ const rules: Record<string, Rule> = {
 
     "Per page if OCR is needed",
 
-    [
-      "files",
-      "auth"
-    ]
+    ["files", "auth"]
   ],
 
-  ledger: [
-    "Financial records",
+  ledger: finance(
+    "ledger",
 
-    core,
+    /accounting|book[ -]?keeping|ledger|journal entries/,
 
-    /accounting|bookkeeping|ledger|invoic|credit notes?|vat reports?|financial reporting/,
+    "FinanceAI book and account mapping"
+  ),
 
-    "FinanceAI book and account mapping",
+  reports: finance(
+    "reports",
 
-    "Finance module and storage",
+    /(?:financial|management|profitability|profit|vat) report|cash[ -]?flow|balance sheets?|income statements?|profit and loss|financial statements?/,
 
-    [
-      "auth"
-    ]
-  ],
+    "Confirm reporting periods and account mappings"
+  ),
 
-  payroll: [
-    "Payroll",
+  invoices: finance(
+    "invoices",
 
-    custom,
+    /invoic|credit notes?|accounts? receivable|customer balances?|customer billing/,
 
-    /payroll|payslips?|\bpaye\b|\buif\b/,
+    "Confirm customer accounts and invoice numbering"
+  ),
 
-    "Check jurisdiction, payroll permissions and rules",
+  suppliers: finance(
+    "suppliers",
 
-    "Payroll maintenance",
+    /(?:supplier|vendor)\s+(?:bills?|invoices?|payments?|accounts?)|accounts? payable|\bexpenses?\b|expense (?:claims?|tracking)/,
 
-    [
-      "ledger"
-    ]
-  ],
+    "Confirm supplier accounts and expense approvals"
+  ),
+
+  costing: finance(
+    "costing",
+
+    /\bcosting\b|(?:job|product|manufacturing|production|unit|project) costs?\b|cost of goods/,
+
+    "Confirm cost inputs and allocation rules"
+  ),
+
+  payroll: finance(
+    "payroll",
+
+    /payroll|pay[ -]?slips?|\b(?:paye|uif|wages?|salaries|salary)\b|(?:sales|rep|staff) commissions?/,
+
+    "Check jurisdiction, payroll permissions and rules"
+  ),
+
+  bank: finance(
+    "bank",
+
+    /bank (?:statements?|reconcil|feeds?)|reconcile (?:the |my |our )?bank/,
+
+    "Confirm statement formats and matching rules"
+  ),
+
+  tax: finance(
+    "tax",
+
+    /\b(?:vat|tax|sars|paye|uif)\b/,
+
+    "Confirm jurisdiction, tax periods and review permissions"
+  ),
+
+  stock: finance(
+    "inventory",
+
+    /inventory|stock (?:control|management|valuation|levels?|movements?)|warehouse/,
+
+    "Confirm stock locations and valuation rules"
+  ),
 
   payments: [
     "Online payments",
@@ -224,10 +323,7 @@ const rules: Record<string, Rule> = {
 
     "Device subscriptions and requests",
 
-    [
-      "maps",
-      "auth"
-    ]
+    ["maps", "auth"]
   ],
 
   booking: [
@@ -253,25 +349,7 @@ const rules: Record<string, Rule> = {
 
     "Rate feed if required",
 
-    [
-      "ledger"
-    ]
-  ],
-
-  stock: [
-    "Inventory",
-
-    core,
-
-    /inventory|stock control|stock management|warehouse/,
-
-    "Check FinanceAI stock support and location rules",
-
-    "Module and storage",
-
-    [
-      "auth"
-    ]
+    ["ledger"]
   ],
 
   domain: [
@@ -290,14 +368,11 @@ const rules: Record<string, Rule> = {
 export function featurePlan(
   b: Brief
 ) {
-  const found = new Map<
-    string,
-    Set<string>
-  >();
+  const found =
+    new Map<string, Set<string>>();
 
-  const checks = new Set(
-    b.pending
-  );
+  const checks =
+    new Set(b.pending);
 
   const reviewLinks =
     new Set<string>();
@@ -306,8 +381,7 @@ export function featurePlan(
     id: string,
     reason: string
   ) {
-    const existing =
-      found.get(id);
+    const existing = found.get(id);
 
     if (existing) {
       existing.add(reason);
@@ -317,47 +391,36 @@ export function featurePlan(
 
     found.set(
       id,
-
-      new Set([
-        reason
-      ])
+      new Set([reason])
     );
 
-    const [
-      title,
-      ,
-      ,
-      ,
-      ,
-      deps
-    ] = rules[id];
-
     for (
-      const dep of deps ?? []
+      const dep of rules[id][5] ?? []
     ) {
       add(
         dep,
 
-        "Dependency of " + title
+        "Dependency of " +
+        rules[id][0]
       );
     }
   }
 
   add(
     "ai",
-
     "Platform requirement"
   );
 
   add(
     "voice",
-
     "Platform requirement"
   );
 
   function scan(
     raw: string,
+
     source: string,
+
     integration = false
   ) {
     const text = raw
@@ -402,35 +465,32 @@ export function featurePlan(
       }
 
       for (
-        const [
-          id,
-          rule
-        ] of Object.entries(rules)
+        const [id, rule] of
+        Object.entries(rules)
       ) {
-        if (
-          rule[2].test(part)
-        ) {
-          add(
-            id,
+        const input =
+          id === "invoices"
 
-            source
-          );
+            ? part.replace(
+                /\b(?:supplier|vendor)\s+invoices?\b/g,
+                ""
+              )
+
+            : part;
+
+        if (rule[2].test(input)) {
+          add(id, source);
         }
       }
     }
   }
 
   for (
-    const [
-      key,
-      value
-    ] of Object.entries(
-      b.answers
-    )
+    const [key, value] of
+    Object.entries(b.answers)
   ) {
     if (
       key !== "sector" &&
-
       key !== "engine"
     ) {
       scan(
@@ -439,17 +499,13 @@ export function featurePlan(
         key,
 
         key === "links" ||
-
         key === "tracking"
       );
     }
   }
 
   b.source.options.forEach(
-    (
-      item,
-      i
-    ) => {
+    (item, i) => {
       if (
         b.choices[i] === "include"
       ) {
@@ -467,10 +523,7 @@ export function featurePlan(
   );
 
   b.source.followups.forEach(
-    (
-      item,
-      i
-    ) => {
+    (item, i) => {
       const answer =
         item.answer.trim();
 
@@ -492,32 +545,28 @@ export function featurePlan(
         scan(
           answer,
 
-          "Follow-up " + (i + 1)
+          "Follow-up " +
+            (i + 1)
         );
       }
     }
   );
 
-  if (
-    found.has("domain")
-  ) {
+  if (found.has("domain")) {
     checks.add(
       "New-domain checkout remains disabled."
     );
   }
 
   if (
-    b.status !==
-      "Customer confirmed"
+    b.status !== "Customer confirmed"
   ) {
     checks.add(
       "Resolve the outstanding brief decisions."
     );
   }
 
-  if (
-    reviewLinks.size
-  ) {
+  if (reviewLinks.size) {
     checks.add(
       "Verify the listed integrations and provider terms."
     );
@@ -526,16 +575,18 @@ export function featurePlan(
   const items = Array.from(
     found,
 
-    ([
-      id,
-      reasons
-    ]) => {
+    ([id, reasons]) => {
       const [
         title,
+
         kind,
+
         ,
+
         setup,
+
         recurring,
+
         dependencies = []
       ] = rules[id];
 
@@ -552,9 +603,7 @@ export function featurePlan(
 
         dependencies,
 
-        reasons: [
-          ...reasons
-        ],
+        reasons: [...reasons],
 
         onceOffCents: null,
 
@@ -566,24 +615,17 @@ export function featurePlan(
   );
 
   return {
-    version:
-      b.version,
+    version: b.version,
 
-    fingerprint:
-      b.fingerprint,
+    fingerprint: b.fingerprint,
 
-    engine:
-      b.answers.engine,
+    engine: b.answers.engine,
 
     items,
 
-    checks: [
-      ...checks
-    ],
+    checks: [...checks],
 
-    reviewLinks: [
-      ...reviewLinks
-    ],
+    reviewLinks: [...reviewLinks],
 
     domainCheckout: false,
 
