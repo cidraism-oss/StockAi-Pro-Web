@@ -63,9 +63,6 @@ function history(
     .collection("outcomes");
 }
 
-// Call before any writes in
-// the queue transaction.
-
 export async function remember(
   db: Firestore,
   tx: Transaction,
@@ -81,20 +78,21 @@ export async function remember(
     receipts
   } = outcome;
 
-  const ref = db.collection(
-    "coreBuildJobs"
-  ).doc(id);
+  const ref =
+    db.collection("coreBuildJobs")
+      .doc(id);
 
-  const target = history(
-    db,
-    scope
-  ).doc(
-    id +
-    "-" +
-    stage +
-    "-" +
-    attempt
-  );
+  const target =
+    history(
+      db,
+      scope
+    ).doc(
+      id +
+      "-" +
+      stage +
+      "-" +
+      attempt
+    );
 
   const event = {
     stage,
@@ -111,10 +109,7 @@ export async function remember(
       "packageDemo"
     ].includes(stage)
   ) {
-    tx.set(
-      target,
-      event
-    );
+    tx.set(target, event);
 
     return;
   }
@@ -141,17 +136,10 @@ export async function remember(
 
     repair,
 
-    ...[
-      1,
-      2,
-      3
-    ].map(
+    ...[1, 2, 3].map(
       n =>
-        repair.collection(
-          "attempts"
-        ).doc(
-          String(n)
-        )
+        repair.collection("attempts")
+          .doc(String(n))
     )
   );
 
@@ -164,33 +152,39 @@ export async function remember(
   const patches =
     report.get("patches");
 
-  const rows = attempts.filter(
-    a =>
-      a.exists &&
-      a.get("base") ===
-        receipts.generate
-  );
+  const rows =
+    attempts.filter(
+      a =>
+        a.exists &&
 
-  const issues = rows.map(
-    a => {
-      const text = String(
-        a.get("issue") ?? ""
-      );
+        a.get("base") ===
+          receipts.generate
+    );
 
-      return (
-        text.match(
-          /^TS\d{3,6}\b/
-        )?.[0] ??
-        (
-          /translation/i.test(text)
-            ? "translations"
-            : /import/i.test(text)
-              ? "imports"
-              : "other"
-        )
-      );
-    }
-  );
+  const issues =
+    rows.map(
+      a => {
+        const text = String(
+          a.get("issue") ?? ""
+        );
+
+        return (
+          text.match(
+            /^TS\d{3,6}\b/
+          )?.[0] ??
+
+          (
+            /translation/i.test(text)
+              ? "translations"
+
+              : /import/i.test(text)
+                ? "imports"
+
+                : "other"
+          )
+        );
+      }
+    );
 
   const verified =
     ok &&
@@ -233,9 +227,7 @@ export async function remember(
     report.get("status") ===
       "checked" &&
 
-    /^[a-f0-9]{64}$/.test(
-      digest
-    ) &&
+    /^[a-f0-9]{64}$/.test(digest) &&
 
     receipts.tests ===
       "checked-v1-" + digest &&
@@ -247,7 +239,9 @@ export async function remember(
     patches.every(
       (p, i) =>
         p === String(i + 1) &&
+
         rows[i].id === p &&
+
         rows[i].get("status") ===
           "saved"
     ) &&
@@ -270,7 +264,32 @@ export async function remember(
         )
     );
 
+  const agreement =
+    await tx.get(
+      db.collection("coreAgreements")
+        .doc(id)
+    );
+
+  const allowed =
+    agreement.get("owner") === scope.owner &&
+
+    agreement.get("receipt.project") ===
+      scope.project &&
+
+    agreement.get("terms.id") === id &&
+
+    agreement.get("terms.mode") ===
+      scope.mode &&
+
+    agreement.get("terms.rights.kind") ===
+      "standard" &&
+
+    agreement.get("terms.rights.share") ===
+      true;
+
   if (
+    allowed &&
+
     verified &&
 
     stage === "tests" &&
@@ -315,6 +334,7 @@ export async function remember(
 
       ...(
         verified
+
           ? {
               pages:
                 design.screens.length,
@@ -346,30 +366,23 @@ export async function remember(
   );
 }
 
-// Trusted workers only.
-// Scope must come from a verified build.
-
 export async function recentBuilds(
   db: Firestore,
   scope: Scope
 ) {
-  const result = await history(
-    db,
-    scope
-  )
-    .orderBy("at", "desc")
-    .limit(60)
-    .get();
+  const result =
+    await history(db, scope)
+      .orderBy("at", "desc")
+      .limit(60)
+      .get();
 
   return result.docs
-
     .filter(
       d =>
         d.get("checked") === true &&
 
         d.get("packaged") === true
     )
-
     .map(
       d => ({
         pages:
