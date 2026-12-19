@@ -28,9 +28,7 @@ type Plan = {
 
 export type Assessment = {
   fingerprint: string;
-
   verified: boolean;
-
   pages?: number;
 
   domain?:
@@ -47,92 +45,53 @@ export type Assessment = {
   rationale: string;
 };
 
-function scale(
-  amount: number,
-  percent: number
-) {
-  if (!cents(amount)) {
-    throw Error("Invalid amount");
-  }
-
-  const result = Number(
-    (
-      BigInt(amount) *
-        BigInt(percent) +
-      BigInt(50)
-    ) / BigInt(100)
-  );
-
-  if (!cents(result)) {
-    throw Error("Amount too large");
-  }
-
-  return result;
-}
-
-// Apply once to the aggregate
-// provider cost in ZAR cents.
-
-export function creditPrice(
-  cost: number
-) {
-  const price = scale(cost, 110);
-
-  return {
-    cost,
-
-    markup: price - cost,
-
-    price
-  };
-}
-
 export function priceBrief(
   uid: string,
   version: number,
   fingerprint: string,
   plan: Plan,
   assessment: Assessment,
-  rates: Record<string, Rate | number>
+  rates: Record<string, Rate>
 ) {
   const { engine } = plan;
 
-  const adjustment =
-    rates?._adjustment ?? 0;
-
-  const ids = plan.items.map(
-    i => i.id
-  );
+  const website =
+    engine === "website";
 
   if (
-    typeof adjustment !== "number" ||
-    !Number.isInteger(adjustment) ||
-    Math.abs(adjustment) > 20 ||
-    !ids.includes("ai") ||
-    !ids.includes("voice") ||
     ![
       "website",
+      "software",
       "apps",
-      "business",
-      "software"
+      "business"
     ].includes(engine) ||
-    assessment?.verified !== true ||
-    assessment.fingerprint !== fingerprint ||
-    !Array.isArray(assessment.extras) ||
-    assessment.extras.length > 50 ||
-    typeof assessment.rationale !== "string" ||
-    !assessment.rationale.trim() ||
-    assessment.rationale.length > 800 ||
-    assessment.domain === "new" ||
-    ids.includes("domain")
-  ) {
-    throw Error(
-      "Check scope and pricing policy"
-    );
-  }
 
-  const extraFactor =
-    100 + adjustment;
+    assessment?.verified !== true ||
+
+    assessment.fingerprint !==
+      fingerprint ||
+
+    !Array.isArray(
+      assessment.extras
+    ) ||
+
+    assessment.extras.length > 50 ||
+
+    typeof assessment.rationale !==
+      "string" ||
+
+    !assessment.rationale.trim() ||
+
+    assessment.rationale.length > 800 ||
+
+    assessment.domain === "new" ||
+
+    plan.items.some(
+      x => x.id === "domain"
+    )
+  ) {
+    throw Error("Check scope");
+  }
 
   const rows: (
     Rate & {
@@ -145,86 +104,72 @@ export function priceBrief(
     id: string,
     label: string,
     units = 1,
-    once?: number,
-    recurring?: number
+    price?: number,
+    monthly?: number
   ) {
     const r = rates?.[id];
 
+    if (r?.override === true) {
+      price = r.price;
+
+      monthly = r.monthly;
+    }
+
     if (
-      !r ||
-      typeof r !== "object" ||
-      !Object.hasOwn(rates, id) ||
-      r.verified !== true ||
+      !Object.hasOwn(
+        rates ?? {},
+        id
+      ) ||
+
+      r?.verified !== true ||
+
       ![
         r.cost,
-        r.price,
+        price ?? r.price,
         r.runningCost,
-        r.monthly
+        monthly ?? r.monthly
       ].every(cents) ||
-      !cents(units) ||
+
+      !Number.isSafeInteger(units) ||
+
       units < 1 ||
+
       units > 100000 ||
-      rows.some(x => x.id === id)
+
+      rows.some(
+        x => x.id === id
+      )
     ) {
       throw Error(
         "Missing or invalid rate: " + id
       );
     }
 
-    const included =
-      id === "ai" ||
-      id === "voice";
-
-    const factor =
-      id === engine ||
-      id === "subdomain"
-        ? 100
-        : extraFactor;
-
-    const price =
-      r.override === true
-        ? r.price
-        : once ?? r.price;
-
-    const monthly =
-      r.override === true
-        ? r.monthly
-        : recurring ?? r.monthly;
-
     rows.push({
       id,
 
-      verified: true,
-
-      label: included
-        ? label + " (included)"
-        : units === 1
+      label:
+        units === 1
           ? label
           : label + " × " + units,
+
+      verified: true,
 
       cost:
         r.cost * units,
 
+      price:
+        (price ?? r.price) * units,
+
       runningCost:
         r.runningCost * units,
 
-      price: included
-        ? 0
-        : scale(
-            price * units,
-            factor
-          ),
-
-      monthly: included
-        ? 0
-        : scale(
-            monthly * units,
-            factor
-          )
+      monthly:
+        (monthly ?? r.monthly) * units
     });
   }
 
-  if (engine === "website") {
+  if (website) {
     const {
       pages,
       domain
@@ -232,15 +177,18 @@ export function priceBrief(
 
     if (
       !pages ||
-      !cents(pages) ||
-      pages > 100 ||
-      ![
-        "existing",
-        "subdomain"
-      ].includes(domain ?? "")
+
+      !Number.isSafeInteger(pages) ||
+
+      pages < 1 ||
+
+      (
+        domain !== "existing" &&
+        domain !== "subdomain"
+      )
     ) {
       throw Error(
-        "Check pages and domain"
+        "Website details required"
       );
     }
 
@@ -285,41 +233,44 @@ export function priceBrief(
     );
   }
 
-  for (
-    const e of assessment.extras
-  ) {
+  for (const extra of assessment.extras) {
     if (
       !/^custom_[a-z0-9_]{1,60}$/.test(
-        e.id
+        extra.id
       ) ||
-      typeof e.title !== "string" ||
-      !e.title.trim() ||
-      e.title.length > 120
+
+      !cents(extra.units) ||
+
+      typeof extra.title !== "string" ||
+
+      !extra.title.trim() ||
+
+      extra.title.length > 120
     ) {
       throw Error("Check extras");
     }
 
     add(
-      e.id,
-      e.title,
-      e.units
+      extra.id,
+      extra.title,
+      extra.units
     );
   }
 
   const cost = total(
-    rows.map(r => r.cost)
+    rows.map(x => x.cost)
   );
 
   const price = total(
-    rows.map(r => r.price)
+    rows.map(x => x.price)
   );
 
   const monthly = total(
-    rows.map(r => r.monthly)
+    rows.map(x => x.monthly)
   );
 
   const runningCost = total(
-    rows.map(r => r.runningCost)
+    rows.map(x => x.runningCost)
   );
 
   if (!price) {
@@ -338,10 +289,15 @@ export function priceBrief(
     .map(
       r =>
         r.label +
+
         " (cost R" +
+
         (r.cost / 100).toFixed(2) +
+
         ", price R" +
+
         (r.price / 100).toFixed(2) +
+
         ")"
     )
     .join(", ");
@@ -380,11 +336,11 @@ export function priceBrief(
           ? "Below cost. "
           : ""
       ) +
-      "Extra work " +
-      adjustment +
-      "%. " +
+
       assessment.rationale.trim() +
+
       " | Largest items: " +
+
       drivers
   };
 
