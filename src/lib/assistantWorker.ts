@@ -1,6 +1,14 @@
 import "server-only";
 
 import {
+  productId
+} from "./productLinks";
+
+import {
+  expired
+} from "./coreRecovery";
+
+import {
   createHash
 } from "node:crypto";
 
@@ -24,7 +32,9 @@ import {
 
 export function assistantHandler(
   db: Firestore,
+
   id: string,
+
   token: string
 ): NonNullable<Handlers["assistant"]> {
   return async ({
@@ -33,22 +43,34 @@ export function assistantHandler(
     receipts,
     signal
   }) => {
-    const scope = build.scope;
+    const scope =
+      build.scope;
 
-    const stop = (reason: string) => ({
+    const stop = (
+      reason: string
+    ) => ({
       ok: false,
+
       reason,
+
       retryable: false
     } as const);
 
     if (
       !token ||
+
       build.engine !== "website" ||
+
       scope?.delivery !== "demo" ||
+
       scope.quoteId !== id ||
+
       scope.assistant !== true ||
+
       scope.voice !== true ||
+
       operation !== id + ":assistant" ||
+
       !receipts.generate
     ) {
       return stop(
@@ -58,15 +80,17 @@ export function assistantHandler(
 
     signal.throwIfAborted();
 
-    const job = db.collection(
-      "coreBuildJobs"
-    ).doc(id);
+    const job =
+      db.collection(
+        "coreBuildJobs"
+      ).doc(id);
 
-    const design = job.collection(
-      "artifacts"
-    ).doc(
-      "architecture-v1"
-    );
+    const design =
+      job.collection(
+        "artifacts"
+      ).doc(
+        "architecture-v1"
+      );
 
     const [
       current,
@@ -124,17 +148,21 @@ export function assistantHandler(
 
     if (
       !checked.files ||
-      checked.receipt !== receipts.generate
+
+      checked.receipt !==
+        receipts.generate
     ) {
       return stop(
         "Review source inspection findings"
       );
     }
 
-    for (const path of [
-      brainPath,
-      apiPath
-    ]) {
+    for (
+      const path of [
+        brainPath,
+        apiPath
+      ]
+    ) {
       if (
         checked.files.get(path) !==
           demoSource(path, screens)
@@ -156,12 +184,138 @@ export function assistantHandler(
         )
         .digest("hex");
 
+    const receipt =
+      "demo-directory-v1-" +
+      digest;
+
+    const ref =
+      db.collection(
+        "coreProductLinks"
+      ).doc(
+        productId(id)
+      );
+
+    await db.runTransaction(
+      async tx => {
+        const [
+          fresh,
+          architecture,
+          old
+        ] = await tx.getAll(
+          job,
+          design,
+          ref
+        );
+
+        signal.throwIfAborted();
+
+        if (
+          fresh.get("token") !== token ||
+
+          fresh.get("status") !==
+            "running" ||
+
+          fresh.get("active.stage") !==
+            "assistant" ||
+
+          !fresh.get("active.lease") ||
+
+          fresh.get("active.lease") !==
+            current.get("active.lease") ||
+
+          expired(
+            fresh.get("updated"),
+
+            fresh.get(
+              "active.deadline"
+            )
+          ) ||
+
+          fresh.get(
+            "workflow.receipts.generate"
+          ) !== checked.receipt ||
+
+          !architecture.updateTime?.isEqual(
+            plan.updateTime!
+          )
+        ) {
+          throw Error(
+            "Stale assistant"
+          );
+        }
+
+        if (old.exists) {
+          if (
+            old.get("assistant") !== receipt ||
+
+            old.get("owner") !== scope.owner ||
+
+            old.get("project") !== scope.project ||
+
+            old.get("mode") !== scope.mode
+          ) {
+            throw Error(
+              "Product changed"
+            );
+          }
+
+          return;
+        }
+
+        tx.create(
+          ref,
+
+          {
+            job: id,
+
+            owner:
+              scope.owner,
+
+            project:
+              scope.project,
+
+            mode:
+              scope.mode,
+
+            protocol: 1,
+
+            permission:
+              "directory",
+
+            version: 0,
+
+            paused: false,
+
+            keyHash: null,
+
+            source:
+              checked.receipt,
+
+            assistant:
+              receipt,
+
+            updated:
+              Date.now(),
+
+            pages:
+              screens.map(
+                s => ({
+                  title:
+                    s.title.trim(),
+
+                  path:
+                    s.path
+                })
+              )
+          }
+        );
+      }
+    );
+
     return {
       ok: true,
 
-      receipt:
-        "demo-directory-v1-" +
-        digest
+      receipt
     };
   };
 }
