@@ -9,6 +9,7 @@ export default function AdminTemplate({
     <>
       <nav
         aria-label="Catalogue management"
+
         className="mx-auto flex max-w-6xl flex-wrap gap-5 px-6 py-2 text-cyan-200 underline"
       >
         <Link href="/admin-portal/products">
@@ -21,6 +22,10 @@ export default function AdminTemplate({
 
         <Link href="/admin-portal/library">
           Component library →
+        </Link>
+
+        <Link href="/admin-portal/ai-usage">
+          AI usage and costs →
         </Link>
       </nav>
 
