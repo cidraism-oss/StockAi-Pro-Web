@@ -1,17 +1,18 @@
 import "server-only";
 
 import {
-  demoSource
-} from "./demoAssistant";
-
-import {
   createHash
 } from "node:crypto";
 
 import {
   FieldValue,
-  type Firestore
+  type Firestore,
+  type Transaction
 } from "firebase-admin/firestore";
+
+import {
+  demoSource
+} from "./demoAssistant";
 
 function component(
   path: string,
@@ -36,65 +37,53 @@ function component(
       )
       .digest("hex");
 
-  return {
+  return Object.freeze({
     id,
     path,
     purpose,
     source
-  };
+  });
 }
 
-export const library = [
+export const library = Object.freeze([
   component(
     "package.json",
 
     "Next.js dependencies and build scripts",
 
     {
-      name:
-        "stockai-website-demo",
+      name: "stockai-website-demo",
 
       private: true,
 
       version: "1.0.0",
 
       scripts: {
-        dev:
-          "next dev",
+        dev: "next dev",
 
-        build:
-          "next build",
+        build: "next build",
 
-        start:
-          "next start",
+        start: "next start",
 
-        typecheck:
-          "tsc --noEmit"
+        typecheck: "tsc --noEmit"
       },
 
       dependencies: {
-        next:
-          "15.5.31",
+        next: "15.5.31",
 
-        react:
-          "19.3.1",
+        react: "19.3.1",
 
-        "react-dom":
-          "19.3.1"
+        "react-dom": "19.3.1"
       },
 
       devDependencies: {
-        typescript:
-          "5.9.3",
+        typescript: "5.9.3",
 
-        "@types/node":
-          "22.20.8",
+        "@types/node": "22.20.8",
 
-        "@types/react":
-          "19.3.4",
+        "@types/react": "19.3.4",
 
-        "@types/react-dom":
-          "19.3.0"
+        "@types/react-dom": "19.3.0"
       }
     }
   ),
@@ -106,8 +95,7 @@ export const library = [
 
     {
       compilerOptions: {
-        target:
-          "ES2022",
+        target: "ES2022",
 
         lib: [
           "dom",
@@ -123,25 +111,21 @@ export const library = [
 
         esModuleInterop: true,
 
-        module:
-          "esnext",
+        module: "esnext",
 
-        moduleResolution:
-          "bundler",
+        moduleResolution: "bundler",
 
         resolveJsonModule: true,
 
         isolatedModules: true,
 
-        jsx:
-          "preserve",
+        jsx: "preserve",
 
         incremental: true,
 
         plugins: [
           {
-            name:
-              "next"
+            name: "next"
           }
         ],
 
@@ -154,8 +138,11 @@ export const library = [
 
       include: [
         "next-env.d.ts",
+
         "**/*.ts",
+
         "**/*.tsx",
+
         ".next/types/**/*.ts"
       ],
 
@@ -164,34 +151,73 @@ export const library = [
       ]
     }
   )
-];
+]);
+
+export async function templatesReady(
+  db: Firestore,
+
+  tx: Transaction
+) {
+  const versions = db.collection(
+    "coreLibraryVersions"
+  );
+
+  const records = await tx.getAll(
+    ...library.map(
+      template =>
+        versions.doc(template.id)
+    )
+  );
+
+  return library.every(
+    template =>
+      records.some(
+        record =>
+          record.id === template.id &&
+
+          record.get("active") === true &&
+
+          record.get("path") ===
+            template.path
+      )
+  );
+}
+
+type Input = {
+  pages?: unknown;
+
+  file?: {
+    path: string;
+
+    purpose: string;
+
+    dependsOn: string[];
+  };
+
+  paths?: string[];
+
+  dependencies?: {
+    path: string;
+
+    source: string;
+  }[];
+};
 
 export async function reuse(
   db: Firestore,
+
   input: unknown
 ) {
-  const data = input as {
-    pages?: unknown;
-
-    file?: {
-      path: string;
-
-      purpose: string;
-
-      dependsOn: string[];
-    };
-
-    paths?: string[];
-
-    dependencies?: {
-      path: string;
-
-      source: string;
-    }[];
-  } | null;
+  const data =
+    input as Input | null;
 
   const file =
     data?.file;
+
+  const item = library.find(
+    template =>
+      template.path === file?.path
+  );
 
   if (
     !file ||
@@ -202,9 +228,7 @@ export async function reuse(
       "src/app/page.tsx"
     ) ||
 
-    !data.paths.includes(
-      file.path
-    ) ||
+    !data.paths.includes(file.path) ||
 
     !Array.isArray(
       data.dependencies
@@ -214,91 +238,114 @@ export async function reuse(
       file.dependsOn
     )
   ) {
+    if (item) {
+      throw Error(
+        "Invalid configuration request"
+      );
+    }
+
     return null;
   }
 
-  const source =
-    demoSource(
-      file.path,
-      data.pages
-    );
+  const local = (
+    source: string
+  ) => ({
+    incoming: 0,
 
-  if (source !== null) {
-    return {
-      incoming: 0,
+    outgoing: 0,
 
-      outgoing: 0,
+    value: {
+      path: file.path,
 
-      value: {
-        path:
-          file.path,
+      source
+    }
+  });
 
-        source
-      }
-    };
-  }
-
-  const item = library.find(
-    c =>
-      c.path === file.path &&
-
-      c.purpose === file.purpose
-  );
+  // Reuse approved financial components,
+  // assistant modules and voice features.
 
   if (!item) {
-    return null;
+    const source =
+      demoSource(
+        file.path,
+
+        data.pages
+      );
+
+    return source === null
+      ? null
+      : local(source);
   }
 
   const deps =
     data.dependencies;
 
-  if (
+  // Standard configuration files must
+  // follow the trusted dependency order.
+
+  const valid =
     item.path === "package.json"
+
+      ? (
+          !deps.length &&
+
+          !file.dependsOn.length
+        )
+
+      : (
+          file.dependsOn.length === 1 &&
+
+          file.dependsOn[0] ===
+            "package.json" &&
+
+          deps.length === 1 &&
+
+          deps[0]?.path ===
+            "package.json" &&
+
+          deps[0].source ===
+            library[0].source
+        );
+
+  if (
+    !valid ||
+
+    item.purpose !== file.purpose ||
+
+    !library.every(
+      template =>
+        data.paths!.filter(
+          path =>
+            path === template.path
+        ).length === 1
+    )
   ) {
-    if (
-      deps.length ||
-
-      file.dependsOn.length
-    ) {
-      return null;
-    }
-  } else if (
-    file.dependsOn.length !== 1 ||
-
-    file.dependsOn[0] !==
-      "package.json" ||
-
-    deps.length !== 1 ||
-
-    deps[0]?.path !==
-      "package.json" ||
-
-    deps[0].source !==
-      library[0].source
-  ) {
-    return null;
+    throw Error(
+      "Website configuration mismatch"
+    );
   }
 
-  const ref = db.collection(
-    "coreLibraryVersions"
-  ).doc(item.id);
+  // Confirm template approval and record
+  // successful local reuse atomically.
 
   return db.runTransaction(
     async tx => {
-      const record =
-        await tx.get(ref);
-
       if (
-        record.get("active") !== true ||
-
-        record.get("path") !==
-          item.path
+        !await templatesReady(
+          db,
+          tx
+        )
       ) {
-        return null;
+        throw Error(
+          "Website templates unavailable"
+        );
       }
 
       tx.update(
-        ref,
+        db.collection(
+          "coreLibraryVersions"
+        ).doc(item.id),
+
         {
           uses:
             FieldValue.increment(1),
@@ -308,19 +355,9 @@ export async function reuse(
         }
       );
 
-      return {
-        incoming: 0,
-
-        outgoing: 0,
-
-        value: {
-          path:
-            item.path,
-
-          source:
-            item.source
-        }
-      };
+      return local(
+        item.source
+      );
     }
   );
 }
