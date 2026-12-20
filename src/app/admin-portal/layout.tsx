@@ -52,6 +52,10 @@ export default function AdminLayout({
         <Link href="/admin-portal/recovery">
           Build recovery
         </Link>
+
+        <Link href="/admin-portal/security">
+          Security incidents
+        </Link>
       </nav>
 
       <ShieldMonitor />
