@@ -12,16 +12,21 @@ import {
 
 import {
   clientAuth
-} from "../../../../lib/clientAuth";
+} from "@/lib/clientAuth";
 
 import {
   pdfLines,
   parseLines
-} from "../../../../lib/statementPdf";
+} from "@/lib/statementPdf";
+
+import {
+  checkRows,
+  screenStatement
+} from "@/lib/statementShield";
 
 import type {
   reconcile
-} from "../../../../lib/bankReview";
+} from "@/lib/bankReview";
 
 type Review =
   ReturnType<typeof reconcile>;
@@ -38,12 +43,15 @@ type Saved = {
   totals: Review["totals"];
 };
 
-const money = (v: number) =>
-  (v / 100).toLocaleString(
+const money = (
+  value: number
+) =>
+  (value / 100).toLocaleString(
     "en-ZA",
 
     {
       style: "currency",
+
       currency: "ZAR"
     }
   );
@@ -65,6 +73,7 @@ export default function Template({
     if (auth) {
       return onAuthStateChanged(
         auth,
+
         set
       );
     }
@@ -113,7 +122,17 @@ function Bank({
   const [checked, check] =
     useState(false);
 
-  function reset() {
+  const [seen] =
+    useState(
+      () => new Set<string>()
+    );
+
+  const [log, record] =
+    useState<string[]>([]);
+
+  function reset(
+    clear = false
+  ) {
     show(undefined);
 
     setToken("");
@@ -121,13 +140,25 @@ function Bank({
     tell("");
 
     check(false);
+
+    if (clear) {
+      edit("");
+
+      skip([]);
+    }
   }
 
   async function run(
     form: HTMLFormElement,
+
     action: string
   ) {
-    const f = new FormData(form);
+    if (busy) {
+      return;
+    }
+
+    const f =
+      new FormData(form);
 
     wait(true);
 
@@ -135,58 +166,79 @@ function Bank({
 
     try {
       if (action === "read") {
-        reset();
-
-        edit("");
-
-        skip([]);
+        reset(true);
 
         const file = f.get("file");
 
         if (
           !(file instanceof File) ||
+
           !file.size
         ) {
-          throw Error("Choose a file");
+          throw Error(
+            "Choose a file."
+          );
         }
 
-        if (/\.pdf$/i.test(file.name)) {
-          const lines = await pdfLines(
+        const result =
+          await screenStatement(
             file
           );
 
-          const result = parseLines(
-            lines,
-            f.has("balance")
-          );
+        const rows = result.pdf
+          ? parseLines(
+              await pdfLines(file),
 
-          skip(result.skipped);
+              f.has("balance")
+            )
+          : {
+              csv: result.csv,
 
-          edit(result.csv);
-        } else if (
-          /\.csv$/i.test(file.name) &&
-          file.size <= 250000
-        ) {
-          edit(await file.text());
-        } else {
-          throw Error(
-            "Choose PDF up to 8 MB or CSV up to 250 KB"
-          );
-        }
+              skipped: []
+            };
+
+        checkRows(rows.csv);
+
+        const duplicate =
+          seen.has(result.digest);
+
+        seen.add(result.digest);
+
+        edit(rows.csv);
+
+        skip(rows.skipped);
+
+        const status = duplicate
+          ? "Duplicate file in this session. Verify before saving."
+          : "Structural checks passed.";
+
+        tell(status);
+
+        record(old =>
+          [
+            status,
+
+            ...old
+          ].slice(0, 20)
+        );
 
         return;
       }
 
-      if (
-        action !== "history" &&
-        (
+      if (action !== "history") {
+        checkRows(csv);
+
+        if (
           !checked ||
-          csv.trim().split("\n").length < 2
-        )
-      ) {
-        throw Error(
-          "Review and confirm at least one transaction first"
-        );
+
+          csv.trim()
+            .split("\n")
+            .length < 2
+        ) {
+          throw Error(
+            "Review and confirm at least one transaction first."
+          );
+        }
       }
 
       const res = await fetch(
@@ -206,9 +258,11 @@ function Bank({
 
           body: JSON.stringify(
             action === "history"
+
               ? {
                   action
                 }
+
               : {
                   action,
 
@@ -229,10 +283,14 @@ function Bank({
         }
       );
 
-      const data = await res.json();
+      const data =
+        await res.json();
 
       if (!res.ok) {
-        throw Error(data.error);
+        throw Error(
+          data.error ||
+          "Review failed."
+        );
       }
 
       if (action === "history") {
@@ -258,14 +316,43 @@ function Bank({
           );
         }
       }
-    } catch (e) {
-      reset();
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Review failed.";
 
-      tell(
-        e instanceof Error
-          ? e.message
-          : "Review failed"
+      reset(
+        action === "read"
       );
+
+      if (action === "read") {
+        const input =
+          form.elements.namedItem(
+            "file"
+          );
+
+        if (
+          input instanceof HTMLInputElement
+        ) {
+          input.value = "";
+        }
+
+        record(old =>
+          [
+            "Blocked · " + message,
+
+            ...old
+          ].slice(0, 20)
+        );
+
+        tell(
+          "Import blocked. " +
+          message
+        );
+      } else {
+        tell(message);
+      }
     } finally {
       wait(false);
     }
@@ -292,9 +379,11 @@ function Bank({
       </summary>
 
       <p>
-        One month and one Bank account.
-        PDFs stay in the browser.
-        Only reviewed rows and balances are
+        Use one month and one bank account.
+        Files stay in your browser.
+        Shield checks file structure.
+        Antivirus scanning is not connected.
+        Only confirmed rows and balances are
         sent for matching.
         Saving keeps a summary and fingerprints.
       </p>
@@ -305,11 +394,14 @@ function Bank({
 
           const b = (
             e.nativeEvent as SubmitEvent
-          ).submitter as HTMLButtonElement | null;
+          ).submitter;
 
-          if (b) {
+          if (
+            b instanceof HTMLButtonElement
+          ) {
             void run(
               e.currentTarget,
+
               b.value
             );
           }
@@ -317,6 +409,7 @@ function Bank({
       >
         <fieldset
           disabled={busy}
+
           className="space-y-4"
         >
           <div
@@ -325,15 +418,20 @@ function Bank({
               gap-3
               sm:grid-cols-2
             "
-            onChange={reset}
           >
             <label>
               Month
 
               <input
                 name="month"
+
                 type="month"
+
                 className={box}
+
+                onChange={() =>
+                  reset()
+                }
               />
             </label>
 
@@ -342,14 +440,16 @@ function Bank({
 
               <input
                 name="file"
-                type="file"
-                accept=".csv,.pdf"
-                className={box}
-                onChange={() => {
-                  edit("");
 
-                  skip([]);
-                }}
+                type="file"
+
+                accept=".csv,.pdf"
+
+                className={box}
+
+                onChange={() =>
+                  reset(true)
+                }
               />
             </label>
 
@@ -358,7 +458,12 @@ function Bank({
 
               <input
                 name="opening"
+
                 className={box}
+
+                onChange={() =>
+                  reset()
+                }
               />
             </label>
 
@@ -367,44 +472,54 @@ function Bank({
 
               <input
                 name="closing"
+
                 className={box}
+
+                onChange={() =>
+                  reset()
+                }
               />
             </label>
 
             <label>
               <input
                 type="checkbox"
-                name="balance"
-                onChange={() => {
-                  edit("");
 
-                  skip([]);
-                }}
+                name="balance"
+
+                onChange={() =>
+                  reset(true)
+                }
               />
 
-              {" "}PDF has a running balance
+              {" "}
+
+              PDF has a running balance
               after each amount
             </label>
 
             <button value="read">
-              Read file locally
+              Check and read locally
             </button>
           </div>
 
           {csv && (
             <>
               <p>
-                Check every row against your
-                statement. Add omitted transactions.
-                Use date,reference,amount with
-                YYYY-MM-DD and signed decimal rand.
-                Withdrawals must be negative.
-                No quotes or commas within fields.
+                Check every row and add omitted
+                transactions. Use
+                date,reference,amount with
+                YYYY-MM-DD and signed decimal
+                rand. Withdrawals must be negative.
+                Avoid quotes and commas within
+                fields.
               </p>
 
               <details>
                 <summary>
-                  {skipped.length} PDF lines excluded
+                  {skipped.length}
+                  {" "}
+                  PDF lines excluded
                   {" · "}
                   inspect before confirming
                 </summary>
@@ -422,9 +537,13 @@ function Bank({
 
               <textarea
                 aria-label="Review transactions"
+
                 className={box}
+
                 rows={10}
+
                 value={csv}
+
                 onChange={e => {
                   reset();
 
@@ -435,19 +554,25 @@ function Bank({
               <label>
                 <input
                   type="checkbox"
+
                   checked={checked}
+
                   onChange={e =>
                     check(e.target.checked)
                   }
                 />
 
-                {" "}I verified dates, references,
+                {" "}
+
+                I verified dates, references,
                 signs, amounts and completeness.
               </label>
 
               <button
                 className="block"
+
                 value="preview"
+
                 disabled={!checked}
               >
                 Compare statement
@@ -456,6 +581,7 @@ function Bank({
               {token && (
                 <button
                   value="save"
+
                   disabled={!checked}
                 >
                   Save review summary
@@ -466,6 +592,7 @@ function Bank({
 
           <button
             className="block"
+
             value="history"
           >
             Latest 30 reviews
@@ -474,8 +601,25 @@ function Bank({
       </form>
 
       <p role="status">
-        {busy ? "Checking…" : msg}
+        {busy
+          ? "Checking…"
+          : msg}
       </p>
+
+      <details>
+        <summary>
+          Local screening history · clears
+          when you leave this page
+        </summary>
+
+        {log.map(
+          (entry, i) => (
+            <p key={i}>
+              {entry}
+            </p>
+          )
+        )}
+      </details>
 
       {r && (
         <>
@@ -490,11 +634,9 @@ function Bank({
             {money(r.totals.opening)}
 
             {" · Book "}
-
             {money(r.totals.bookOpen)}
 
             {" · Difference "}
-
             {money(r.totals.openingGap)}
           </p>
 
@@ -503,11 +645,9 @@ function Bank({
             {money(r.totals.calculated)}
 
             {" · Statement "}
-
             {money(r.totals.closing)}
 
             {" · Discrepancy "}
-
             {money(r.totals.statementGap)}
           </p>
 
@@ -516,17 +656,19 @@ function Bank({
             {money(r.totals.bookClose)}
 
             {" · Closing gap "}
-
             {money(r.totals.closingGap)}
           </p>
 
           <p>
-            {r.issues} statement issues
+            {r.issues}
+            {" "}
+            statement issues
 
             {" · "}
 
             {r.outstanding.length}
-            {" "}unmatched or ambiguous book rows
+            {" "}
+            unmatched or ambiguous book rows
           </p>
 
           <div
@@ -539,6 +681,7 @@ function Bank({
               (x, i) => (
                 <p
                   key={i}
+
                   className="
                     break-all
                     border-b
@@ -570,6 +713,7 @@ function Bank({
               x => (
                 <p
                   key={x.ref}
+
                   className="
                     break-all
                     text-amber-200
@@ -615,7 +759,9 @@ function Bank({
 
             {" · "}
 
-            {x.rows} rows
+            {x.rows}
+            {" "}
+            rows
 
             {" · "}
 
@@ -625,9 +771,7 @@ function Bank({
 
             {" · Closing gap "}
 
-            {money(
-              x.totals.closingGap
-            )}
+            {money(x.totals.closingGap)}
           </p>
         )
       )}
