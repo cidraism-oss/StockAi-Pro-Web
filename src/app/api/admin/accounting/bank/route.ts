@@ -1,4 +1,15 @@
 import {
+  checkRows
+} from "@/lib/statementShield";
+
+import {
+  Blocked,
+  fingerprint,
+  readJson,
+  reject
+} from "@/lib/uploadShield";
+
+import {
   AggregateField
 } from "firebase-admin/firestore";
 
@@ -19,20 +30,24 @@ import {
 
 export const runtime = "nodejs";
 
-const hash = (x: unknown) =>
+const hash = (
+  value: unknown
+) =>
   createHash("sha256")
-    .update(JSON.stringify(x))
+    .update(JSON.stringify(value))
     .digest("hex");
 
 const send = (
-  x: unknown,
+  body: unknown,
+
   status = 200
 ) =>
-  Response.json(x, {
+  Response.json(body, {
     status,
 
     headers: {
-      "Cache-Control": "private, no-store"
+      "Cache-Control":
+        "private, no-store"
     }
   });
 
@@ -40,16 +55,20 @@ export async function POST(
   req: Request
 ) {
   try {
-    const user = await identity(req);
+    const user =
+      await identity(req);
 
     if (
       user?.role !== "admin" ||
-      user.uid !== process.env.STOCKAI_OWNER_UID
+
+      user.uid !==
+        process.env.STOCKAI_OWNER_UID
     ) {
       return send(
         {
           error: "Owner only"
         },
+
         403
       );
     }
@@ -58,11 +77,30 @@ export async function POST(
       "financeBooks/stockai"
     );
 
-    const history = book.collection(
-      "bankReviews"
-    );
+    const history =
+      book.collection(
+        "bankReviews"
+      );
 
-    const data = await req.json();
+    const data = await readJson(
+      req,
+
+      520000
+    ).catch(async error => {
+      if (error instanceof Blocked) {
+        await reject(
+          user.db,
+
+          user.uid,
+
+          "bank",
+
+          error.message
+        );
+      }
+
+      throw error;
+    });
 
     if (data.action === "history") {
       const snap = await history
@@ -72,26 +110,33 @@ export async function POST(
 
       return send({
         history: snap.docs.map(
-          d => d.data()
+          doc => doc.data()
         )
       });
     }
 
     const {
       month,
+
       csv,
+
       action
     } = data;
 
     if (
       typeof month !== "string" ||
+
       !/^20\d\d-(0[1-9]|1[012])$/.test(
         month
       ) ||
+
       typeof csv !== "string" ||
+
       csv.length > 250000 ||
+
       ![
         "preview",
+
         "save"
       ].includes(action)
     ) {
@@ -100,6 +145,37 @@ export async function POST(
           error:
             "Check month and CSV size"
         },
+
+        400
+      );
+    }
+
+    const digest =
+      fingerprint(csv);
+
+    try {
+      checkRows(csv);
+    } catch (error) {
+      await reject(
+        user.db,
+
+        user.uid,
+
+        "bank",
+
+        "Statement screening",
+
+        digest
+      );
+
+      return send(
+        {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Blocked"
+        },
+
         400
       );
     }
@@ -111,13 +187,29 @@ export async function POST(
     let closing;
 
     try {
-      bank = statement(csv, month);
+      bank = statement(
+        csv,
+
+        month
+      );
+
+      if (!bank.length) {
+        throw Error(
+          "Enter at least one transaction."
+        );
+      }
 
       bank.sort(
         (a, b) =>
-          a.date.localeCompare(b.date) ||
+          a.date.localeCompare(
+            b.date
+          ) ||
+
           a.value - b.value ||
-          a.ref.localeCompare(b.ref)
+
+          a.ref.localeCompare(
+            b.ref
+          )
       );
 
       opening = amount(
@@ -127,14 +219,15 @@ export async function POST(
       closing = amount(
         data.closing
       );
-    } catch (e) {
+    } catch (error) {
       return send(
         {
           error:
-            e instanceof Error
-              ? e.message
+            error instanceof Error
+              ? error.message
               : "Invalid CSV"
         },
+
         400
       );
     }
@@ -148,55 +241,92 @@ export async function POST(
 
       bank
         .map(
-          r => JSON.stringify(r)
+          row => JSON.stringify(row)
         )
         .sort()
     ]);
 
-    const journal = book.collection(
-      "journal"
-    );
+    const journal =
+      book.collection("journal");
 
-    const before = (side: string) =>
+    const before = (
+      side: string
+    ) =>
       journal
         .where(
           side,
+
           "==",
+
           "Bank"
         )
+
         .where(
           "date",
+
           "<",
+
           month + "-01"
         )
+
         .aggregate({
-          sum: AggregateField.sum("cents")
+          sum:
+            AggregateField.sum(
+              "cents"
+            )
         });
 
     const current = journal
       .where(
         "date",
+
         ">=",
+
         month + "-01"
       )
+
       .where(
         "date",
+
         "<=",
+
         month + "-31"
       )
+
       .select(
         "ref",
+
         "date",
+
         "debit",
+
         "credit",
+
         "cents",
+
         "receipt"
       )
+
       .limit(10001);
 
     const result =
       await user.db.runTransaction(
         async tx => {
+          const quarantine =
+            await tx.get(
+              user.db.doc(
+                "shieldQuarantine/bank-" +
+                  digest
+              )
+            );
+
+          if (quarantine.exists) {
+            return {
+              error:
+                "Statement blocked."
+            };
+          }
+
           const dr = (
             await tx.get(
               before("debit")
@@ -214,18 +344,21 @@ export async function POST(
           if (
             ![
               dr,
+
               cr,
+
               base
-            ].every(Number.isSafeInteger)
+            ].every(
+              Number.isSafeInteger
+            )
           ) {
             throw Error(
               "Balance range"
             );
           }
 
-          const snap = await tx.get(
-            current
-          );
+          const snap =
+            await tx.get(current);
 
           if (snap.size > 10000) {
             return {
@@ -234,42 +367,50 @@ export async function POST(
             };
           }
 
-          const lines = snap.docs.map(
-            d => {
-              const r = d.data();
+          const lines =
+            snap.docs.map(doc => {
+              const row = doc.data();
 
-              if (d.id !== r.ref) {
+              if (
+                doc.id !== row.ref
+              ) {
                 throw Error(
                   "Reference mismatch"
                 );
               }
 
-              return r as Line;
-            }
-          );
+              return row as Line;
+            });
 
           const review = reconcile(
             month,
+
             opening,
+
             closing,
+
             bank,
+
             lines
           );
 
-          const t = review.totals;
+          const totals =
+            review.totals;
 
-          t.bookOpen = base;
+          totals.bookOpen = base;
 
-          t.bookClose += base;
+          totals.bookClose += base;
 
-          t.openingGap =
+          totals.openingGap =
             opening - base;
 
-          t.closingGap =
-            closing - t.bookClose;
+          totals.closingGap =
+            closing - totals.bookClose;
 
           if (
-            !Object.values(t).every(
+            !Object.values(
+              totals
+            ).every(
               Number.isSafeInteger
             )
           ) {
@@ -280,20 +421,25 @@ export async function POST(
 
           review.balanced =
             bank.length > 0 &&
+
             !review.issues &&
+
             !review.outstanding.length &&
-            !t.openingGap &&
-            !t.statementGap &&
-            !t.closingGap;
+
+            !totals.openingGap &&
+
+            !totals.statementGap &&
+
+            !totals.closingGap;
 
           const token = hash([
             statementId,
+
             review
           ]);
 
-          const doc = history.doc(
-            token
-          );
+          const doc =
+            history.doc(token);
 
           const saved =
             action === "save";
@@ -301,7 +447,9 @@ export async function POST(
           let repeat = false;
 
           if (saved) {
-            if (data.token !== token) {
+            if (
+              data.token !== token
+            ) {
               return {
                 error:
                   "Data changed. Preview again."
@@ -313,39 +461,73 @@ export async function POST(
             ).exists;
 
             if (!repeat) {
-              tx.create(doc, {
-                at: Date.now(),
+              tx.create(
+                doc,
 
-                by: user.uid,
+                {
+                  at:
+                    Date.now(),
 
-                month,
+                  by:
+                    user.uid,
 
-                statementId,
+                  month,
 
-                balanced:
-                  review.balanced,
+                  statementId,
 
-                issues:
-                  review.issues,
+                  balanced:
+                    review.balanced,
 
-                unmatched:
-                  review.outstanding.length,
+                  issues:
+                    review.issues,
 
-                rows:
-                  bank.length,
+                  unmatched:
+                    review.outstanding.length,
 
-                totals: t,
+                  rows:
+                    bank.length,
 
-                asOf:
-                  snap.readTime.toMillis()
-              });
+                  totals,
+
+                  asOf:
+                    snap.readTime.toMillis()
+                }
+              );
             }
           }
 
+          tx.create(
+            user.db.collection(
+              "shieldUploadEvents"
+            ).doc(),
+
+            {
+              actor:
+                user.uid,
+
+              area:
+                "bank",
+
+              decision:
+                "accepted",
+
+              reason:
+                action,
+
+              digest,
+
+              at:
+                Date.now()
+            }
+          );
+
           return {
             review,
+
             token,
+
             saved,
+
             repeat
           };
         }
@@ -353,14 +535,28 @@ export async function POST(
 
     return send(
       result,
-      "error" in result ? 409 : 200
+
+      "error" in result
+        ? 409
+        : 200
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof Blocked) {
+      return send(
+        {
+          error: error.message
+        },
+
+        error.status
+      );
+    }
+
     return send(
       {
         error:
           "Check Firebase, bank indexes and journal integrity."
       },
+
       503
     );
   }
