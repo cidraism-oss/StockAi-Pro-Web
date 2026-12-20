@@ -9,6 +9,10 @@ import {
   financialModule
 } from "./databaseSchema";
 
+import {
+  financeTemplate
+} from "./financeTemplates";
+
 export function financeRoute(
   id: string
 ) {
@@ -24,19 +28,30 @@ import { preview } from "../../../../server/features/${id}";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const headers = { "Cache-Control": "private, no-store" };
+  const headers = {
+    "Cache-Control": "private, no-store"
+  };
 
   try {
-    if (await authorizeFinance(req, "${id}") !== true) {
-      return new Response(null, {
-        status: 403,
-        headers
-      });
+    if (
+      await authorizeFinance(
+        req,
+        "${id}"
+      ) !== true
+    ) {
+      return new Response(
+        null,
+        {
+          status: 403,
+          headers
+        }
+      );
     }
 
     return Response.json(
       {
         demo: true,
+
         data: await preview()
       },
       {
@@ -44,10 +59,13 @@ export async function GET(req: Request) {
       }
     );
   } catch {
-    return new Response(null, {
-      status: 503,
-      headers
-    });
+    return new Response(
+      null,
+      {
+        status: 503,
+        headers
+      }
+    );
   }
 }
 `;
@@ -63,6 +81,18 @@ export function demoSource(
   path: string,
   pages: unknown
 ) {
+  // Retrieve reusable financial calculations
+  // before requesting external AI generation.
+
+  const template =
+    financeTemplate(path);
+
+  if (template !== null) {
+    return template;
+  }
+
+  // Generate standard private financial routes.
+
   const key =
     /^src\/app\/api\/features\/([a-z]+)\/route\.ts$/
       .exec(path)?.[1];
@@ -73,6 +103,8 @@ export function demoSource(
   ) {
     return financeRoute(key);
   }
+
+  // Generate the standard CORE widget.
 
   if (path === widgetPath) {
     return widget;
@@ -138,30 +170,43 @@ export function demoSource(
   if (path === brainPath) {
     return (
       "const pages = " +
+
       JSON.stringify(publicPages) +
+
       ";\n" +
+
       String.raw`
 function words(text: string) {
-  return text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
-export function answer(message: string) {
-  const tokens = new Set(words(message));
+export function answer(
+  message: string
+) {
+  const tokens =
+    new Set(words(message));
 
-  const ranked = pages.map(page => {
-    const terms = words(page.title);
+  const ranked = pages.map(
+    page => {
+      const terms =
+        words(page.title);
 
-    const hits = terms.filter(
-      term => tokens.has(term)
-    ).length;
+      const hits = terms.filter(
+        term => tokens.has(term)
+      ).length;
 
-    return {
-      page,
+      return {
+        page,
 
-      score:
-        hits / Math.max(1, terms.length)
-    };
-  }).sort(
+        score:
+          hits /
+          Math.max(1, terms.length)
+      };
+    }
+  ).sort(
     (a, b) => b.score - a.score
   );
 
