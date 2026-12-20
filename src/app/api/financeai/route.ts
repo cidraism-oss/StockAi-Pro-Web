@@ -1,121 +1,193 @@
 import {
   identity
-} from "../../../lib/identity";
+} from "@/lib/identity";
 
 import {
   financeAccess,
+
   Denied
-} from "../../../lib/financeAccess";
+} from "@/lib/financeAccess";
+
+import {
+  readJson,
+
+  Blocked
+} from "@/lib/uploadShield";
 
 export const runtime = "nodejs";
 
 const send = (
   data: unknown,
+
   status = 200
 ) =>
-  Response.json(data, {
-    status,
+  Response.json(
+    data,
 
-    headers: {
-      "Cache-Control":
-        "private, no-store"
+    {
+      status,
+
+      headers: {
+        "Cache-Control":
+          "private, no-store"
+      }
     }
-  });
+  );
 
-const text = (v: unknown) =>
-  typeof v === "string"
-    ? v.trim()
+const text = (
+  value: unknown
+) =>
+  typeof value === "string"
+
+    ? value.trim()
+
     : "";
+
+function business(
+  data: Record<string, unknown>
+) {
+  const legalName =
+    text(data.legalName);
+
+  const tradingName =
+    text(data.tradingName);
+
+  const industry =
+    text(data.industry);
+
+  const address =
+    text(data.address);
+
+  const {
+    start,
+
+    vat
+  } = data;
+
+  if (
+    !legalName ||
+
+    !industry ||
+
+    legalName.length > 150 ||
+
+    tradingName.length > 150 ||
+
+    industry.length > 100 ||
+
+    address.length > 400 ||
+
+    typeof start !== "number" ||
+
+    !Number.isInteger(start) ||
+
+    start < 1 ||
+
+    start > 12 ||
+
+    typeof vat !== "string" ||
+
+    ![
+      "unknown",
+
+      "registered",
+
+      "unregistered"
+    ].includes(vat)
+  ) {
+    return null;
+  }
+
+  // Only approved business profile fields
+  // may be returned to the customer.
+
+  return {
+    legalName,
+
+    tradingName,
+
+    industry,
+
+    address,
+
+    start,
+
+    vat,
+
+    country: "ZA",
+
+    currency: "ZAR"
+  };
+}
 
 export async function POST(
   req: Request
 ) {
   try {
-    const user = await identity(req);
+    const user =
+      await identity(req);
 
-    if (user?.role !== "customer") {
+    if (
+      user?.role !== "customer"
+    ) {
       throw new Denied();
     }
 
     const {
       uid,
+
       db
     } = user;
 
-    const data = await req
-      .json()
-      .catch(() => null);
+    const data = await readJson(
+      req,
+
+      16000
+    );
+
+    const {
+      mode,
+
+      action
+    } = data;
 
     if (
-      !data ||
       ![
         "test",
+
         "live"
-      ].includes(data.mode) ||
+      ].includes(mode) ||
+
       ![
         "load",
+
         "save"
-      ].includes(data.action)
+      ].includes(action)
     ) {
       return send(
         {
-          error: "Invalid request"
+          error:
+            "Invalid request"
         },
+
         400
       );
     }
 
-    const {
-      mode,
-      action
-    } = data;
-
-    const profile = {
-      legalName:
-        text(data.legalName),
-
-      tradingName:
-        text(data.tradingName),
-
-      industry:
-        text(data.industry),
-
-      address:
-        text(data.address),
-
-      start: data.start,
-
-      vat: data.vat,
-
-      country: "ZA",
-
-      currency: "ZAR"
-    };
+    const profile =
+      business(data);
 
     if (
       action === "save" &&
-      (
-        !profile.legalName ||
-        !profile.industry ||
-        profile.legalName.length > 150 ||
-        profile.tradingName.length > 150 ||
-        profile.industry.length > 100 ||
-        profile.address.length > 400 ||
-        !Number.isInteger(profile.start) ||
-        profile.start < 1 ||
-        profile.start > 12 ||
-        ![
-          "unknown",
-          "registered",
-          "unregistered"
-        ].includes(profile.vat)
-      )
+
+      !profile
     ) {
       return send(
         {
           error:
             "Check business details and financial year."
         },
+
         400
       );
     }
@@ -123,29 +195,142 @@ export async function POST(
     const result =
       await db.runTransaction(
         async tx => {
+          // Confirm the customer's active
+          // FinanceAI subscription and workspace.
+
           const {
             book,
+
             saved
           } = await financeAccess(
             db,
+
             tx,
+
             uid,
+
             mode
           );
 
           const version =
-            saved.get("version") ?? 0;
+            saved.exists
+
+              ? saved.get("version")
+
+              : 0;
+
+          const versions =
+            book.collection(
+              "profileVersions"
+            );
+
+          if (!saved.exists) {
+            // Do not recreate a missing
+            // workspace over orphaned records.
+
+            const existing =
+              await tx.get(
+                versions.limit(1)
+              );
+
+            if (!existing.empty) {
+              throw new Denied();
+            }
+          } else {
+            if (
+              !Number.isSafeInteger(
+                version
+              ) ||
+
+              version < 1
+            ) {
+              throw new Denied();
+            }
+
+            const previous =
+              await tx.get(
+                versions.doc(
+                  String(version)
+                )
+              );
+
+            const raw =
+              saved.get("profile");
+
+            const copy =
+              previous.get("profile");
+
+            // Confirm the historical version
+            // belongs to this customer,
+            // environment and product.
+
+            if (
+              !previous.exists ||
+
+              previous.get("owner") !==
+                uid ||
+
+              previous.get("mode") !==
+                mode ||
+
+              previous.get("product") !==
+                "financeai" ||
+
+              previous.get("version") !==
+                version ||
+
+              raw?.country !== "ZA" ||
+
+              raw?.currency !== "ZAR" ||
+
+              copy?.country !== "ZA" ||
+
+              copy?.currency !== "ZAR"
+            ) {
+              throw new Denied();
+            }
+
+            const clean =
+              business(raw);
+
+            if (
+              !clean ||
+
+              JSON.stringify(clean) !==
+                JSON.stringify(
+                  business(copy)
+                )
+            ) {
+              throw new Denied();
+            }
+
+            if (action === "load") {
+              return {
+                version,
+
+                profile: clean
+              };
+            }
+          }
+
+          // A new customer may not yet
+          // have a saved business profile.
 
           if (action === "load") {
             return {
               version,
 
-              profile:
-                saved.get("profile") ?? null
+              profile: null
             };
           }
 
-          if (data.version !== version) {
+          if (
+            data.version !== version ||
+
+            !Number.isSafeInteger(
+              version + 1
+            )
+          ) {
             return {
               error:
                 "Profile changed. Reload before editing."
@@ -169,6 +354,7 @@ export async function POST(
           if (saved.exists) {
             tx.update(
               book,
+
               record
             );
           } else {
@@ -178,23 +364,26 @@ export async function POST(
               {
                 ...record,
 
-                created: record.updated
+                created:
+                  record.updated
               }
             );
           }
 
+          // Keep a historical version
+          // for financial profile integrity.
+
           tx.create(
-            book
-              .collection("profileVersions")
-              .doc(
-                String(record.version)
-              ),
+            versions.doc(
+              String(record.version)
+            ),
 
             record
           );
 
           return {
-            version: record.version,
+            version:
+              record.version,
 
             profile
           };
@@ -208,21 +397,36 @@ export async function POST(
         ? 409
         : 200
     );
-  } catch (e) {
-    return e instanceof Denied
-      ? send(
-          {
-            error:
-              "FinanceAI access unavailable for this environment."
-          },
-          403
-        )
-      : send(
-          {
-            error:
-              "Cannot confirm workspace. Reload before retrying."
-          },
-          503
-        );
+  } catch (error) {
+    if (error instanceof Blocked) {
+      return send(
+        {
+          error:
+            error.message
+        },
+
+        error.status
+      );
+    }
+
+    if (error instanceof Denied) {
+      return send(
+        {
+          error:
+            "FinanceAI access unavailable for this environment."
+        },
+
+        403
+      );
+    }
+
+    return send(
+      {
+        error:
+          "Cannot confirm workspace. Reload before retrying."
+      },
+
+      503
+    );
   }
 }
