@@ -1,198 +1,206 @@
 import "server-only";
 
-import {
-  createHash
-} from "node:crypto";
+import { createHash } from "node:crypto";
 
-import {
-  posix
-} from "node:path";
+import { posix } from "node:path";
 
-import type {
-  Firestore
-} from "firebase-admin/firestore";
+import { isDeepStrictEqual } from "node:util";
+
+import type { Firestore } from "firebase-admin/firestore";
 
 import ts from "typescript";
 
-import {
-  websiteSourcePlan
-} from "./sourcePlan";
+import { library } from "./componentLibrary";
+
+import { websiteSourcePlan } from "./sourcePlan";
 
 const hash = (x: unknown) =>
   createHash("sha256")
     .update(JSON.stringify(x))
     .digest("hex");
 
-type Plan = ReturnType<
-  typeof websiteSourcePlan
->;
+export const shield = Object.freeze({
+  version: "website-demo-v1",
+
+  count: 512,
+
+  fileBytes: 200000,
+
+  totalBytes: 8000000
+});
 
 export function inspectSources(
   files: ReadonlyMap<string, string>
 ) {
-  const findings =
-    new Set<string>();
+  const findings = new Set<string>();
 
-  const flag = (
+  let blocked = "";
+
+  function flag(
     path: string,
-    reason: string
-  ) => {
-    if (findings.size < 100) {
+    reason: string,
+    hard = false
+  ) {
+    // Preserve the security marker recognised
+    // by the existing repair worker.
+
+    if (hard && !blocked) {
+      blocked =
+        path +
+        " — Shield network, environment or integrity review: " +
+        reason;
+    }
+
+    if (findings.size < 99) {
       findings.add(
         path + " — " + reason
       );
     }
-  };
-
-  function json(path: string) {
-    try {
-      const value = JSON.parse(
-        files.get(path) ?? ""
-      );
-
-      if (
-        value &&
-        typeof value === "object" &&
-        !Array.isArray(value)
-      ) {
-        return value;
-      }
-    } catch {}
-
-    flag(
-      path,
-      "Invalid JSON object"
-    );
-
-    return {};
   }
 
-  const pkg = json(
-    "package.json"
-  );
+  const report = () =>
+    blocked
+      ? [blocked, ...findings]
+      : [...findings];
 
-  const cfg = json(
-    "tsconfig.json"
-  );
+  if (
+    !files.size ||
+    files.size > shield.count
+  ) {
+    return [
+      "source — Shield network, environment or size review"
+    ];
+  }
 
-  const deps = {
-    ...pkg.dependencies,
+  let bytes = 0;
 
-    ...pkg.devDependencies
-  };
+  const names = new Set<string>();
 
-  const allowed = new Set([
-    "next",
-    "react",
-    "react-dom",
-    "typescript",
-    "@types/node",
-    "@types/react",
-    "@types/react-dom"
-  ]);
-
-  for (const name of [
-    "next",
-    "react",
-    "react-dom",
-    "typescript"
-  ]) {
+  for (const [path, text] of files) {
     if (
-      !Object.hasOwn(deps, name)
+      path.length > 300 ||
+
+      !/^(package\.json|tsconfig\.json|(?:src|tests)\/(?:[\w-]+\/)*[\w.-]+\.(?:tsx?|css))$/.test(
+        path
+      ) ||
+
+      names.has(path.toLowerCase()) ||
+
+      typeof text !== "string" ||
+
+      text.includes("\0")
     ) {
       flag(
-        "package.json",
-        "Missing " + name
+        "source",
+        "Invalid or conflicting path or content",
+        true
       );
-    }
-  }
 
-  for (const list of [
-    pkg.dependencies,
-    pkg.devDependencies
-  ]) {
-    for (
-      const [name, version]
-      of Object.entries(list ?? {})
+      return report();
+    }
+
+    names.add(path.toLowerCase());
+
+    const size = Buffer.byteLength(text);
+
+    bytes += size;
+
+    if (
+      size > shield.fileBytes ||
+
+      bytes > shield.totalBytes
     ) {
-      if (
-        !allowed.has(name) ||
-        typeof version !== "string" ||
-        !/^[~^]?\d+\.\d+\.\d+$/.test(
-          version
-        )
-      ) {
-        flag(
-          "package.json",
-          "Review dependency or version"
-        );
-      }
+      flag(
+        path,
+        "Source size limit",
+        true
+      );
+
+      return report();
     }
-  }
-
-  const scripts:
-    Record<string, string> = {
-      build: "next build",
-
-      dev: "next dev",
-
-      start: "next start",
-
-      typecheck: "tsc --noEmit",
-
-      test: "node --test"
-    };
-
-  if (
-    pkg.scripts?.build !==
-      scripts.build ||
-    pkg.overrides ||
-    pkg.workspaces ||
-    Object.keys(pkg).some(
-      k =>
-        /^(optionalDependencies|peerDependencies|resolutions|bin)$/.test(
-          k
-        )
-    ) ||
-    Object.entries(
-      pkg.scripts ?? {}
-    ).some(
-      ([k, v]) =>
-        !Object.hasOwn(scripts, k) ||
-        scripts[k] !== v
-    )
-  ) {
-    flag(
-      "package.json",
-      "Review scripts or package configuration"
-    );
-  }
-
-  if (
-    cfg.extends ||
-    cfg.references ||
-    cfg.compilerOptions?.strict !== true
-  ) {
-    flag(
-      "tsconfig.json",
-      "Check strict mode or external configuration"
-    );
   }
 
   for (
-    const [path, text] of files
+    const path of [
+      "package.json",
+      "tsconfig.json"
+    ]
   ) {
-    const warn = (
-      reason: string
-    ) => flag(path, reason);
+    const template = library.find(
+      item => item.path === path
+    );
+
+    try {
+      if (
+        !template ||
+
+        !isDeepStrictEqual(
+          JSON.parse(
+            files.get(path) ?? ""
+          ),
+
+          JSON.parse(
+            template.source
+          )
+        )
+      ) {
+        flag(
+          path,
+          "Configuration differs from approved template",
+          true
+        );
+      }
+    } catch {
+      flag(
+        path,
+        "Invalid configuration",
+        true
+      );
+    }
+  }
+
+  for (
+    const path of [
+      "src/app/page.tsx",
+
+      "src/app/layout.tsx",
+
+      "src/components/Assistant.tsx",
+
+      "src/lib/translations.ts",
+
+      "src/app/api/assistant/route.ts",
+
+      "tests/website.test.ts"
+    ]
+  ) {
+    if (!files.has(path)) {
+      flag(
+        path,
+        "Missing required file",
+        true
+      );
+    }
+  }
+
+  const graph =
+    new Map<string, Set<string>>();
+
+  const clients: string[] = [];
+
+  for (const [path, text] of files) {
+    const deny = (why: string) =>
+      flag(path, why, true);
 
     if (
       !text.trim() ||
+
       /\b(TODO|FIXME)\b|not implemented|^\s*```/im.test(
         text
       )
     ) {
-      warn(
+      flag(
+        path,
         "Possible unfinished source"
       );
     }
@@ -202,7 +210,7 @@ export function inspectSources(
         text
       )
     ) {
-      warn(
+      deny(
         "Possible embedded secret"
       );
     }
@@ -212,28 +220,40 @@ export function inspectSources(
         text
       )
     ) {
-      warn(
-        "Review network, environment or executable content"
+      deny(
+        "External or executable content"
       );
     }
 
     if (
-      !/\.tsx?$/.test(path)
+      path.endsWith(".css") &&
+
+      /@import\b|url\s*\(/i.test(text)
     ) {
+      deny(
+        "CSS resource reference"
+      );
+    }
+
+    if (!/\.tsx?$/.test(path)) {
       continue;
     }
 
-    const result =
-      ts.transpileModule(
+    const links = new Set<string>();
+
+    graph.set(path, links);
+
+    try {
+      const result = ts.transpileModule(
         text,
+
         {
           fileName: path,
 
           reportDiagnostics: true,
 
           compilerOptions: {
-            jsx:
-              ts.JsxEmit.Preserve,
+            jsx: ts.JsxEmit.Preserve,
 
             target:
               ts.ScriptTarget.ES2022
@@ -241,20 +261,20 @@ export function inspectSources(
         }
       );
 
-    if (
-      result.diagnostics?.some(
-        d =>
-          d.category ===
-          ts.DiagnosticCategory.Error
-      )
-    ) {
-      warn(
-        "TypeScript syntax error"
-      );
-    }
+      if (
+        result.diagnostics?.some(
+          d =>
+            d.category ===
+            ts.DiagnosticCategory.Error
+        )
+      ) {
+        flag(
+          path,
+          "TypeScript syntax error"
+        );
+      }
 
-    const tree =
-      ts.createSourceFile(
+      const tree = ts.createSourceFile(
         path,
 
         text,
@@ -264,70 +284,75 @@ export function inspectSources(
         true
       );
 
-    const client =
-      /^\s*["']use client["']/.test(
-        text
-      );
+      for (const stmt of tree.statements) {
+        if (
+          !ts.isExpressionStatement(stmt) ||
 
-    const links =
-      new Set<string>();
+          !ts.isStringLiteral(
+            stmt.expression
+          )
+        ) {
+          break;
+        }
 
-    function checkImport(
-      spec: string
-    ) {
-      if (
-        spec.startsWith(".") ||
-        spec.startsWith("@/")
-      ) {
-        const base =
+        if (
+          stmt.expression.text ===
+          "use client"
+        ) {
+          clients.push(path);
+        }
+      }
+
+      function link(spec: string) {
+        if (
+          spec.startsWith(".") ||
+
           spec.startsWith("@/")
+        ) {
+          const base = spec.startsWith("@/")
             ? posix.normalize(
-                "src/" +
-                spec.slice(2)
+                "src/" + spec.slice(2)
               )
             : posix.join(
                 posix.dirname(path),
                 spec
               );
 
-        const match = [
-          "",
-          ".ts",
-          ".tsx",
-          "/index.ts",
-          "/index.tsx"
-        ]
-          .map(
-            ext => base + ext
-          )
-          .find(
-            p => files.has(p)
-          );
+          const target = [
+            "",
+            ".ts",
+            ".tsx",
+            "/index.ts",
+            "/index.tsx"
+          ]
+            .map(ext => base + ext)
+            .find(p => files.has(p));
 
-        if (!match) {
-          return warn(
-            "Unresolved local import"
-          );
+          if (!target) {
+            return flag(
+              path,
+              "Unresolved local import"
+            );
+          }
+
+          if (
+            path.startsWith("src/") &&
+
+            target.startsWith("tests/")
+          ) {
+            deny(
+              "Test import in app"
+            );
+          }
+
+          links.add(target);
+
+          return;
         }
-
-        if (
-          client &&
-          /^src\/(server|app\/api)\//.test(
-            match
-          )
-        ) {
-          warn(
-            "Client imports server code"
-          );
-        }
-
-        links.add(match);
-      } else {
-        const name =
-          spec.split("/")[0];
 
         if (
           path.startsWith("tests/") &&
+
           /^node:(test|assert)(\/strict)?$/.test(
             spec
           )
@@ -336,191 +361,240 @@ export function inspectSources(
         }
 
         if (
-          ![
-            "next",
-            "react",
-            "react-dom"
-          ].includes(name) ||
-          !Object.hasOwn(
-            deps,
-            name
-          )
-        ) {
-          warn(
-            "Unapproved or undeclared import"
-          );
-        }
-      }
-    }
+          !/^(react|react-dom|next)(\/[\w-]+)*$/.test(
+            spec
+          ) ||
 
-    function visit(
-      node: ts.Node
-    ) {
-      if (
-        ts.isImportDeclaration(node) ||
-        ts.isExportDeclaration(node)
-      ) {
-        const spec =
-          node.moduleSpecifier;
-
-        if (
-          spec &&
-          ts.isStringLiteral(spec)
+          spec.startsWith("next/dist/")
         ) {
-          checkImport(
-            spec.text
+          deny(
+            "Unapproved import"
           );
         }
       }
 
-      if (
-        ts.isCallExpression(node)
-      ) {
-        const call =
-          node.expression.getText(
-            tree
-          );
-
-        const arg =
-          node.arguments[0];
-
+      function visit(node: ts.Node) {
         if (
-          call === "require" ||
-          call === "import"
+          ts.isImportDeclaration(node) ||
+
+          ts.isExportDeclaration(node)
         ) {
+          const spec =
+            node.moduleSpecifier;
+
           if (
-            arg &&
-            ts.isStringLiteral(arg)
+            spec &&
+            ts.isStringLiteral(spec)
           ) {
-            checkImport(
-              arg.text
-            );
-          } else {
-            warn(
-              "Computed import"
+            link(spec.text);
+          }
+        }
+
+        if (
+          ts.isImportEqualsDeclaration(node)
+        ) {
+          deny(
+            "Import assignment"
+          );
+        }
+
+        if (ts.isCallExpression(node)) {
+          const fn = node.expression;
+
+          const arg = node.arguments[0];
+
+          if (
+            fn.kind ===
+              ts.SyntaxKind.ImportKeyword ||
+
+            (
+              ts.isIdentifier(fn) &&
+              fn.text === "require"
+            )
+          ) {
+            if (
+              arg &&
+              ts.isStringLiteral(arg)
+            ) {
+              link(arg.text);
+            } else {
+              deny(
+                "Computed import"
+              );
+            }
+          }
+
+          if (
+            ts.isIdentifier(fn) &&
+
+            fn.text === "fetch" &&
+
+            (
+              !arg ||
+
+              !ts.isStringLiteral(arg) ||
+
+              !arg.text.startsWith("/api/") ||
+
+              !files.has(
+                "src/app" +
+                arg.text +
+                "/route.ts"
+              )
+            )
+          ) {
+            deny(
+              "Unverified request"
             );
           }
         }
 
         if (
-          call === "fetch" &&
-          (
-            !arg ||
-            !ts.isStringLiteral(arg) ||
-            !arg.text.startsWith(
-              "/api/"
-            ) ||
-            !files.has(
-              "src/app" +
-              arg.text +
-              "/route.ts"
-            )
-          )
+          ts.isIdentifier(node) &&
+
+          [
+            "process",
+
+            "eval",
+
+            "WebSocket",
+
+            "XMLHttpRequest",
+
+            "sendBeacon",
+
+            "EventSource",
+
+            "dangerouslySetInnerHTML"
+          ].includes(node.text)
         ) {
-          warn(
-            "Unverified request"
+          deny(
+            "Restricted runtime capability"
           );
         }
+
+        ts.forEachChild(
+          node,
+          visit
+        );
       }
 
-      ts.forEachChild(
-        node,
-        visit
+      visit(tree);
+    } catch {
+      deny(
+        "Source inspection failed"
       );
     }
 
-    visit(tree);
-
     if (
-      path ===
-        "src/app/layout.tsx" &&
+      path === "src/app/layout.tsx" &&
+
       !links.has(
         "src/components/Assistant.tsx"
       )
     ) {
-      warn(
+      flag(
+        path,
         "Assistant missing from layout"
       );
     }
 
     if (
       path ===
-        "src/components/Assistant.tsx"
-    ) {
-      if (
+        "src/components/Assistant.tsx" &&
+
+      (
         !/SpeechRecognition|getUserMedia|speechSynthesis/.test(
           text
         ) ||
+
         !text.includes(
           "/api/assistant"
         )
-      ) {
-        warn(
-          "Review voice and assistant connection"
-        );
-      }
-
-      if (
-        !links.has(
-          "src/lib/translations.ts"
-        )
-      ) {
-        warn(
-          "Missing translation import"
-        );
-      }
+      )
+    ) {
+      flag(
+        path,
+        "Review voice and assistant connection"
+      );
     }
 
     if (
-      path.endsWith("/page.tsx") &&
+      (
+        path ===
+          "src/components/Assistant.tsx" ||
+
+        path.endsWith("/page.tsx")
+      ) &&
+
       !links.has(
         "src/lib/translations.ts"
       )
     ) {
-      warn(
-        "Review page translation coverage"
+      flag(
+        path,
+        "Missing translation import"
       );
     }
 
     if (
       path === "src/server/data.ts" &&
+
       !links.has(
         "src/server/access.ts"
       )
     ) {
-      warn(
-        "Review project access checks"
+      deny(
+        "Missing access checks"
       );
     }
   }
 
-  return [
-    ...findings
-  ];
-}
+  const seen = new Set<string>();
 
-// Trusted worker only.
-// Compile only the exact returned snapshot.
+  while (clients.length) {
+    const path = clients.pop()!;
+
+    if (seen.has(path)) {
+      continue;
+    }
+
+    seen.add(path);
+
+    if (
+      /^src\/(server|app\/api)\//.test(path)
+    ) {
+      flag(
+        path,
+        "Client imports server code",
+        true
+      );
+    }
+
+    for (
+      const target of graph.get(path) ?? []
+    ) {
+      clients.push(target);
+    }
+  }
+
+  return report();
+}
 
 export async function inspectWebsite(
   db: Firestore,
+
   id: string
 ) {
-  const job = db.collection(
-    "coreBuildJobs"
-  ).doc(id);
+  const job = db
+    .collection("coreBuildJobs")
+    .doc(id);
 
-  const artifacts = job.collection(
-    "artifacts"
-  );
+  const artifacts =
+    job.collection("artifacts");
 
-  const manifest = artifacts.doc(
-    "source-v1"
-  );
-
-  const task = job.collection(
-    "tasks"
-  ).doc("generate");
+  const manifest =
+    artifacts.doc("source-v1");
 
   const [
     j,
@@ -532,49 +606,56 @@ export async function inspectWebsite(
 
     manifest,
 
-    task,
+    job.collection("tasks")
+      .doc("generate"),
 
-    artifacts.doc(
-      "architecture-v1"
-    )
+    artifacts.doc("architecture-v1")
   );
 
-  const receipt =
-    t.get("receipt");
+  const receipt = t.get("receipt");
 
-  const scope =
-    j.get("scope");
+  const scope = j.get("scope");
 
-  const design =
-    a.get("design");
+  const design = a.get("design");
 
-  const key =
-    m.get("key");
+  const key = m.get("key");
 
   if (
     !scope ||
+
     scope.quoteId !== id ||
+
     scope.delivery !== "demo" ||
+
     j.get("engine") !== "website" ||
+
     design?.engine !== "website" ||
+
     a.get("owner") !== scope.owner ||
+
     a.get("project") !== scope.project ||
+
     a.get("mode") !== scope.mode ||
+
     a.get("quoteId") !== id ||
-    a.get("digest") !==
-      m.get("digest") ||
+
+    a.get("digest") !== m.get("digest") ||
+
     j.get(
       "workflow.receipts.design"
     ) !==
       "architecture-v1-" +
       a.get("digest") ||
+
     t.get("status") !== "completed" ||
+
     t.get("operation") !==
       id + ":generate" ||
-    receipt !==
-      j.get(
-        "workflow.receipts.generate"
-      ) ||
+
+    receipt !== j.get(
+      "workflow.receipts.generate"
+    ) ||
+
     !/^[a-f0-9]{64}$/.test(key)
   ) {
     throw Error(
@@ -582,60 +663,59 @@ export async function inspectWebsite(
     );
   }
 
-  const moduleIds =
-    design.modules.map(
-      (
-        item: {
-          id: string;
-        }
-      ) => item.id
-    );
-
-  const plan: Plan =
-    websiteSourcePlan(
-      {
-        owner: scope.owner,
-
-        project: scope.project,
-
-        mode: scope.mode,
-
-        delivery: "demo",
-
-        approvedIds: moduleIds
-      },
-      {
-        moduleIds,
-
-        pages: design.screens,
-
-        needsReview:
-          design.needsReview
+  const moduleIds = design.modules.map(
+    (
+      item: {
+        id: string;
       }
-    );
+    ) => item.id
+  );
 
-  const paths =
-    plan.files.map(
-      f => f.path
-    );
+  const plan = websiteSourcePlan(
+    {
+      owner: scope.owner,
+
+      project: scope.project,
+
+      mode: scope.mode,
+
+      delivery: "demo",
+
+      approvedIds: moduleIds
+    },
+
+    {
+      moduleIds,
+
+      pages: design.screens,
+
+      needsReview:
+        design.needsReview
+    }
+  );
+
+  const paths = plan.files.map(
+    f => f.path
+  );
+
+  const saved = m.get("plan.files");
 
   if (
+    paths.length > shield.count ||
+
     m.get("total") !== paths.length ||
+
     m.get("completed") !==
       paths.length ||
-    m.get("plan.files")?.some(
-      (
-        f: {
-          path: string;
-        },
 
-        i: number
-      ) =>
+    !Array.isArray(saved) ||
+
+    saved.length !== paths.length ||
+
+    saved.some(
+      (f, i) =>
         f.path !== paths[i]
-    ) ||
-    m.get(
-      "plan.files"
-    )?.length !== paths.length
+    )
   ) {
     throw Error(
       "Manifest mismatch"
@@ -649,33 +729,33 @@ export async function inspectWebsite(
 
   let bytes = 0;
 
-  for (
-    const path of paths
-  ) {
-    const record =
-      await manifest.collection(
-        "files"
-      ).doc(
-        hash(path)
-      ).get();
+  for (const path of paths) {
+    const record = await manifest
+      .collection("files")
+      .doc(hash(path))
+      .get();
 
     const source =
       record.get("source");
 
     if (
       record.get("path") !== path ||
+
       record.get("status") !==
         "complete" ||
-      record.get(
-        "fingerprint"
-      ) !== hash([
-        key,
-        hashes.length,
-        hashes
-      ]) ||
+
+      record.get("fingerprint") !==
+        hash([
+          key,
+          hashes.length,
+          hashes
+        ]) ||
+
       typeof source !== "string" ||
+
       Buffer.byteLength(source) >
-        200000 ||
+        shield.fileBytes ||
+
       record.get("digest") !==
         hash(source)
     ) {
@@ -684,10 +764,9 @@ export async function inspectWebsite(
       );
     }
 
-    bytes +=
-      Buffer.byteLength(source);
+    bytes += Buffer.byteLength(source);
 
-    if (bytes > 8000000) {
+    if (bytes > shield.totalBytes) {
       throw Error(
         "Source exceeds inspection limit"
       );
@@ -706,10 +785,7 @@ export async function inspectWebsite(
   if (
     receipt !==
       "source-v1-" +
-      hash([
-        key,
-        hashes
-      ])
+      hash([key, hashes])
   ) {
     throw Error(
       "Receipt mismatch"
@@ -726,10 +802,11 @@ export async function inspectWebsite(
 
     count: files.size,
 
-    status:
-      findings.length
-        ? "review"
-        : "ready-for-isolated-checks"
+    policy: shield.version,
+
+    status: findings.length
+      ? "review"
+      : "ready-for-isolated-checks"
   };
 
   await db.runTransaction(
@@ -741,12 +818,12 @@ export async function inspectWebsite(
         current.get(
           "workflow.receipts.generate"
         ) !== receipt ||
+
         current.get(
           "workflow.receipts.design"
-        ) !==
-          j.get(
-            "workflow.receipts.design"
-          )
+        ) !== j.get(
+          "workflow.receipts.design"
+        )
       ) {
         throw Error(
           "Generation changed"
@@ -754,9 +831,8 @@ export async function inspectWebsite(
       }
 
       tx.set(
-        artifacts.doc(
-          "inspection-v1"
-        ),
+        artifacts.doc("inspection-v1"),
+
         {
           ...report,
 
