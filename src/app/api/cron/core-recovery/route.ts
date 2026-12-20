@@ -10,8 +10,17 @@ import {
   recoverCredits
 } from "@/lib/creditWallet";
 
+import {
+  sweepShield
+} from "@/lib/shieldIncidents";
+
 export const dynamic =
   "force-dynamic";
+
+const headers = {
+  "Cache-Control":
+    "no-store"
+};
 
 export async function GET(
   req: Request
@@ -30,26 +39,28 @@ export async function GET(
       null,
 
       {
-        status: 401
+        status: 401,
+
+        headers
       }
     );
   }
-
-  const headers = {
-    "Cache-Control":
-      "no-store"
-  };
 
   try {
     const db = database();
 
     const [
       jobs,
-      credits
+
+      credits,
+
+      incidents
     ] = await Promise.allSettled([
       sweep(db),
 
-      recoverCredits(db)
+      recoverCredits(db),
+
+      sweepShield(db)
     ]);
 
     const builds =
@@ -70,23 +81,43 @@ export async function GET(
             errors: 1
           };
 
+    const shield =
+      incidents.status === "fulfilled"
+
+        ? incidents.value
+
+        : {
+            errors: 1,
+
+            warnings: [
+              "Monitoring unavailable"
+            ]
+          };
+
+    const failed =
+      builds.errors ||
+
+      wallet.errors ||
+
+      shield.errors ||
+
+      shield.warnings.length;
+
     return Response.json(
       {
         ...builds,
 
-        credits:
-          wallet
+        credits: wallet,
+
+        shield
       },
 
       {
         headers,
 
         status:
-          builds.errors ||
-          wallet.errors
-
+          failed
             ? 503
-
             : 200
       }
     );
