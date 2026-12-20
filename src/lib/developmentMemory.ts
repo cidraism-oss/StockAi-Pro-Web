@@ -1,44 +1,60 @@
 import "server-only";
 
 import {
-  learn
-} from "./specialists";
-
-import {
   createHash
 } from "node:crypto";
 
 import type {
   Firestore,
-  Transaction
+
+  Transaction,
+
+  DocumentSnapshot
 } from "firebase-admin/firestore";
 
 import {
   modules
 } from "./databaseSchema";
 
+import {
+  learn
+} from "./specialists";
+
 type Scope = {
   owner: string;
+
   project: string;
+
   mode: "test" | "live";
 };
 
 type Outcome = {
   stage: string;
+
   attempt: number;
+
   at: number;
+
   ok: boolean;
+
   receipts: Record<string, string>;
 };
 
 function history(
   db: Firestore,
-  s: Scope
+
+  scope: Scope
 ) {
   if (
-    !s.owner ||
-    !s.project ||
-    !["test", "live"].includes(s.mode)
+    !scope.owner ||
+
+    !scope.project ||
+
+    ![
+      "test",
+
+      "live"
+    ].includes(scope.mode)
   ) {
     throw Error(
       "Invalid scope"
@@ -49,81 +65,250 @@ function history(
     createHash("sha256")
       .update(
         JSON.stringify([
-          s.owner,
-          s.project,
-          s.mode
+          scope.owner,
+
+          scope.project,
+
+          scope.mode
         ])
       )
       .digest("hex");
 
-  return db.collection(
-    "coreNeuralProjects"
-  )
+  return db
+    .collection(
+      "coreNeuralProjects"
+    )
     .doc(key)
-    .collection("outcomes");
+    .collection(
+      "outcomes"
+    );
+}
+
+// Confirm that the original declaration,
+// current rights record and accepted
+// agreement all permit shared learning.
+
+function consent(
+  id: string,
+
+  scope: Scope,
+
+  agreement: DocumentSnapshot,
+
+  rights: DocumentSnapshot,
+
+  original: DocumentSnapshot
+) {
+  const version =
+    agreement.get(
+      "terms.version"
+    );
+
+  const fingerprint =
+    agreement.get(
+      "fingerprint"
+    );
+
+  const declared =
+    original.get("at");
+
+  if (
+    !Number.isSafeInteger(version) ||
+
+    typeof fingerprint !== "string" ||
+
+    !fingerprint ||
+
+    !Number.isSafeInteger(declared) ||
+
+    declared <= 0 ||
+
+    agreement.get("owner") !==
+      scope.owner ||
+
+    agreement.get(
+      "receipt.project"
+    ) !== scope.project ||
+
+    agreement.get(
+      "terms.engine"
+    ) !== "website" ||
+
+    agreement.get(
+      "paymentStatus"
+    ) !== (
+      scope.mode === "test"
+
+        ? "test_only"
+
+        : "verified"
+    )
+  ) {
+    return false;
+  }
+
+  const declarationsValid = [
+    original,
+
+    rights
+  ].every(
+    document =>
+      document.exists &&
+
+      document.get("owner") ===
+        scope.owner &&
+
+      document.get("version") ===
+        version &&
+
+      document.get("fingerprint") ===
+        fingerprint &&
+
+      document.get("at") ===
+        declared &&
+
+      document.get("kind") ===
+        "standard" &&
+
+      document.get("state") ===
+        "cleared" &&
+
+      document.get("share") ===
+        true &&
+
+      document.get("fee") ===
+        0
+  );
+
+  const agreementValid = [
+    "terms",
+
+    "receipt"
+  ].every(
+    key =>
+      agreement.get(
+        key + ".id"
+      ) === id &&
+
+      agreement.get(
+        key + ".version"
+      ) === version &&
+
+      agreement.get(
+        key + ".mode"
+      ) === scope.mode &&
+
+      agreement.get(
+        key + ".rights.kind"
+      ) === "standard" &&
+
+      agreement.get(
+        key + ".rights.share"
+      ) === true &&
+
+      agreement.get(
+        key + ".rights.declaredAt"
+      ) === declared &&
+
+      agreement.get(
+        key + ".rights.fee"
+      ) === 0
+  );
+
+  return (
+    declarationsValid &&
+
+    agreementValid
+  );
 }
 
 export async function remember(
   db: Firestore,
+
   tx: Transaction,
+
   id: string,
+
   scope: Scope,
+
   outcome: Outcome
 ) {
   const {
     stage,
+
     attempt,
+
     at,
+
     ok,
+
     receipts
   } = outcome;
 
-  const ref =
-    db.collection("coreBuildJobs")
-      .doc(id);
+  const job = db.collection(
+    "coreBuildJobs"
+  ).doc(id);
 
-  const target =
-    history(
-      db,
-      scope
-    ).doc(
-      id +
-      "-" +
-      stage +
-      "-" +
-      attempt
-    );
+  const target = history(
+    db,
+
+    scope
+  ).doc(
+    id +
+    "-" +
+    stage +
+    "-" +
+    attempt
+  );
 
   const event = {
     stage,
+
     attempt,
+
     at,
+
     ok,
-    version: 1,
+
+    version: 2,
+
     shared: false
   };
 
+  // Retain private progress history
+  // throughout the development process.
+
   if (
-    ![
-      "tests",
-      "packageDemo"
-    ].includes(stage)
+    stage !== "tests" &&
+
+    stage !== "packageDemo"
   ) {
-    tx.set(target, event);
+    tx.set(
+      target,
+
+      event
+    );
 
     return;
   }
 
   const artifacts =
-    ref.collection("artifacts");
+    job.collection(
+      "artifacts"
+    );
 
   const repair =
-    artifacts.doc("repair-v1");
+    artifacts.doc(
+      "repair-v1"
+    );
 
   const [
     arch,
+
     source,
+
     report,
+
     ...attempts
   ] = await tx.getAll(
     artifacts.doc(
@@ -136,10 +321,19 @@ export async function remember(
 
     repair,
 
-    ...[1, 2, 3].map(
-      n =>
-        repair.collection("attempts")
-          .doc(String(n))
+    ...[
+      1,
+
+      2,
+
+      3
+    ].map(
+      number =>
+        repair.collection(
+          "attempts"
+        ).doc(
+          String(number)
+        )
     )
   );
 
@@ -154,37 +348,46 @@ export async function remember(
 
   const rows =
     attempts.filter(
-      a =>
-        a.exists &&
+      document =>
+        document.exists &&
 
-        a.get("base") ===
+        document.get("base") ===
           receipts.generate
     );
 
-  const issues =
-    rows.map(
-      a => {
-        const text = String(
-          a.get("issue") ?? ""
-        );
+  // Convert technical repair details
+  // into restricted learning categories.
+  // Raw customer source and descriptions
+  // are excluded from shared learning.
 
-        return (
-          text.match(
-            /^TS\d{3,6}\b/
-          )?.[0] ??
+  const issues = rows.map(
+    document => {
+      const value = String(
+        document.get("issue") ?? ""
+      );
 
-          (
-            /translation/i.test(text)
-              ? "translations"
+      return (
+        value.match(
+          /^TS\d{3,6}\b/
+        )?.[0] ??
 
-              : /import/i.test(text)
-                ? "imports"
+        (
+          /translation/i.test(value)
 
-                : "other"
-          )
-        );
-      }
-    );
+            ? "translations"
+
+            : /import/i.test(value)
+
+              ? "imports"
+
+              : "other"
+        )
+      );
+    }
+  );
+
+  // Verify the complete technical history
+  // before allowing a learning contribution.
 
   const verified =
     ok &&
@@ -193,11 +396,14 @@ export async function remember(
 
     design.needsReview === false &&
 
-    arch.get("owner") === scope.owner &&
+    arch.get("owner") ===
+      scope.owner &&
 
-    arch.get("project") === scope.project &&
+    arch.get("project") ===
+      scope.project &&
 
-    arch.get("mode") === scope.mode &&
+    arch.get("mode") ===
+      scope.mode &&
 
     arch.get("quoteId") === id &&
 
@@ -227,100 +433,192 @@ export async function remember(
     report.get("status") ===
       "checked" &&
 
-    /^[a-f0-9]{64}$/.test(digest) &&
+    /^[a-f0-9]{64}$/.test(
+      digest
+    ) &&
 
     receipts.tests ===
-      "checked-v1-" + digest &&
+      "checked-v1-" +
+      digest &&
 
     Array.isArray(patches) &&
 
     patches.length === rows.length &&
 
     patches.every(
-      (p, i) =>
-        p === String(i + 1) &&
+      (patch, index) =>
+        patch === String(index + 1) &&
 
-        rows[i].id === p &&
+        rows[index].id === patch &&
 
-        rows[i].get("status") ===
+        rows[index].get("status") ===
           "saved"
     ) &&
 
-    Array.isArray(design.screens) &&
+    Array.isArray(
+      design.screens
+    ) &&
 
-    Array.isArray(design.modules) &&
+    Array.isArray(
+      design.modules
+    ) &&
 
     design.modules.every(
       (
-        m: {
+        module: {
           id: string;
         }
       ) =>
-        typeof m?.id === "string" &&
+        typeof module?.id ===
+          "string" &&
 
         Object.hasOwn(
           modules,
-          m.id
+
+          module.id
         )
     );
 
-  const agreement =
-    await tx.get(
-      db.collection("coreAgreements")
-        .doc(id)
-    );
+  const features: string[] =
+    verified
 
-  const allowed =
-    agreement.get("owner") === scope.owner &&
+      ? design.modules
+          .map(
+            (
+              module: {
+                id: string;
+              }
+            ) => module.id
+          )
+          .sort()
 
-    agreement.get("receipt.project") ===
-      scope.project &&
+      : [];
 
-    agreement.get("terms.id") === id &&
+  let packaged = false;
 
-    agreement.get("terms.mode") ===
-      scope.mode &&
+  let shared = false;
 
-    agreement.get("terms.rights.kind") ===
-      "standard" &&
-
-    agreement.get("terms.rights.share") ===
-      true;
+  // Shared specialist learning is permitted
+  // only after verified packaging.
 
   if (
-    allowed &&
-
     verified &&
 
-    stage === "tests" &&
-
-    !arch.get("learningRecorded") &&
-
-    arch.get("learningBlocked") !== true
+    stage === "packageDemo"
   ) {
-    learn(
-      db,
+    const rights = db.collection(
+      "coreRights"
+    ).doc(id);
 
-      tx,
+    const [
+      release,
 
-      scope.mode,
+      agreement,
 
-      design.modules.map(
-        (m: { id: string }) =>
-          m.id
+      current,
+
+      original,
+
+      prior
+    ] = await tx.getAll(
+      artifacts.doc(
+        "package-v1"
       ),
 
-      issues
+      db.collection(
+        "coreAgreements"
+      ).doc(id),
+
+      rights,
+
+      rights.collection(
+        "events"
+      ).doc(
+        "declaration"
+      ),
+
+      target
     );
 
-    tx.update(
-      arch.ref,
+    packaged =
+      /^package-v1-[a-f0-9]{64}$/.test(
+        receipts.packageDemo
+      ) &&
 
-      {
-        learningRecorded: true
-      }
-    );
+      release.get("receipt") ===
+        receipts.packageDemo &&
+
+      release.get("base") ===
+        receipts.generate &&
+
+      release.get("digest") ===
+        digest &&
+
+      release.get("owner") ===
+        scope.owner &&
+
+      release.get("project") ===
+        scope.project &&
+
+      release.get("mode") ===
+        scope.mode;
+
+    // Prevent duplicate learning when
+    // an operation is repeated.
+
+    if (prior.exists) {
+      return;
+    }
+
+    if (
+      packaged &&
+
+      arch.get(
+        "learningRecorded"
+      ) !== true &&
+
+      arch.get(
+        "learningBlocked"
+      ) !== true &&
+
+      consent(
+        id,
+
+        scope,
+
+        agreement,
+
+        current,
+
+        original
+      )
+    ) {
+      learn(
+        db,
+
+        tx,
+
+        scope.mode,
+
+        features,
+
+        issues
+      );
+
+      tx.update(
+        arch.ref,
+
+        {
+          learningRecorded: true
+        }
+      );
+
+      shared = true;
+    }
   }
+
+  // Store technical outcomes within
+  // the authorised project workspace.
 
   tx.set(
     target,
@@ -332,6 +630,8 @@ export async function remember(
 
       checked: verified,
 
+      shared,
+
       ...(
         verified
 
@@ -342,22 +642,12 @@ export async function remember(
               files:
                 source.get("total"),
 
-              features:
-                design.modules
-                  .map(
-                    (
-                      m: {
-                        id: string;
-                      }
-                    ) => m.id
-                  )
-                  .sort(),
+              features,
 
               repairs:
                 rows.length,
 
-              packaged:
-                stage === "packageDemo"
+              packaged
             }
 
           : {}
@@ -366,39 +656,53 @@ export async function remember(
   );
 }
 
+// Retrieve recent verified development
+// outcomes for an authorised workspace.
+
 export async function recentBuilds(
   db: Firestore,
+
   scope: Scope
 ) {
-  const result =
-    await history(db, scope)
-      .orderBy("at", "desc")
-      .limit(60)
-      .get();
+  const result = await history(
+    db,
+
+    scope
+  )
+    .orderBy(
+      "at",
+
+      "desc"
+    )
+    .limit(60)
+    .get();
 
   return result.docs
     .filter(
-      d =>
-        d.get("checked") === true &&
+      document =>
+        document.get("checked") ===
+          true &&
 
-        d.get("packaged") === true
+        document.get("packaged") ===
+          true
     )
+
     .map(
-      d => ({
+      document => ({
         pages:
-          d.get("pages"),
+          document.get("pages"),
 
         files:
-          d.get("files"),
+          document.get("files"),
 
         features:
-          d.get("features"),
+          document.get("features"),
 
         repairs:
-          d.get("repairs"),
+          document.get("repairs"),
 
         issues:
-          d.get("issues")
+          document.get("issues")
       })
     );
 }
