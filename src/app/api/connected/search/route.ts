@@ -1,168 +1,209 @@
 import {
-  createHash
-} from "node:crypto";
-
-import {
   identity
 } from "@/lib/identity";
 
 import {
-  rankNotes,
-  type Note
+  rankNotes
 } from "@/lib/memorySearch";
 
 import {
   ownerProduct,
+
   valid
 } from "@/lib/productLinks";
 
+import {
+  memoryPage,
+
+  MemoryError
+} from "@/lib/projectMemory";
+
+import {
+  readJson,
+
+  Blocked
+} from "@/lib/uploadShield";
+
 const send = (
   data: object,
-  status = 200
-) => Response.json(data, {
-  status,
 
-  headers: {
-    "Cache-Control": "private, no-store"
-  }
-});
+  status = 200
+) =>
+  Response.json(
+    data,
+
+    {
+      status,
+
+      headers: {
+        "Cache-Control":
+          "private, no-store"
+      }
+    }
+  );
 
 export async function POST(
   req: Request
 ) {
   try {
-    const user = await identity(req);
+    const user =
+      await identity(req);
 
-    if (user?.role !== "customer") {
+    if (
+      user?.role !== "customer"
+    ) {
       return send(
         {
-          error: "Sign in as a customer."
+          error:
+            "Sign in as a customer."
         },
+
         403
       );
     }
 
-    if (
-      Number(
-        req.headers.get("content-length")
-      ) > 12000
-    ) {
-      return send(
-        {
-          error: "Request too large."
-        },
-        413
-      );
-    }
+    const body =
+      await readJson(
+        req,
 
-    const b = await req
-      .json()
-      .catch(() => null);
+        12000
+      );
 
     const text =
-      typeof b?.text === "string"
-        ? b.text.trim()
+      typeof body.text === "string"
+
+        ? body.text.trim()
+
         : "";
 
-    const before = b?.before ?? 0;
+    const before =
+      body.before ?? 0;
 
     if (
-      !valid(b?.product) ||
+      !valid(body.product) ||
 
       !text ||
 
       text.length > 800 ||
 
-      typeof b.memory !== "boolean" ||
+      typeof body.memory !==
+        "boolean" ||
 
       !Number.isSafeInteger(before) ||
 
       before < 0 ||
 
-      (before && !b.memory)
+      (
+        before &&
+
+        !body.memory
+      )
     ) {
       return send(
         {
           error:
             "Check the product, question and search options."
         },
+
         400
       );
     }
 
     const {
       db,
+
       uid
     } = user;
 
     return await db.runTransaction(
       async tx => {
-        const scope = await ownerProduct(
-          db,
-          tx,
-          b.product,
-          uid
-        );
+        // Resolve the product through
+        // authenticated ownership.
+
+        const scope =
+          await ownerProduct(
+            db,
+
+            tx,
+
+            body.product,
+
+            uid
+          );
 
         if (!scope) {
           return send(
             {
-              error: "Product unavailable."
+              error:
+                "Product unavailable."
             },
+
             403
           );
         }
 
+        // Reject outdated connections
+        // and stale search pages.
+
         if (
           (
             before ||
-            b.version !== undefined
+
+            body.version !== undefined
           ) &&
-          b.version !== scope.version
+
+          body.version !== scope.version
         ) {
           return send(
             {
               error:
                 "Connection changed. Start a new search."
             },
+
             409
           );
         }
 
-        // Search the authorised product directory.
+        // Search the authorised product
+        // navigation directory.
 
         const pages = rankNotes(
           scope.pages.map(
-            (p, seq) => ({
+            (page, seq) => ({
               seq,
 
               at: 0,
 
               kind: "Page",
 
-              text: p.title
+              text: page.title
             })
           ),
+
           text
         ).map(
           hit =>
-            scope.pages[hit.note.seq]
+            scope.pages[
+              hit.note.seq
+            ]
         );
 
         const base = {
           pages,
 
-          version: scope.version,
+          version:
+            scope.version,
 
-          mode: scope.mode,
+          mode:
+            scope.mode,
 
           charge: 0
         };
 
-        // Private project memory is searched only
-        // when requested by the authenticated owner.
+        // Private memory is accessed only
+        // when explicitly requested.
 
-        if (!b.memory) {
+        if (!body.memory) {
           return send({
             ...base,
 
@@ -174,89 +215,53 @@ export async function POST(
           });
         }
 
-        const key = createHash("sha256")
-          .update(
-            JSON.stringify([
-              uid,
+        // Apply the same workspace checks
+        // used by the customer portal.
+
+        const {
+          rows,
+
+          next
+        } = await memoryPage(
+          db,
+
+          tx,
+
+          {
+            owner: uid,
+
+            project:
               scope.project,
+
+            mode:
               scope.mode
-            ])
-          )
-          .digest("hex");
+          },
 
-        const root = db
-          .collection("coreProjectMemory")
-          .doc(key);
+          before,
 
-        const head = await tx.get(root);
-
-        if (!head.exists) {
-          return send({
-            ...base,
-
-            matches: [],
-
-            checked: 0,
-
-            next: 0
-          });
-        }
-
-        if (
-          head.get("owner") !== uid ||
-
-          head.get("project") !==
-            scope.project ||
-
-          head.get("mode") !==
-            scope.mode
-        ) {
-          return send(
-            {
-              error: "Memory unavailable."
-            },
-            403
-          );
-        }
-
-        // Read up to 100 entries per search.
-        // The additional entry determines whether
-        // older history remains available.
-
-        const query = root
-          .collection("events")
-          .orderBy("seq", "desc");
-
-        const batch = await tx.get(
-          (
-            before
-              ? query.startAfter(before)
-              : query
-          ).limit(101)
+          100
         );
 
-        const notes = batch.docs
-          .slice(0, 100)
-          .map(
-            d => d.data() as Note
-          );
-
-        // Rank matching knowledge using the
-        // existing StockAI-Pro memory engine.
+        // Only return relevant excerpts.
 
         const matches = rankNotes(
-          notes,
+          rows,
+
           text
         ).map(
           ({
             note,
+
             excerpt
           }) => ({
-            seq: note.seq,
+            seq:
+              note.seq,
 
-            kind: note.kind,
+            kind:
+              note.kind,
 
-            at: note.at,
+            at:
+              note.at,
 
             excerpt
           })
@@ -267,21 +272,35 @@ export async function POST(
 
           matches,
 
-          checked: notes.length,
+          checked:
+            rows.length,
 
-          next:
-            batch.size > 100
-              ? notes[99].seq
-              : 0
+          next
         });
       }
     );
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof MemoryError ||
+
+      error instanceof Blocked
+    ) {
+      return send(
+        {
+          error:
+            error.message
+        },
+
+        error.status
+      );
+    }
+
     return send(
       {
         error:
           "Search unavailable. Please retry."
       },
+
       503
     );
   }
