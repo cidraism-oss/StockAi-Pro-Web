@@ -37,6 +37,10 @@ export default function AdminLayout({
         <Link href="/admin-portal/connections">
           Product connections
         </Link>
+
+        <Link href="/admin-portal/recovery">
+          Build recovery
+        </Link>
       </nav>
 
       <PackageControls admin />
