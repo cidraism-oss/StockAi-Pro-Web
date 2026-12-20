@@ -1,9 +1,20 @@
 import "server-only";
 
-import { execFileSync } from "node:child_process";
-import { setTimeout as sleep } from "node:timers/promises";
+import { createHash } from "node:crypto";
 
-import { database } from "../src/lib/store";
+import { execFileSync } from "node:child_process";
+
+import {
+  setTimeout as sleep
+} from "node:timers/promises";
+
+import {
+  isolatedCheck
+} from "./isolatedChecks";
+
+import {
+  database
+} from "../src/lib/store";
 
 import {
   assistantHandler
@@ -56,6 +67,93 @@ const register: Register = (
   )
 });
 
+export async function preflight(
+  image: string,
+
+  signal: AbortSignal,
+
+  check = isolatedCheck
+) {
+  signal.throwIfAborted();
+
+  const files = new Map([
+    [
+      "package.json",
+
+      '{"private":true,"type":"module"}'
+    ],
+
+    [
+      "tsconfig.json",
+
+      '{"compilerOptions":{"strict":true,"jsx":"preserve","moduleResolution":"bundler","module":"esnext"}}'
+    ],
+
+    [
+      "src/app/layout.tsx",
+
+      "export default function Layout({children}:{children:React.ReactNode}){return <html><body>{children}</body></html>}"
+    ],
+
+    [
+      "src/app/page.tsx",
+
+      "export default function Page(){return <main>Ready</main>}"
+    ],
+
+    [
+      "tests/website.test.ts",
+
+      'import test from "node:test"; import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; test("page",()=>assert.ok(readFileSync("src/app/page.tsx","utf8").includes("<main>Ready</main>")));'
+    ]
+  ]);
+
+  const hash = (
+    value: unknown
+  ) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify(value)
+      )
+      .digest("hex");
+
+  const base =
+    "source-v1-" +
+    hash([...files]);
+
+  const digest = hash([
+    base,
+
+    [...files]
+  ]);
+
+  const result = await check(
+    image,
+
+    base
+  )({
+    files,
+
+    digest,
+
+    signal
+  });
+
+  signal.throwIfAborted();
+
+  if (
+    result.passed !== true ||
+
+    result.digest !== digest ||
+
+    result.errors.length
+  ) {
+    throw Error(
+      "Website runner verification failed"
+    );
+  }
+}
+
 export async function poll(
   signal: AbortSignal,
 
@@ -71,7 +169,9 @@ export async function poll(
     let wait = 0;
 
     try {
-      const { state } = await once();
+      const {
+        state
+      } = await once();
 
       if (state === "unconfigured") {
         throw Error();
@@ -105,6 +205,7 @@ export async function poll(
 
       if (
         state === "failed" ||
+
         state === "held"
       ) {
         wait = 1000;
@@ -116,21 +217,31 @@ export async function poll(
 
       delay = Math.min(
         60000,
+
         delay * 2
       );
 
       console.error(
         "Website worker unavailable. Next poll in ms",
+
         wait
       );
     }
 
-    if (wait && !signal.aborted) {
+    if (
+      wait &&
+
+      !signal.aborted
+    ) {
       try {
         await sleep(
           wait,
+
           undefined,
-          { signal }
+
+          {
+            signal
+          }
         );
       } catch (error) {
         if (!signal.aborted) {
@@ -146,13 +257,17 @@ export async function start(
 
   signal: AbortSignal
 ) {
-  const [mode, image] = args;
+  const [
+    mode,
+    image
+  ] = args;
 
   if (
     args.length !== 2 ||
 
     (
       mode !== "test" &&
+
       mode !== "live"
     ) ||
 
@@ -192,11 +307,14 @@ export async function start(
       ],
 
       env: {
-        NODE_ENV: "production",
+        NODE_ENV:
+          "production",
 
-        PATH: "/usr/bin:/bin",
+        PATH:
+          "/usr/bin:/bin",
 
-        HOME: process.env.HOME,
+        HOME:
+          process.env.HOME,
 
         XDG_RUNTIME_DIR:
           process.env.XDG_RUNTIME_DIR
@@ -207,18 +325,25 @@ export async function start(
   if (
     inspect(
       "info",
+
       "--format",
+
       "{{.Host.Security.Rootless}}"
     ) !== "true" ||
 
     inspect(
       "image",
+
       "inspect",
+
       "--format",
+
       "{{.Id}}",
+
       image
     ).replace(
       /^sha256:/,
+
       ""
     ) !== image
   ) {
@@ -229,18 +354,54 @@ export async function start(
 
   signal.throwIfAborted();
 
+  await preflight(
+    image,
+
+    signal
+  );
+
+  console.info(
+    "Website runner verified",
+
+    mode
+  );
+
+  let verified =
+    performance.now();
+
   const db = database();
 
   try {
     await poll(
       signal,
 
-      () => runWebsiteJob(
-        db,
-        mode,
-        image,
-        register
-      )
+      async () => {
+        if (
+          performance.now() -
+            verified >= 1800000
+        ) {
+          await preflight(
+            image,
+
+            signal
+          );
+
+          verified =
+            performance.now();
+        }
+
+        signal.throwIfAborted();
+
+        return runWebsiteJob(
+          db,
+
+          mode,
+
+          image,
+
+          register
+        );
+      }
     );
   } finally {
     await db.terminate();
