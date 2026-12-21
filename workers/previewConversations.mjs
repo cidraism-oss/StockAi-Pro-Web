@@ -1,4 +1,15 @@
-import { randomBytes } from "node:crypto";
+import {
+  FieldValue
+} from "firebase-admin/firestore";
+
+import {
+  classify,
+  dayKey
+} from "../src/lib/previewInsights.mjs";
+
+import {
+  randomBytes
+} from "node:crypto";
 
 import {
   hash
@@ -17,11 +28,7 @@ function matches(a, b) {
   );
 }
 
-async function preference(
-  db,
-  tx,
-  scope
-) {
+async function preference(db, tx, scope) {
   const ref = db.doc(
     "coreBuildJobs/" +
       scope.job +
@@ -52,6 +59,7 @@ function install(days, revision) {
   const send = window.fetch.bind(window);
 
   let box;
+  let stats;
 
   function mount() {
     const form = document.querySelector(
@@ -69,17 +77,13 @@ function install(days, revision) {
       document.createElement("label");
 
     label.style.cssText =
-      "display:block;" +
-      "margin:10px 0;" +
-      "font-size:14px;" +
-      "line-height:1.4";
+      "display:block;margin:10px 0;" +
+      "font-size:14px;line-height:1.4";
 
     box = document.createElement("input");
 
     box.type = "checkbox";
-
     box.autocomplete = "off";
-
     box.checked = false;
 
     label.append(
@@ -94,7 +98,27 @@ function install(days, revision) {
       " days. Optional. Avoid personal or sensitive details."
     );
 
-    form.prepend(label);
+    stats = document.createElement("input");
+
+    stats.type = "checkbox";
+    stats.autocomplete = "off";
+    stats.checked = false;
+
+    const second =
+      document.createElement("label");
+
+    second.style.cssText =
+      label.style.cssText;
+
+    second.append(
+      stats,
+
+      " Let StockAI-Pro count the topic and response type of my next " +
+
+      "question in combined statistics. No chat text is shared in this report. Optional."
+    );
+
+    form.prepend(label, second);
   }
 
   new MutationObserver(mount).observe(
@@ -111,7 +135,7 @@ function install(days, revision) {
     "pageshow",
     () => {
       if (box) {
-        box.checked = false;
+        box.checked = stats.checked = false;
       }
     }
   );
@@ -130,15 +154,27 @@ function install(days, revision) {
 
     headers.delete("X-Core-Retention");
 
-    if (
-      box?.isConnected &&
-      box.checked
-    ) {
-      box.checked = false;
+    const save =
+      box?.isConnected && box.checked;
+
+    const share =
+      stats?.isConnected && stats.checked;
+
+    if (box) {
+      box.checked = stats.checked = false;
+    }
+
+    if (save || share) {
+      const suffix = share
+        ? save
+          ? ":both"
+          : ":stats"
+        : "";
 
       headers.set(
         "X-Core-Retention",
-        days + ":" + revision
+
+        days + ":" + revision + suffix
       );
     }
 
@@ -202,7 +238,7 @@ export async function retain(
   if (
     typeof consent !== "string" ||
 
-    !/^(7|30|90):[1-9]\d{0,15}$/.test(
+    !/^(7|30|90):[1-9]\d{0,15}(?::both|:stats)?$/.test(
       consent
     ) ||
 
@@ -233,6 +269,12 @@ export async function retain(
 
   const createdAt = new Date();
 
+  const [
+    days,
+    revision,
+    option
+  ] = consent.split(":");
+
   return db.runTransaction(
     async tx => {
       const context = await feedbackContext(
@@ -259,51 +301,85 @@ export async function retain(
       if (
         !config ||
 
-        consent !==
-          config.days + ":" + config.revision ||
+        days !== String(config.days) ||
+
+        revision !== String(config.revision) ||
 
         context.expires <= Date.now()
       ) {
         return false;
       }
 
-      tx.create(
-        ref,
-        {
-          ...context.scope,
+      if (option) {
+        const {
+          topic,
+          outcome
+        } = classify(question, answer);
 
-          thread: hash(
-            "preview-history-v1:" +
+        const daily = db.doc(
+          "corePreviewInsights/" +
 
-            scope.job +
+          scope.mode +
 
-            ":" +
+          "-" +
 
-            context.session
-          ),
+          dayKey(createdAt.getTime())
+        );
 
-          question,
+        tx.set(
+          daily,
+          {
+            count: FieldValue.increment(1),
 
-          answer,
+            [topic]: FieldValue.increment(1),
 
-          createdAt,
+            [outcome]: FieldValue.increment(1)
+          },
+          {
+            merge: true
+          }
+        );
+      }
 
-          expiresAt: new Date(
-            createdAt.getTime() +
-              config.days * 86400000
-          ),
+      if (option !== "stats") {
+        tx.create(
+          ref,
+          {
+            ...context.scope,
 
-          days: config.days,
+            thread: hash(
+              "preview-history-v1:" +
 
-          revision: config.revision,
+              scope.job +
 
-          consent: true,
+              ":" +
 
-          visibility: "private",
+              context.session
+            ),
 
-          centralSharing: false
-        }
-      );
+            question,
+
+            answer,
+
+            createdAt,
+
+            expiresAt: new Date(
+              createdAt.getTime() +
+                config.days * 86400000
+            ),
+
+            days: config.days,
+
+            revision: config.revision,
+
+            consent: true,
+
+            visibility: "private",
+
+            centralSharing: false
+          }
+        );
+      }
 
       return true;
     }
