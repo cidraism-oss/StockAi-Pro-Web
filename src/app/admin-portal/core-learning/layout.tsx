@@ -28,6 +28,16 @@ type Sector = {
 
   coverage: number | null;
 
+  templates: {
+    key: string;
+
+    label: string;
+
+    checked: number;
+
+    matched: number;
+  }[];
+
   features: {
     name: string;
 
@@ -118,8 +128,10 @@ function Sectors({
         Coverage counts distinct modules in
         eligible demo packages since tracking
         began, divided by the current module
-        catalogue. It measures exposure,
-        not functional quality.
+        catalogue. Template comparisons check
+        the packaged file fingerprints against
+        CORE templates at build time. They do
+        not test live behaviour.
       </p>
 
       <fieldset
@@ -213,6 +225,38 @@ function Sectors({
                   {r.features.map(f => (
                     <p key={f.name}>
                       {f.name} · {f.count}
+                    </p>
+                  ))}
+                </details>
+
+                <details>
+                  <summary>
+                    Matching CORE templates
+                  </summary>
+
+                  {!r.templates.length && (
+                    <p>
+                      No comparisons recorded yet.
+                    </p>
+                  )}
+
+                  {r.templates.map(t => (
+                    <p key={t.key}>
+                      {t.label} ·{" "}
+
+                      {t.matched} of{" "}
+
+                      {t.checked} matched
+
+                      {t.matched < t.checked && (
+                        <span className="text-amber-300">
+                          {" "}·{" "}
+
+                          {t.checked - t.matched}
+
+                          {" "}require review
+                        </span>
+                      )}
                     </p>
                   ))}
                 </details>
