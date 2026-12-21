@@ -8,6 +8,8 @@ import {
 
 const clients = new WeakMap();
 
+const topics = new WeakMap();
+
 export function withAssistant(page) {
   if (
     page.type !== "text/html"
@@ -18,15 +20,110 @@ export function withAssistant(page) {
   const bridge = `<script>(() => {
     const send = window.fetch.bind(window);
 
-    window.fetch = (url, init) =>
-      url === "/api/assistant" &&
-      init?.method === "POST" &&
-      init.credentials === "omit"
-        ? send(url, {
-            ...init,
-            credentials: "same-origin"
-          })
-        : send(url, init);
+    let latest = 0;
+
+    window.fetch = async (url, init) => {
+      if (
+        url !== "/api/assistant" ||
+        init?.method !== "POST"
+      ) {
+        return send(url, init);
+      }
+
+      const turn = ++latest;
+
+      const panel = document.querySelector(
+        'aside[aria-label="CORE"] section'
+      );
+
+      panel
+        ?.querySelector("[data-core-answer]")
+        ?.remove();
+
+      const res = await send(
+        url,
+        {
+          ...init,
+          credentials: "same-origin"
+        }
+      );
+
+      if (!res.ok || !panel) {
+        return res;
+      }
+
+      const data = await res
+        .clone()
+        .json();
+
+      if (
+        turn !== latest ||
+
+        init.signal?.aborted ||
+
+        !panel.isConnected ||
+
+        !data.business
+      ) {
+        return res;
+      }
+
+      const box =
+        document.createElement("div");
+
+      box.dataset.coreAnswer = "true";
+
+      const output =
+        document.createElement("p");
+
+      output.setAttribute(
+        "role",
+        "status"
+      );
+
+      output.style.cssText =
+        "white-space:pre-wrap;overflow-wrap:anywhere";
+
+      output.textContent = data.reply;
+
+      box.append(output);
+
+      if (
+        window.speechSynthesis &&
+        window.SpeechSynthesisUtterance
+      ) {
+        const read =
+          document.createElement("button");
+
+        read.type = "button";
+
+        read.textContent =
+          "Read answer aloud";
+
+        read.onclick = () => {
+          speechSynthesis.cancel();
+
+          const speech =
+            new SpeechSynthesisUtterance(
+              data.reply
+            );
+
+          speech.lang =
+            document.documentElement.lang ||
+            "en-ZA";
+
+          speechSynthesis.speak(speech);
+        };
+
+        box.append(read);
+      }
+
+      panel
+        .querySelector("form")
+        ?.after(box);
+
+      return res;
+    };
   })()</script>`;
 
   return page.body
@@ -72,7 +169,9 @@ export async function message(req) {
 
     return (
       typeof text === "string" &&
+
       text.trim() &&
+
       text.length <= 1000
     )
       ? text.trim()
@@ -84,7 +183,9 @@ export async function message(req) {
 
 export async function directory(
   db,
+
   tx,
+
   session
 ) {
   const {
@@ -197,14 +298,19 @@ export async function directory(
 
     linked,
 
-    version: link.version
+    version: link.version,
+
+    session: session.cookieHash
   };
 }
 
-export async function answer(
+async function navigation(
   db,
+
   active,
+
   info,
+
   text
 ) {
   const {
@@ -259,9 +365,8 @@ export async function answer(
         text
       );
     } catch {
-      // Directory navigation remains
-      // available after an initial
-      // connection failure.
+      // Retain local directory navigation
+      // if the connection is unavailable.
     }
   }
 
@@ -311,5 +416,112 @@ export async function answer(
       .join(", "),
 
     connected: info.linked
+  };
+}
+
+export async function answer(
+  db,
+
+  active,
+
+  info,
+
+  text
+) {
+  const {
+    businessReply
+  } = await import(
+    "./businessReply.ts"
+  );
+
+  let history = topics.get(
+    active.host
+  );
+
+  if (!history) {
+    history = new Map();
+
+    topics.set(
+      active.host,
+
+      history
+    );
+  }
+
+  const previous = history.get(
+    info.session
+  );
+
+  const scope = {
+    owner: active.owner,
+
+    project: active.project,
+
+    mode: active.mode,
+
+    job: info.job
+  };
+
+  const [
+    nav,
+    result
+  ] = await Promise.all([
+    navigation(
+      db,
+
+      active,
+
+      info,
+
+      text
+    ),
+
+    businessReply(
+      db,
+
+      scope,
+
+      text,
+
+      previous?.until > Date.now()
+        ? previous.code
+        : ""
+    )
+  ]);
+
+  history.delete(
+    info.session
+  );
+
+  if (
+    info.session &&
+    result.code
+  ) {
+    if (
+      history.size >= 128
+    ) {
+      history.delete(
+        history.keys().next().value
+      );
+    }
+
+    history.set(
+      info.session,
+
+      {
+        code: result.code,
+
+        until:
+          Date.now() + 300000
+      }
+    );
+  }
+
+  return {
+    ...nav,
+
+    business: true,
+
+    reply: result.reply
   };
 }
