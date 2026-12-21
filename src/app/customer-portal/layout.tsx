@@ -1,3 +1,5 @@
+import WebsitePreviews from "@/components/WebsitePreviews";
+
 import CreditWallet from "@/components/CreditWallet";
 
 import PackageControls from "@/components/PackageControls";
@@ -13,9 +15,12 @@ export default function CustomerLayout({
 }) {
   return (
     <>
-      <nav className="mx-auto flex max-w-6xl flex-wrap gap-6 px-6 py-4 text-cyan-200 print:hidden">
+      <nav
+        className="mx-auto flex max-w-6xl flex-wrap gap-6 px-6 py-4 text-cyan-200 print:hidden"
+      >
         <Link
           href="/interview"
+
           className="underline"
         >
           Start or resume a brief →
@@ -23,6 +28,7 @@ export default function CustomerLayout({
 
         <Link
           href="/financeai"
+
           className="underline"
         >
           FinanceAI workspace →
@@ -30,11 +36,14 @@ export default function CustomerLayout({
 
         <Link
           href="/project-memory"
+
           className="underline"
         >
           Project memory →
         </Link>
       </nav>
+
+      <WebsitePreviews />
 
       <PackageControls />
 
