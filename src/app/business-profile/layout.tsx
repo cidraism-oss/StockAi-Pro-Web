@@ -33,6 +33,12 @@ export default function KnowledgeLayout({
         >
           Assistant learning
         </Link>
+
+        <Link
+          href="/business-profile/intelligence"
+        >
+          Business intelligence
+        </Link>
       </nav>
 
       {children}
