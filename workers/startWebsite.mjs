@@ -13,28 +13,40 @@ import {
 
 const roots = [
   "./",
+
   "../src/lib/"
 ].map(
-  path => new URL(
-    path,
-    import.meta.url
-  ).href
+  path =>
+    new URL(
+      path,
+
+      import.meta.url
+    ).href
 );
 
 const local = url =>
   roots.some(
-    root => url?.startsWith(root)
+    root =>
+      url?.startsWith(root)
   );
 
 export async function loadService() {
   const hooks = registerHooks({
     resolve(
       name,
+
       context,
+
       next
     ) {
-      if (local(context.parentURL)) {
-        if (name === "server-only") {
+      if (
+        local(
+          context.parentURL
+        )
+      ) {
+        if (
+          name === "server-only"
+        ) {
           return {
             shortCircuit: true,
 
@@ -66,13 +78,16 @@ export async function loadService() {
 
       return next(
         name,
+
         context
       );
     },
 
     load(
       url,
+
       context,
+
       next
     ) {
       if (
@@ -82,6 +97,7 @@ export async function loadService() {
       ) {
         return next(
           url,
+
           context
         );
       }
@@ -106,6 +122,10 @@ export async function loadService() {
   });
 
   try {
+    await import(
+      "./businessReply.ts"
+    );
+
     return await import(
       "./websiteService.ts"
     );
@@ -129,11 +149,13 @@ if (
 
   process.on(
     "SIGINT",
+
     drain
   );
 
   process.on(
     "SIGTERM",
+
     drain
   );
 
@@ -156,11 +178,13 @@ if (
   } finally {
     process.off(
       "SIGINT",
+
       drain
     );
 
     process.off(
       "SIGTERM",
+
       drain
     );
   }
