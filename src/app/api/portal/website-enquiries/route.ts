@@ -1,10 +1,11 @@
 import {
-  identity
-} from "@/lib/identity";
+  policy,
+  validFlags
+} from "@/lib/assistantPermissions.mjs";
 
-import {
-  validId
-} from "@/lib/engineQueue";
+import { identity } from "@/lib/identity";
+
+import { validId } from "@/lib/engineQueue";
 
 import {
   environment,
@@ -18,68 +19,52 @@ import {
 
 const send = (
   data: unknown,
-
   status = 200
 ) =>
-  Response.json(
-    data,
-
-    {
-      status,
-
-      headers: {
-        "Cache-Control":
-          "private, no-store"
-      }
+  Response.json(data, {
+    status,
+    headers: {
+      "Cache-Control": "private, no-store"
     }
-  );
+  });
 
-export async function POST(
-  req: Request
-) {
+export async function POST(req: Request) {
   try {
-    const user =
-      await identity(req);
+    const user = await identity(req);
 
-    if (
-      user?.role !== "customer"
-    ) {
+    if (user?.role !== "customer") {
       return send({}, 403);
     }
 
-    const {
-      db,
-      uid
-    } = user;
+    const { db, uid } = user;
 
     const {
       job,
       action,
       id,
       status,
-      version
-    } = await readJson(
-      req,
-      4096
-    );
+      version,
+      flags,
+      revision,
+      reason
+    } = await readJson(req, 4096);
 
     if (
       !validId(job) ||
-
       ![
         "list",
-        "update"
+        "update",
+        "save",
+        "draft"
       ].includes(action) ||
-
       (
         (
           action === "update" ||
+          action === "draft" ||
           id
         ) &&
-
         (
           typeof id !== "string" ||
-
           !/^[a-f0-9]{24}$/.test(id)
         )
       )
@@ -93,28 +78,19 @@ export async function POST(
           "coreBuildJobs/" + job
         );
 
-        const build =
-          await tx.get(ref);
+        const build = await tx.get(ref);
 
-        const scope =
-          build.get("scope");
+        const scope = build.get("scope");
 
         if (
-          build.get("engine") !==
-            "website" ||
-
+          build.get("engine") !== "website" ||
           scope?.owner !== uid ||
-
           scope.quoteId !== job ||
-
           scope.delivery !== "demo" ||
-
           !safeId(scope.project) ||
-
-          ![
-            "test",
-            "live"
-          ].includes(scope.mode)
+          !["test", "live"].includes(
+            scope.mode
+          )
         ) {
           return send({}, 403);
         }
@@ -139,66 +115,97 @@ export async function POST(
 
         if (
           !customer.exists ||
-
-          account.get("role") !==
-            "customer" ||
-
-          purchase.get(
-            "ownerUid"
-          ) !== uid ||
-
-          purchase.get(
-            "quoteId"
-          ) !== job ||
-
+          account.get("role") !== "customer" ||
+          purchase.get("ownerUid") !== uid ||
+          purchase.get("quoteId") !== job ||
           environment(
             purchase.get("mode"),
-
             purchase.get("status")
           ) !== scope.mode
         ) {
           return send({}, 403);
         }
 
-        const inbox =
-          ref.collection(
-            "previewEnquiries"
+        const rules = await policy(
+          db,
+          tx,
+          job,
+          uid,
+          scope.project,
+          scope.mode
+        );
+
+        if (!rules) {
+          return send({}, 403);
+        }
+
+        if (action === "save") {
+          if (
+            !validFlags(flags) ||
+            typeof reason !== "string" ||
+            !reason.trim() ||
+            reason.length > 200
+          ) {
+            return send({}, 400);
+          }
+
+          if (revision !== rules.revision) {
+            return send({}, 409);
+          }
+
+          const record = {
+            owner: uid,
+            project: scope.project,
+            mode: scope.mode,
+            job,
+            flags,
+            revision: revision + 1,
+            reason: reason.trim(),
+            at: Date.now()
+          };
+
+          tx.set(rules.ref, record);
+
+          tx.create(
+            rules.ref
+              .collection("events")
+              .doc(String(record.revision)),
+            {
+              ...record,
+              before: rules.flags
+            }
           );
+
+          return send({
+            revision: record.revision
+          });
+        }
+
+        const inbox = ref.collection(
+          "previewEnquiries"
+        );
 
         const owns = (
           d: FirebaseFirestore.DocumentSnapshot
         ) =>
           d.exists &&
-
           d.get("preview") === true &&
-
           d.get("job") === job &&
-
           d.get("owner") === uid &&
-
-          d.get("mode") ===
-            scope.mode &&
-
-          d.get("project") ===
-            scope.project;
+          d.get("mode") === scope.mode &&
+          d.get("project") === scope.project;
 
         const item = id
-          ? await tx.get(
-              inbox.doc(id)
-            )
+          ? await tx.get(inbox.doc(id))
           : null;
 
-        if (
-          item &&
-          !owns(item)
-        ) {
+        if (item && !owns(item)) {
           return send({}, 404);
         }
 
         if (action === "list") {
           const q = inbox.orderBy(
             "created",
-
             "desc"
           );
 
@@ -211,26 +218,20 @@ export async function POST(
           );
 
           return send({
+            flags: rules.flags,
+            revision: rules.revision,
+
             rows: page.docs
               .slice(0, 20)
               .filter(owns)
-              .map(
-                d => ({
-                  id: d.id,
-
-                  data:
-                    d.get("data"),
-
-                  created:
-                    d.get("created"),
-
-                  version:
-                    d.get("version"),
-
-                  status:
-                    d.get("status")
-                })
-              ),
+              .map(d => ({
+                id: d.id,
+                draft: d.get("draft"),
+                data: d.get("data"),
+                created: d.get("created"),
+                version: d.get("version"),
+                status: d.get("status")
+              })),
 
             next:
               page.size > 20
@@ -239,61 +240,107 @@ export async function POST(
           });
         }
 
+        if (action === "draft") {
+          if (
+            !item ||
+            !rules.flags.drafts ||
+            item.get("data.kind") !== "Quote" ||
+            !item.get("consentAt")
+          ) {
+            return send({}, 403);
+          }
+
+          if (
+            revision !== rules.revision ||
+            version !== item.get("version") ||
+            !Number.isSafeInteger(version) ||
+            version < 1 ||
+            item.get("draft") ||
+            !["New", "In progress"].includes(
+              item.get("status")
+            )
+          ) {
+            return send({}, 409);
+          }
+
+          const d = item.get("data");
+
+          const draft = [
+            "Internal draft · " + id,
+
+            "Prepared for " + d.name,
+
+            "Requested scope · " +
+              d.request,
+
+            "Quantity · " +
+              (d.quantity || "Confirm"),
+
+            "Delivery area · " +
+              (d.location || "Confirm"),
+
+            "Pending review · unit price, delivery, tax, total and validity"
+          ].join("\n");
+
+          const at = Date.now();
+
+          tx.update(item.ref, {
+            draft,
+            updated: at,
+            version: version + 1
+          });
+
+          tx.create(
+            item.ref
+              .collection("events")
+              .doc(String(version + 1)),
+            {
+              by: uid,
+              at,
+              action,
+              revision
+            }
+          );
+
+          return send({
+            draft
+          });
+        }
+
         if (
           !item ||
-
           ![
             "New",
             "In progress",
             "Quoted",
             "Closed"
           ].includes(status) ||
-
-          !Number.isSafeInteger(
-            version
-          ) ||
-
+          !Number.isSafeInteger(version) ||
           version < 1
         ) {
           return send({}, 400);
         }
 
-        if (
-          version !==
-          item.get("version")
-        ) {
+        if (version !== item.get("version")) {
           return send({}, 409);
         }
 
         const at = Date.now();
 
-        tx.update(
-          item.ref,
-
-          {
-            status,
-
-            updated: at,
-
-            version: version + 1
-          }
-        );
+        tx.update(item.ref, {
+          status,
+          updated: at,
+          version: version + 1
+        });
 
         tx.create(
           item.ref
             .collection("events")
-            .doc(
-              String(version + 1)
-            ),
-
+            .doc(String(version + 1)),
           {
             by: uid,
-
             at,
-
-            before:
-              item.get("status"),
-
+            before: item.get("status"),
             status
           }
         );
@@ -306,7 +353,6 @@ export async function POST(
   } catch (e) {
     return send(
       {},
-
       e instanceof Blocked
         ? e.status
         : 503
