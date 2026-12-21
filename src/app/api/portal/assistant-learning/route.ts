@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
+
 import { identity } from "@/lib/identity";
+
 import { validId } from "@/lib/engineQueue";
 
 import {
@@ -13,6 +16,7 @@ import {
 
 import {
   learningCollection,
+  learningScopeId,
   ownsLearningRecord,
   reviewFeedback,
   summariseLearning,
@@ -58,7 +62,8 @@ export async function POST(
       id,
       version,
       reason,
-      correction = ""
+      correction = "",
+      preview = false
     } = await readJson(req, 32768);
 
     if (!validId(job)) {
@@ -78,6 +83,13 @@ export async function POST(
         "approved",
         "rejected"
       ].includes(action) ||
+
+      typeof preview !== "boolean" ||
+
+      (
+        preview &&
+        action !== "approved"
+      ) ||
 
       !reference(id) ||
 
@@ -161,7 +173,6 @@ export async function POST(
 
           environment(
             purchase.get("mode"),
-
             purchase.get("status")
           ) !== s.mode
         ) {
@@ -170,38 +181,35 @@ export async function POST(
 
         const scope: LearningScope = {
           owner: uid,
-
           project: s.project,
-
           job,
-
           mode: s.mode
         };
 
-        const feedback = learningCollection(
-          db,
-
-          scope
-        );
-
-        if (action === "list") {
-          let query = feedback.orderBy(
-            "created",
-
-            "desc"
+        const feedback =
+          learningCollection(
+            db,
+            scope
           );
 
-          if (after) {
-            const cursor = await tx.get(
-              feedback.doc(after)
+        if (action === "list") {
+          let query =
+            feedback.orderBy(
+              "created",
+              "desc"
             );
+
+          if (after) {
+            const cursor =
+              await tx.get(
+                feedback.doc(after)
+              );
 
             if (
               !cursor.exists ||
 
               !ownsLearningRecord(
                 cursor.data() as LearningRecord,
-
                 scope
               )
             ) {
@@ -231,7 +239,6 @@ export async function POST(
             if (
               !ownsLearningRecord(
                 item,
-
                 scope
               )
             ) {
@@ -242,43 +249,30 @@ export async function POST(
 
             const {
               question,
-
               answer,
-
               rating,
-
               comment,
-
               status,
-
               correction,
-
               created,
-
               updated,
-
               version
             } = item;
 
             rows.push({
               id: doc.id,
 
+              preview:
+                doc.get("preview") === true,
+
               question,
-
               answer,
-
               rating,
-
               comment,
-
               status,
-
               correction,
-
               created,
-
               updated,
-
               version
             });
           }
@@ -289,7 +283,6 @@ export async function POST(
             pageSummary:
               summariseLearning(
                 records,
-
                 scope
               ),
 
@@ -298,6 +291,58 @@ export async function POST(
                 ? page.docs[19].id
                 : ""
           });
+        }
+
+        const source =
+          feedback.doc(id);
+
+        const current =
+          await tx.get(source);
+
+        if (
+          !current.exists ||
+
+          !ownsLearningRecord(
+            current.data() as LearningRecord,
+            scope
+          )
+        ) {
+          return send({}, 404);
+        }
+
+        if (
+          current.get("version") !== version
+        ) {
+          return send({}, 409);
+        }
+
+        const key = createHash("sha256")
+          .update(
+            current.get("question").trim()
+          )
+          .digest("hex");
+
+        const link = db.doc(
+          "coreAssistantLearning/" +
+          learningScopeId(scope) +
+          "/previewAnswers/" +
+          key
+        );
+
+        const active =
+          await tx.get(link);
+
+        if (
+          preview &&
+          active.exists &&
+          active.get("id") !== id
+        ) {
+          return send(
+            {
+              conflict: "other"
+            },
+            409
+          );
         }
 
         const guard = await tx.get(
@@ -309,27 +354,50 @@ export async function POST(
         const result =
           await reviewFeedback(
             db,
-
             tx,
-
             scope,
-
             id,
-
             version,
-
             action,
-
             correction,
-
             reason,
-
             uid,
-
             guard.get("rules") ?? []
           );
 
-        return send(result);
+        tx.update(source, {
+          preview
+        });
+
+        tx.set(
+          source
+            .collection("events")
+            .doc(String(result.version)),
+
+          {
+            preview
+          },
+
+          {
+            merge: true
+          }
+        );
+
+        if (preview) {
+          tx.set(link, {
+            id,
+            version: result.version
+          });
+        } else if (
+          active.get("id") === id
+        ) {
+          tx.delete(link);
+        }
+
+        return send({
+          ...result,
+          preview
+        });
       }
     );
   } catch (error) {
