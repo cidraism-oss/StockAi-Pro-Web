@@ -21,14 +21,11 @@ type Project = {
 };
 
 type Row = {
+  draft?: string;
   id: string;
-
   created: number;
-
   version: number;
-
   status: string;
-
   data: Record<string, string>;
 };
 
@@ -58,38 +55,55 @@ function Inbox({
   const [notice, say] =
     useState("");
 
+  const [flags, change] =
+    useState<Record<string, boolean>>({});
+
+  const [revision, rev] =
+    useState(-1);
+
+  const [reason, explain] =
+    useState("");
+
+  const [dirty, edit] =
+    useState(false);
+
   async function run(
     action:
       | "projects"
       | "list"
-      | "update",
+      | "update"
+      | "save"
+      | "draft",
 
     id = "",
-
     row?: Row,
-
     status?: string
   ) {
-    if (busy) return;
+    if (
+      busy ||
+      (
+        dirty &&
+        action !== "save" &&
+        !confirm("Discard unsaved permissions?")
+      )
+    ) {
+      return;
+    }
 
     lock(true);
-
     say("");
 
     try {
-      const get =
-        action === "projects";
+      const get = action === "projects";
 
       const res = await fetch(
         get
           ? "/api/portal/website-projects?after=" +
             encodeURIComponent(id)
-
           : "/api/portal/website-enquiries",
 
         {
-          method:
-            get ? "GET" : "POST",
+          method: get ? "GET" : "POST",
 
           cache: "no-store",
 
@@ -104,24 +118,22 @@ function Inbox({
 
           body: get
             ? undefined
-
             : JSON.stringify({
                 job,
-
                 action,
-
                 id,
-
                 version: row?.version,
-
-                status
+                status,
+                flags,
+                revision,
+                reason
               })
         }
       );
 
       if (res.status === 409) {
         return say(
-          "Status changed elsewhere. Refresh the inbox."
+          "Record changed elsewhere. Refresh the inbox."
         );
       }
 
@@ -129,33 +141,33 @@ function Inbox({
         throw Error();
       }
 
-      const data =
-        await res.json();
+      const data = await res.json();
 
       if (get) {
-        list(data.projects);
+        rev(-1);
+        edit(false);
+        explain("");
 
+        list(data.projects);
         setMore(data.next);
 
         select(
-          data.projects[0]?.job ??
-          ""
+          data.projects[0]?.job ?? ""
         );
 
         show([]);
-
         cursor("");
 
         if (!data.projects.length) {
-          say(
-            "No Websites on this page."
-          );
+          say("No Websites on this page.");
         }
-      } else if (
-        action === "list"
-      ) {
-        show(data.rows);
+      } else if (action === "list") {
+        change(data.flags);
+        rev(data.revision);
+        edit(false);
+        explain("");
 
+        show(data.rows);
         cursor(data.next);
 
         if (!data.rows.length) {
@@ -163,22 +175,39 @@ function Inbox({
             "No preview enquiries on this page."
           );
         }
+      } else if (action === "save") {
+        rev(data.revision);
+        edit(false);
+        explain("");
+
+        say("Permissions saved.");
       } else if (
-        row && status
+        action === "draft" &&
+        row
       ) {
         show(
-          rows.map(
-            r =>
-              r.id === id
-                ? {
-                    ...r,
+          rows.map(r =>
+            r.id === id
+              ? {
+                  ...r,
+                  draft: data.draft,
+                  version: r.version + 1
+                }
+              : r
+          )
+        );
 
-                    status,
-
-                    version:
-                      r.version + 1
-                  }
-                : r
+        say("Internal draft prepared.");
+      } else if (row && status) {
+        show(
+          rows.map(r =>
+            r.id === id
+              ? {
+                  ...r,
+                  status,
+                  version: r.version + 1
+                }
+              : r
           )
         );
 
@@ -196,13 +225,10 @@ function Inbox({
   return (
     <fieldset
       disabled={busy}
-
       className="glass-panel space-y-5 p-6"
     >
       <button
-        onClick={() =>
-          run("projects")
-        }
+        onClick={() => run("projects")}
       >
         Load Websites
       </button>
@@ -210,7 +236,6 @@ function Inbox({
       {more && (
         <button
           className="ml-4"
-
           onClick={() =>
             run("projects", more)
           }
@@ -223,48 +248,34 @@ function Inbox({
         <>
           <select
             className="block w-full bg-slate-900 p-3"
-
+            disabled={dirty}
             aria-label="Website"
-
             value={job}
-
             onChange={e => {
+              rev(-1);
+              explain("");
               select(e.target.value);
-
               show([]);
-
               cursor("");
-
               say("");
             }}
           >
-            {projects.map(
-              p => (
-                <option
-                  key={p.job}
-
-                  value={p.job}
-                >
-                  {p.title}
-
-                  {" · "}
-
-                  {p.test
-                    ? "Test"
-                    : "Live account"}
-
-                  {" · "}
-
-                  {p.job}
-                </option>
-              )
-            )}
+            {projects.map(p => (
+              <option
+                key={p.job}
+                value={p.job}
+              >
+                {p.title} ·{" "}
+                {p.test
+                  ? "Test"
+                  : "Live account"}{" "}
+                · {p.job}
+              </option>
+            ))}
           </select>
 
           <button
-            onClick={() =>
-              run("list")
-            }
+            onClick={() => run("list")}
           >
             Refresh inbox
           </button>
@@ -272,7 +283,6 @@ function Inbox({
           {next && (
             <button
               className="ml-4"
-
               onClick={() =>
                 run("list", next)
               }
@@ -284,110 +294,180 @@ function Inbox({
       )}
 
       <p role="status">
-        {busy
-          ? "Working…"
-          : notice}
+        {busy ? "Working…" : notice}
       </p>
 
-      {rows.map(
-        r => (
-          <details
-            key={r.id}
+      {revision >= 0 && (
+        <details>
+          <summary>
+            Assistant permissions · version{" "}
+            {revision}
+          </summary>
 
-            className="break-words border-t border-slate-600 py-3"
-          >
-            <summary>
-              {r.data.kind}
+          <p>
+            Turning off the assistant also
+            blocks workspace access through
+            it and all new requests. Visitors
+            must confirm each request.
+            Drafts require your click.
+          </p>
 
-              {" · "}
+          {Object.entries({
+            assistant:
+              "Assistant answers and navigation",
 
-              {r.data.name}
+            workspace:
+              "Workspace shortcut",
 
-              {" · "}
+            Quote:
+              "Quote requests",
 
-              {r.status}
+            Callback:
+              "Callback requests",
 
-              {" · "}
+            Enquiry:
+              "General enquiries",
 
-              {new Date(
-                r.created
-              ).toLocaleString(
-                "en-ZA",
+            drafts:
+              "Allow internal drafts from saved quotes"
+          }).map(([key, label]) => (
+            <label
+              className="block"
+              key={key}
+            >
+              <input
+                type="checkbox"
+                checked={flags[key]}
+                onChange={e => {
+                  change({
+                    ...flags,
+                    [key]: e.target.checked
+                  });
 
-                {
-                  timeZone:
-                    "Africa/Johannesburg"
-                }
-              )}
-
-              {" "}SAST
-            </summary>
-
-            <p>
-              Reference · {r.id}
-            </p>
-
-            {Object.entries(
-              r.data
-            ).map(
-              ([k, v]) =>
-                v && (
-                  <p
-                    key={k}
-
-                    className="whitespace-pre-wrap break-words"
-                  >
-                    {k}
-
-                    {" · "}
-
-                    {v}
-                  </p>
-                )
-            )}
-
-            <label>
-              Update status
+                  edit(true);
+                }}
+              />
 
               {" "}
 
-              <select
-                className="bg-slate-900 p-2"
+              {label}
+            </label>
+          ))}
 
-                value={r.status}
+          <input
+            className="block w-full bg-slate-900 p-2"
+            placeholder="Reason for changing permissions"
+            maxLength={200}
+            value={reason}
+            onChange={e =>
+              explain(e.target.value)
+            }
+          />
 
-                onChange={e =>
-                  run(
-                    "update",
+          <button
+            disabled={
+              !dirty ||
+              !reason.trim()
+            }
+            onClick={() => run("save")}
+          >
+            Save permissions
+          </button>
+        </details>
+      )}
 
-                    r.id,
+      {rows.map(r => (
+        <details
+          key={r.id}
+          className="break-words border-t border-slate-600 py-3"
+        >
+          <summary>
+            {r.data.kind} ·{" "}
+            {r.data.name} ·{" "}
+            {r.status} ·{" "}
 
-                    r,
+            {new Date(
+              r.created
+            ).toLocaleString(
+              "en-ZA",
+              {
+                timeZone:
+                  "Africa/Johannesburg"
+              }
+            )}{" "}
 
-                    e.target.value
-                  )
+            SAST
+          </summary>
+
+          <p>
+            Reference · {r.id}
+          </p>
+
+          {Object.entries(r.data).map(
+            ([k, v]) =>
+              v && (
+                <p
+                  key={k}
+                  className="whitespace-pre-wrap"
+                >
+                  {k} · {v}
+                </p>
+              )
+          )}
+
+          {r.draft ? (
+            <p className="whitespace-pre-wrap">
+              {r.draft}
+            </p>
+          ) : (
+            flags.drafts &&
+            r.data.kind === "Quote" &&
+            [
+              "New",
+              "In progress"
+            ].includes(r.status) && (
+              <button
+                disabled={dirty}
+                className="block"
+                onClick={() =>
+                  run("draft", r.id, r)
                 }
               >
-                {[
-                  "New",
+                Prepare unpriced internal draft
+              </button>
+            )
+          )}
 
-                  "In progress",
+          <label>
+            Update status{" "}
 
-                  "Quoted",
-
-                  "Closed"
-                ].map(
-                  s => (
-                    <option key={s}>
-                      {s}
-                    </option>
-                  )
-                )}
-              </select>
-            </label>
-          </details>
-        )
-      )}
+            <select
+              disabled={dirty}
+              className="bg-slate-900 p-2"
+              value={r.status}
+              onChange={e =>
+                run(
+                  "update",
+                  r.id,
+                  r,
+                  e.target.value
+                )
+              }
+            >
+              {[
+                "New",
+                "In progress",
+                "Quoted",
+                "Closed"
+              ].map(s => (
+                <option key={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+        </details>
+      ))}
     </fieldset>
   );
 }
@@ -402,32 +482,25 @@ export default function Page() {
     if (auth) {
       return onAuthStateChanged(
         auth,
-
         set
       );
     }
   }, []);
 
   return (
-    <main
-      className="mx-auto max-w-4xl p-6 text-white"
-    >
-      <h1
-        className="text-3xl"
-      >
+    <main className="mx-auto max-w-4xl p-6 text-white">
+      <h1 className="text-3xl">
         Preview enquiries
       </h1>
 
       <p className="my-4">
-        Practice records only.
-        Status changes do not send
-        quotes or contact anyone.
+        Practice records only. Status changes
+        do not send quotes or contact anyone.
       </p>
 
       {user ? (
         <Inbox
           key={user.uid}
-
           user={user}
         />
       ) : (
