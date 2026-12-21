@@ -1,5 +1,10 @@
 "use client";
 
+import {
+  extract,
+  type Excerpt
+} from "@/lib/businessDocuments";
+
 import Link from "next/link";
 
 import {
@@ -28,14 +33,326 @@ import {
 
 type Project = {
   job: string;
-
   title: string;
-
   test: boolean;
 };
 
 const button =
   "rounded-xl bg-cyan-300 px-4 py-2 text-slate-950 disabled:opacity-40";
+
+function Importer({
+  profile,
+  disabled,
+  edit
+}: {
+  profile: Profile;
+
+  disabled: boolean;
+
+  edit: (
+    k: Field,
+    text: string
+  ) => void;
+}) {
+  const [rows, list] =
+    useState<Excerpt[]>([]);
+
+  const [index, select] =
+    useState(0);
+
+  const [field, target] =
+    useState<Field>("overview");
+
+  const [text, write] =
+    useState("");
+
+  const [reading, lock] =
+    useState(false);
+
+  const [notice, say] =
+    useState("");
+
+  function pick(
+    data: Excerpt[],
+
+    i: number
+  ) {
+    select(i);
+
+    target(data[i].field);
+
+    write(data[i].text);
+
+    say("");
+  }
+
+  async function read(
+    file: File
+  ) {
+    list([]);
+
+    lock(true);
+
+    say("");
+
+    try {
+      const data =
+        await extract(file);
+
+      list(data);
+
+      pick(data, 0);
+    } catch (e) {
+      say(
+        e instanceof Error
+          ? e.message
+          : "Could not read the document."
+      );
+    } finally {
+      lock(false);
+    }
+  }
+
+  const current =
+    profile.draft[field].trim();
+
+  const approved =
+    profile.approved?.[field] ?? "";
+
+  const addition =
+    text.trim();
+
+  const combined = [
+    current,
+    addition
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const duplicate = current
+    .split("\n")
+    .includes(addition);
+
+  return (
+    <fieldset
+      disabled={disabled || reading}
+
+      className="space-y-3 rounded-xl border border-cyan-900 p-4"
+    >
+      <legend>
+        Import business information
+      </legend>
+
+      <p>
+        Choose a text PDF up to 8 MB
+        and 40 pages or UTF-8 CSV
+        or TXT up to 250 KB.
+        CSV files need column headings.
+        Review the suggested category
+        and text before adding it.
+      </p>
+
+      <input
+        type="file"
+
+        aria-label="Business document"
+
+        accept=".pdf,.csv,.txt"
+
+        onChange={e => {
+          const file =
+            e.target.files?.[0];
+
+          e.target.value = "";
+
+          if (file) {
+            void read(file);
+          }
+        }}
+      />
+
+      {rows.length > 0 && (
+        <>
+          <label
+            className="block"
+          >
+            Extracted text · {rows.length}
+            {" "}unique entries
+
+            <select
+              className="block w-full bg-slate-900 p-3"
+
+              value={index}
+
+              onChange={e =>
+                pick(
+                  rows,
+
+                  Number(
+                    e.target.value
+                  )
+                )
+              }
+            >
+              {rows.map(
+                (r, i) => (
+                  <option
+                    key={i}
+
+                    value={i}
+                  >
+                    {r.line}
+
+                    {" · "}
+
+                    {r.text.slice(0, 85)}
+                  </option>
+                )
+              )}
+            </select>
+          </label>
+
+          <label
+            className="block"
+          >
+            Add to
+
+            <select
+              className="block w-full bg-slate-900 p-3"
+
+              value={field}
+
+              onChange={e => {
+                target(
+                  e.target.value as Field
+                );
+
+                say("");
+              }}
+            >
+              {keys.map(
+                k => (
+                  <option
+                    key={k}
+
+                    value={k}
+                  >
+                    {fields[k]}
+                  </option>
+                )
+              )}
+            </select>
+          </label>
+
+          <label
+            className="block"
+          >
+            Edit excerpt
+
+            <textarea
+              rows={4}
+
+              className="block w-full bg-slate-900 p-3"
+
+              value={text}
+
+              onChange={e => {
+                write(
+                  e.target.value
+                );
+
+                say("");
+              }}
+            />
+          </label>
+
+          {approved && (
+            <p
+              className="whitespace-pre-wrap break-words"
+            >
+              Approved · {approved}
+            </p>
+          )}
+
+          {current && (
+            <p
+              className="whitespace-pre-wrap break-words"
+            >
+              Current draft · {current}
+            </p>
+          )}
+
+          {(current || approved) && (
+            <p>
+              Check for conflicting details.
+              Adding text keeps existing
+              draft content.
+            </p>
+          )}
+
+          <p>
+            {combined.length}
+
+            {" / "}
+
+            {limit(field)}
+
+            {" "}characters
+
+            {duplicate &&
+              " · Already in draft"}
+          </p>
+
+          <button
+            className={button}
+
+            disabled={
+              !addition ||
+
+              duplicate ||
+
+              combined.length >
+                limit(field)
+            }
+
+            onClick={() => {
+              edit(
+                field,
+                combined
+              );
+
+              say(
+                "Added to draft. Save below when ready."
+              );
+            }}
+          >
+            Add to draft
+          </button>
+
+          <button
+            className="ml-4"
+
+            onClick={() => {
+              list([]);
+
+              write("");
+
+              say("");
+            }}
+          >
+            Clear document
+          </button>
+        </>
+      )}
+
+      <p role="status">
+        {reading
+          ? "Reading document…"
+          : notice}
+      </p>
+    </fieldset>
+  );
+}
 
 function Editor({
   user
@@ -389,6 +706,16 @@ function Editor({
 
       {profile && (
         <>
+          <Importer
+            key={job}
+
+            profile={profile}
+
+            disabled={disabled}
+
+            edit={edit}
+          />
+
           <p>
             Version {profile.version}
 
