@@ -27,6 +27,12 @@ export default function KnowledgeLayout({
         >
           Preview enquiries
         </Link>
+
+        <Link
+          href="/business-profile/learning"
+        >
+          Assistant learning
+        </Link>
       </nav>
 
       {children}
