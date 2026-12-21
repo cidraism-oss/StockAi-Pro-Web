@@ -29,15 +29,19 @@ type Row = Omit<
   "scope" | "visibility" | "centralSharing"
 > & {
   id: string;
+  preview: boolean;
 };
 
 type Results = {
   rows: Row[];
+
   next: string;
 
   pageSummary: {
     total: number;
+
     pending: number;
+
     helpfulPercentage: number;
 
     knowledgeGaps: {
@@ -85,6 +89,9 @@ function Dashboard({
   const [correction, write] =
     useState("");
 
+  const [preview, enable] =
+    useState(false);
+
   const [busy, lock] =
     useState(false);
 
@@ -112,6 +119,7 @@ function Dashboard({
     }
 
     lock(true);
+
     say("");
 
     let saved = false;
@@ -192,7 +200,12 @@ function Dashboard({
 
           version: row.version,
 
-          reason: reason.trim(),
+          reason:
+            reason.trim(),
+
+          preview:
+            action === "approved" &&
+            preview,
 
           correction:
             action === "approved"
@@ -201,8 +214,14 @@ function Dashboard({
         });
 
         if (res.status === 409) {
+          const conflict =
+            await res.json();
+
           return say(
-            "Another review changed this record. Cancel and refresh."
+            conflict.conflict === "other"
+              ? "Another record already supplies this answer. Disable it there first."
+
+              : "Another review changed this record. Cancel and refresh."
           );
         }
 
@@ -243,9 +262,7 @@ function Dashboard({
       remember(after);
 
       if (saved) {
-        say(
-          "Review saved privately."
-        );
+        say("Review saved.");
       } else if (!data.rows.length) {
         say(
           "No feedback on this page."
@@ -349,9 +366,7 @@ function Dashboard({
         role="status"
         className="text-cyan-200"
       >
-        {busy
-          ? "Working…"
-          : notice}
+        {busy ? "Working…" : notice}
       </p>
 
       {stats && stats.total > 0 && (
@@ -447,6 +462,12 @@ function Dashboard({
             </p>
           )}
 
+          {r.preview && (
+            <p className="text-cyan-200">
+              Enabled for this Website preview
+            </p>
+          )}
+
           {row?.id === r.id ? (
             <form
               className="space-y-3"
@@ -462,9 +483,11 @@ function Dashboard({
                 <select
                   className={field}
                   value={action}
-                  onChange={e =>
-                    choose(e.target.value)
-                  }
+                  onChange={e => {
+                    choose(e.target.value);
+
+                    enable(false);
+                  }}
                 >
                   <option value="reviewed">
                     Mark reviewed
@@ -481,20 +504,39 @@ function Dashboard({
               </label>
 
               {action === "approved" ? (
-                <label>
-                  Correct answer
+                <>
+                  <label>
+                    Correct answer
 
-                  <textarea
-                    className={field}
-                    required
-                    maxLength={4000}
-                    rows={5}
-                    value={correction}
-                    onChange={e =>
-                      write(e.target.value)
-                    }
-                  />
-                </label>
+                    <textarea
+                      className={field}
+                      required
+                      maxLength={4000}
+                      rows={5}
+                      value={correction}
+                      onChange={e =>
+                        write(e.target.value)
+                      }
+                    />
+                  </label>
+
+                  <label className="block">
+                    <input
+                      type="checkbox"
+                      checked={preview}
+                      onChange={e =>
+                        enable(e.target.checked)
+                      }
+                    />
+
+                    {" "}
+
+                    Use this answer in this
+                    Website preview. Only include
+                    information suitable for
+                    every preview visitor.
+                  </label>
+                </>
               ) : (
                 r.correction && (
                   <p className="text-amber-300">
@@ -549,6 +591,10 @@ function Dashboard({
               className={button}
               disabled={!!row}
               onClick={() => {
+                enable(
+                  r.preview === true
+                );
+
                 open(r);
 
                 choose(
@@ -610,10 +656,12 @@ export default function Page() {
       </h1>
 
       <p className="my-4">
-        Review private Website preview feedback.
-        Approving a correction saves it for review
-        history. It does not yet change assistant
-        answers or share data with CORE.
+        Corrections stay private unless enabled
+        for preview. Use complete questions.
+        Matching preserves case and punctuation.
+        Product follow-ups use the product record.
+        Clear the checkbox and save to withdraw
+        an answer. No sharing across customers.
       </p>
 
       {error || (
