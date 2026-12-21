@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
+  useRef,
   useState
 } from "react";
 
@@ -16,19 +18,14 @@ import {
 
 type Project = {
   job: string;
-
   title: string;
-
   status: string;
-
   progress: number;
-
   test: boolean;
 };
 
 type Page = {
   projects: Project[];
-
   next: string;
 };
 
@@ -78,7 +75,6 @@ const labels: Record<string, string> = {
 
 function enter(
   url: string,
-
   ticket: string
 ) {
   const target = new URL(url);
@@ -129,196 +125,332 @@ function Panel({
   const [after, move] =
     useState("");
 
+  const [job, choose] =
+    useState("");
+
   const [busy, lock] =
     useState(false);
 
   const [message, say] =
     useState("");
 
-  const [job, choose] =
+  const [alerts, enable] =
+    useState(false);
+
+  const [notice, note] =
     useState("");
+
+  const last = useRef(
+    new Map<string, string>()
+  );
 
   const selected =
     page?.projects.find(
       p => p.job === job
     );
 
-  async function load(
-    cursor: string
-  ) {
-    if (busy) return;
-
-    lock(true);
-
-    say("");
-
-    try {
-      const token =
-        await user.getIdToken();
-
-      const res = await fetch(
-        "/api/portal/website-projects?after=" +
-          encodeURIComponent(cursor),
-
-        {
-          headers: {
-            Authorization:
-              "Bearer " + token
-          },
-
-          cache: "no-store"
-        }
-      );
-
-      if (!res.ok) {
-        throw Error();
-      }
-
-      const data: Page =
-        await res.json();
-
-      if (
+  const refresh = useCallback(
+    async (
+      cursor: string,
+      open = false
+    ) => {
+      const current = () =>
         clientAuth()
           ?.currentUser
-          ?.uid !== user.uid
-      ) {
-        return;
+          ?.uid === user.uid;
+
+      lock(true);
+
+      try {
+        const token =
+          await user.getIdToken();
+
+        const headers = {
+          Authorization:
+            "Bearer " + token,
+
+          "Content-Type":
+            "application/json"
+        };
+
+        let project = selected;
+
+        if (!open) {
+          const res = await fetch(
+            "/api/portal/website-projects?after=" +
+              encodeURIComponent(cursor),
+
+            {
+              headers,
+
+              cache: "no-store",
+
+              signal:
+                AbortSignal.timeout(
+                  15000
+                )
+            }
+          );
+
+          if (!res.ok) {
+            throw Error();
+          }
+
+          const data: Page =
+            await res.json();
+
+          if (!current()) {
+            return;
+          }
+
+          project =
+            data.projects.find(
+              p => p.job === job
+            ) ?? data.projects[0];
+
+          show(data);
+
+          move(cursor);
+
+          choose(
+            project?.job ?? ""
+          );
+        }
+
+        if (!project) {
+          return say("");
+        }
+
+        let state = project.status;
+
+        let end = "";
+
+        if (state === "completed") {
+          const res = await fetch(
+            "/api/portal/website-preview",
+
+            {
+              method: "POST",
+
+              headers,
+
+              cache: "no-store",
+
+              signal:
+                AbortSignal.timeout(
+                  15000
+                ),
+
+              body: JSON.stringify({
+                job: project.job,
+
+                action: open
+                  ? "open"
+                  : "status"
+              })
+            }
+          );
+
+          if (res.status === 404) {
+            return say(
+              "Awaiting deployment or access approval."
+            );
+          }
+
+          if (!res.ok) {
+            throw Error();
+          }
+
+          const data =
+            await res.json();
+
+          if (!current()) {
+            return;
+          }
+
+          state = data.state;
+
+          if (state === "ready") {
+            if (open) {
+              return enter(
+                data.url,
+
+                data.ticket
+              );
+            }
+
+            end =
+              " · Closes " +
+
+              new Date(
+                data.expires
+              ).toLocaleString(
+                "en-ZA",
+
+                {
+                  timeZone:
+                    "Africa/Johannesburg"
+                }
+              ) +
+
+              " SAST";
+          }
+        }
+
+        const label =
+          labels[state] ??
+          "Status unavailable";
+
+        say(label + end);
+
+        const key = state + end;
+
+        if (
+          alerts &&
+
+          last.current.get(
+            project.job
+          ) !== key &&
+
+          [
+            "ready",
+            "failed",
+            "verification_failed",
+            "hosting_failed",
+            "expired"
+          ].includes(state)
+        ) {
+          try {
+            new Notification(
+              "StockAI-Pro",
+
+              {
+                body: label,
+
+                tag:
+                  "stockai-" +
+                  project.job
+              }
+            );
+
+            last.current.set(
+              project.job,
+
+              key
+            );
+          } catch {
+            enable(false);
+
+            note(
+              "Browser alerts unavailable. Updates still appear here."
+            );
+          }
+        }
+      } catch {
+        say(
+          "Could not refresh. Check your connection and try again."
+        );
+      } finally {
+        lock(false);
       }
+    },
 
-      show(data);
+    [
+      user,
+      selected,
+      alerts,
+      job
+    ]
+  );
 
-      move(cursor);
-
-      choose(
-        data.projects.find(
-          p => p.job === job
-        )?.job ??
-
-        data.projects[0]?.job ??
-
-        ""
-      );
-    } catch {
-      say(
-        "Could not load your Websites. Please try again."
-      );
-    } finally {
-      lock(false);
-    }
-  }
-
-  async function preview(
-    action: "status" | "open"
-  ) {
+  useEffect(() => {
     if (
+      !page ||
       busy ||
-
-      selected?.status !==
-        "completed"
+      !selected
     ) {
       return;
     }
 
-    lock(true);
+    const timer =
+      window.setTimeout(
+        () => {
+          if (
+            !document.hidden ||
+            alerts
+          ) {
+            void refresh(after);
+          }
+        },
 
-    say("");
-
-    try {
-      const token =
-        await user.getIdToken();
-
-      const res = await fetch(
-        "/api/portal/website-preview",
-
-        {
-          method: "POST",
-
-          cache: "no-store",
-
-          headers: {
-            Authorization:
-              "Bearer " + token,
-
-            "Content-Type":
-              "application/json"
-          },
-
-          body: JSON.stringify({
-            job,
-
-            action
-          })
-        }
+        60000
       );
 
-      if (res.status === 404) {
-        say(
-          "Preview unavailable. It may still be awaiting deployment or access approval."
+    const resume = () => {
+      if (!document.hidden) {
+        window.clearTimeout(
+          timer
         );
 
-        return;
+        void refresh(after);
       }
+    };
 
-      if (!res.ok) {
+    document.addEventListener(
+      "visibilitychange",
+
+      resume
+    );
+
+    return () => {
+      window.clearTimeout(
+        timer
+      );
+
+      document.removeEventListener(
+        "visibilitychange",
+
+        resume
+      );
+    };
+  }, [
+    page,
+    busy,
+    selected,
+    alerts,
+    after,
+    refresh
+  ]);
+
+  async function toggle() {
+    if (alerts) {
+      enable(false);
+
+      note("");
+
+      return;
+    }
+
+    try {
+      if (
+        !("Notification" in window) ||
+
+        await Notification
+          .requestPermission() !==
+          "granted"
+      ) {
         throw Error();
       }
 
-      const data =
-        await res.json();
+      enable(true);
 
-      if (
-        clientAuth()
-          ?.currentUser
-          ?.uid !== user.uid
-      ) {
-        return;
-      }
-
-      if (
-        data.state === "ready" &&
-
-        action === "open"
-      ) {
-        enter(
-          data.url,
-
-          data.ticket
-        );
-
-        return;
-      }
-
-      const end =
-        data.state === "ready"
-          ? " · Closes " +
-
-            new Date(
-              data.expires
-            ).toLocaleString(
-              "en-ZA",
-
-              {
-                timeZone:
-                  "Africa/Johannesburg"
-              }
-            ) +
-
-            " SAST"
-
-          : "";
-
-      say(
-        (
-          labels[data.state] ??
-          "Preview unavailable"
-        ) + end
+      note(
+        "Alerts enabled while this portal stays open."
       );
     } catch {
-      say(
-        "Unable to reach the preview service. Try again or contact support."
+      note(
+        "Browser alerts unavailable. Updates still appear here."
       );
-    } finally {
-      lock(false);
     }
   }
 
@@ -338,7 +470,9 @@ function Panel({
         <button
           disabled={busy}
 
-          onClick={() => load(after)}
+          onClick={() =>
+            refresh(after)
+          }
         >
           {page
             ? "Refresh builds"
@@ -349,7 +483,9 @@ function Panel({
           <button
             disabled={busy}
 
-            onClick={() => load("")}
+            onClick={() =>
+              refresh("")
+            }
           >
             First page
           </button>
@@ -360,7 +496,7 @@ function Panel({
             disabled={busy}
 
             onClick={() =>
-              load(page.next)
+              refresh(page.next)
             }
           >
             Next page
@@ -377,6 +513,26 @@ function Panel({
 
       {selected && (
         <>
+          <p>
+            The selected project refreshes
+            every minute while this tab
+            is visible.
+          </p>
+
+          <button
+            disabled={busy}
+
+            onClick={toggle}
+
+            aria-pressed={alerts}
+          >
+            {alerts
+              ? "Turn off browser alerts"
+              : "Enable browser alerts"}
+          </button>
+
+          <p>{notice}</p>
+
           <label>
             Project
 
@@ -388,9 +544,13 @@ function Panel({
               value={job}
 
               onChange={e => {
-                choose(e.target.value);
+                choose(
+                  e.target.value
+                );
 
-                say("");
+                say(
+                  "Refresh now or wait for the next check."
+                );
               }}
             >
               {page?.projects.map(
@@ -452,7 +612,7 @@ function Panel({
                   disabled={busy}
 
                   onClick={() =>
-                    preview("status")
+                    refresh(after)
                   }
                 >
                   Check preview status
@@ -464,7 +624,10 @@ function Panel({
                   disabled={busy}
 
                   onClick={() =>
-                    preview("open")
+                    refresh(
+                      after,
+                      true
+                    )
                   }
                 >
                   Open or restart preview
