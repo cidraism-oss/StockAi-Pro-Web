@@ -92,34 +92,35 @@ export async function runHosting(
 
   const inspect = (
     ...args
-  ) => execFileSync(
-    "/usr/bin/podman",
+  ) =>
+    execFileSync(
+      "/usr/bin/podman",
 
-    args,
+      args,
 
-    {
-      encoding: "utf8",
+      {
+        encoding: "utf8",
 
-      timeout: 15000,
+        timeout: 15000,
 
-      stdio: [
-        "ignore",
-        "pipe",
-        "ignore"
-      ],
+        stdio: [
+          "ignore",
+          "pipe",
+          "ignore"
+        ],
 
-      env: {
-        PATH:
-          "/usr/bin:/bin",
+        env: {
+          PATH:
+            "/usr/bin:/bin",
 
-        HOME:
-          process.env.HOME,
+          HOME:
+            process.env.HOME,
 
-        XDG_RUNTIME_DIR:
-          process.env.XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR:
+            process.env.XDG_RUNTIME_DIR
+        }
       }
-    }
-  ).trim();
+    ).trim();
 
   if (
     inspect(
@@ -150,6 +151,18 @@ export async function runHosting(
     );
   }
 
+  const slots =
+    process.env.STOCKAI_PREVIEW_SLOTS ??
+    "1";
+
+  if (
+    !/^[1-8]$/.test(slots)
+  ) {
+    throw Error(
+      "Invalid preview capacity"
+    );
+  }
+
   const api =
     await hostingAPI();
 
@@ -157,28 +170,57 @@ export async function runHosting(
     api.database();
 
   try {
+    await runSlots(
+      Number(slots),
+
+      signal,
+
+      () =>
+        hostOne(
+          db,
+
+          mode,
+
+          image,
+
+          signal,
+
+          api
+        )
+    );
+  } finally {
+    await db.terminate();
+  }
+}
+
+export async function runSlots(
+  count,
+  signal,
+  work
+) {
+  if (
+    !Number.isInteger(count) ||
+
+    count < 1 ||
+
+    count > 8
+  ) {
+    throw Error(
+      "Invalid capacity"
+    );
+  }
+
+  async function slot() {
     while (!signal.aborted) {
       let delay = 5000;
 
       try {
         const state =
-          await hostOne(
-            db,
-
-            mode,
-
-            image,
-
-            signal,
-
-            api
-          );
+          await work();
 
         if (state !== "idle") {
           console.info(
             "Demo hosting",
-
-            mode,
 
             state
           );
@@ -209,9 +251,17 @@ export async function runHosting(
         }
       ).catch(() => {});
     }
-  } finally {
-    await db.terminate();
   }
+
+  await Promise.all(
+    Array.from(
+      {
+        length: count
+      },
+
+      slot
+    )
+  );
 }
 
 if (
