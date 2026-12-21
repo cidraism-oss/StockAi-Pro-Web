@@ -17,6 +17,10 @@ import {
 } from "../src/lib/previewAccess.mjs";
 
 import {
+  policy
+} from "../src/lib/assistantPermissions.mjs";
+
+import {
   previews
 } from "./demoLifecycle.mjs";
 
@@ -315,6 +319,25 @@ export function gateway(
                 local.host.closed
               ) {
                 return null;
+              }
+
+              if (lead || ask || workspace) {
+                const rules = await policy(
+                  db,
+                  tx,
+                  s.job,
+                  s.owner,
+                  p.project,
+                  mode
+                );
+
+                if (
+                  !rules?.flags.assistant ||
+                  (lead && !rules.flags[data.kind]) ||
+                  (workspace && !rules.flags.workspace)
+                ) {
+                  return null;
+                }
               }
 
               if (lead) {
