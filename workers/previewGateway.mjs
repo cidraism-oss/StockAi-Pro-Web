@@ -25,6 +25,13 @@ import {
   runHosting
 } from "./startDemoHosting.mjs";
 
+import {
+  withAssistant,
+  message,
+  directory,
+  answer
+} from "./previewAssistant.mjs";
+
 export function gateway(
   db,
   mode,
@@ -117,6 +124,26 @@ export function gateway(
 
           req.url === "/_open";
 
+        const ask =
+          req.method === "POST" &&
+
+          req.url === "/api/assistant";
+
+        const workspace =
+          req.method === "GET" &&
+
+          req.url ===
+            "/api/assistant?workspace=1";
+
+        if (
+          ask &&
+
+          req.headers.origin !==
+            "https://" + host
+        ) {
+          return fail(403);
+        }
+
         let secret;
 
         if (open) {
@@ -138,7 +165,9 @@ export function gateway(
               "ascii"
             );
 
-            if (body.length > 256) {
+            if (
+              body.length > 256
+            ) {
               return fail(413);
             }
           }
@@ -149,6 +178,8 @@ export function gateway(
             ).get("ticket");
         } else {
           if (
+            !ask &&
+
             req.method !== "GET"
           ) {
             return fail(405);
@@ -180,7 +211,15 @@ export function gateway(
             id
         );
 
-        const active =
+        const text = ask
+          ? await message(req)
+          : null;
+
+        if (ask && !text) {
+          return fail(400);
+        }
+
+        const result =
           await db.runTransaction(
             async tx => {
               const s = (
@@ -258,6 +297,60 @@ export function gateway(
                 return null;
               }
 
+              const info =
+                ask || workspace
+                  ? await directory(
+                      db,
+
+                      tx,
+
+                      s
+                    )
+                  : null;
+
+              if (
+                (ask || workspace) &&
+
+                !info
+              ) {
+                return null;
+              }
+
+              if (ask) {
+                const now =
+                  Date.now();
+
+                const fresh =
+                  !s.windowStart ||
+
+                  now -
+                    s.windowStart >=
+                    60000;
+
+                const hits = fresh
+                  ? 1
+                  : s.hits + 1;
+
+                if (hits > 30) {
+                  return {
+                    limited: true
+                  };
+                }
+
+                tx.update(
+                  ref,
+
+                  {
+                    hits,
+
+                    windowStart:
+                      fresh
+                        ? now
+                        : s.windowStart
+                  }
+                );
+              }
+
               if (open) {
                 tx.update(
                   ref,
@@ -271,12 +364,75 @@ export function gateway(
                 );
               }
 
-              return local;
+              return {
+                active: local,
+
+                info
+              };
             }
           );
 
-        if (!active) {
+        if (!result) {
           return fail(403);
+        }
+
+        if (result.limited) {
+          return fail(429);
+        }
+
+        const {
+          active,
+          info
+        } = result;
+
+        if (workspace) {
+          if (!info.linked) {
+            return fail(403);
+          }
+
+          res.writeHead(
+            303,
+
+            {
+              Location:
+                "https://www.stockai-pro.co.za/connected/" +
+                info.id
+            }
+          );
+
+          return res.end();
+        }
+
+        if (ask) {
+          const reply =
+            await answer(
+              db,
+
+              active,
+
+              info,
+
+              text
+            );
+
+          if (
+            active.host.closed ||
+
+            active.expires <=
+              Date.now()
+          ) {
+            return fail(403);
+          }
+
+          res.setHeader(
+            "Content-Type",
+
+            "application/json; charset=utf-8"
+          );
+
+          return res.end(
+            JSON.stringify(reply)
+          );
         }
 
         if (open) {
@@ -327,8 +483,12 @@ export function gateway(
           return fail(403);
         }
 
-        if (page.status !== 200) {
-          return fail(page.status);
+        if (
+          page.status !== 200
+        ) {
+          return fail(
+            page.status
+          );
         }
 
         res.setHeader(
@@ -337,7 +497,9 @@ export function gateway(
           page.type
         );
 
-        res.end(page.body);
+        res.end(
+          withAssistant(page)
+        );
       } catch {
         fail(503);
       }
@@ -397,11 +559,13 @@ if (
 
   process.once(
     "SIGINT",
+
     close
   );
 
   process.once(
     "SIGTERM",
+
     close
   );
 
