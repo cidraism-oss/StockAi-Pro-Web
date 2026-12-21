@@ -126,6 +126,10 @@ export async function loadService() {
       "./businessReply.ts"
     );
 
+    await import(
+      "../src/lib/assistantLearning.ts"
+    );
+
     return await import(
       "./websiteService.ts"
     );
