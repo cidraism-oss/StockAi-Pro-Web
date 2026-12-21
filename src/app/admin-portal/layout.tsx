@@ -56,6 +56,10 @@ export default function AdminLayout({
         <Link href="/admin-portal/security">
           Security incidents
         </Link>
+
+        <Link href="/admin-portal/core-learning">
+          CORE Intelligence
+        </Link>
       </nav>
 
       <ShieldMonitor />
