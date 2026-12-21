@@ -60,6 +60,10 @@ export default function AdminLayout({
         <Link href="/admin-portal/core-learning">
           CORE Intelligence
         </Link>
+
+        <Link href="/admin-portal/preview-insights">
+          Assistant insights
+        </Link>
       </nav>
 
       <ShieldMonitor />
