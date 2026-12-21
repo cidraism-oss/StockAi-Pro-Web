@@ -7,6 +7,11 @@ import {
 } from "firebase-admin/firestore";
 
 import {
+  compareTemplates,
+  groups
+} from "./templateEvidence";
+
+import {
   sectors
 } from "./interview";
 
@@ -46,8 +51,8 @@ function sectorRef(
   );
 }
 
-// Called only inside the verified package
-// transaction, before any writes.
+// Called inside the verified package
+// transaction before any writes.
 
 export async function recordSector(
   db: Firestore,
@@ -57,7 +62,9 @@ export async function recordSector(
   version: number,
   fingerprint: string,
   features: string[],
-  repaired: boolean
+  repaired: boolean,
+  entries?: unknown,
+  pages?: unknown
 ) {
   if (
     !Number.isSafeInteger(version) ||
@@ -130,6 +137,36 @@ export async function recordSector(
       FieldValue.increment(1);
   }
 
+  const checks =
+    compareTemplates(
+      entries,
+      pages,
+      features
+    );
+
+  const results: Record<
+    string,
+    {
+      checked: FieldValue;
+      matched: FieldValue;
+    }
+  > = {};
+
+  for (
+    const [key, pass] of
+    Object.entries(checks ?? {})
+  ) {
+    results[key] = {
+      checked:
+        FieldValue.increment(1),
+
+      matched:
+        FieldValue.increment(
+          pass ? 1 : 0
+        )
+    };
+  }
+
   tx.set(
     sectorRef(
       db,
@@ -138,6 +175,15 @@ export async function recordSector(
     ),
 
     {
+      ...(
+        checks
+          ? {
+              templateChecks:
+                results
+            }
+          : {}
+      ),
+
       packages:
         FieldValue.increment(1),
 
@@ -242,7 +288,62 @@ export async function sectorReport(
             b.count - a.count
         );
 
+      const templates =
+        Object.entries(groups)
+          .map(
+            ([key, label]) => {
+              const checked =
+                doc.get(
+                  "templateChecks." +
+                  key +
+                  ".checked"
+                ) ?? 0;
+
+              const matched =
+                doc.get(
+                  "templateChecks." +
+                  key +
+                  ".matched"
+                ) ?? 0;
+
+              if (
+                !Number.isSafeInteger(
+                  checked
+                ) ||
+
+                !Number.isSafeInteger(
+                  matched
+                ) ||
+
+                matched < 0 ||
+
+                matched > checked ||
+
+                checked > total
+              ) {
+                throw Error(
+                  "Invalid template counts"
+                );
+              }
+
+              return {
+                key,
+
+                label,
+
+                checked,
+
+                matched
+              };
+            }
+          )
+          .filter(
+            t => t.checked > 0
+          );
+
       return {
+        templates,
+
         id,
 
         title:
@@ -259,11 +360,13 @@ export async function sectorReport(
 
         coverage:
           total && catalog.length
+
             ? Math.round(
                 100 *
                 features.length /
                 catalog.length
               )
+
             : null
       };
     }
