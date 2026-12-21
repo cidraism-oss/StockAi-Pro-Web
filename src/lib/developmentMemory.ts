@@ -24,21 +24,15 @@ import {
 
 type Scope = {
   owner: string;
-
   project: string;
-
   mode: "test" | "live";
 };
 
 type Outcome = {
   stage: string;
-
   attempt: number;
-
   at: number;
-
   ok: boolean;
-
   receipts: Record<string, string>;
 };
 
@@ -64,9 +58,7 @@ function history(
     .update(
       JSON.stringify([
         scope.owner,
-
         scope.project,
-
         scope.mode
       ])
     )
@@ -81,9 +73,6 @@ function history(
       "outcomes"
     );
 }
-
-// Verify the original declaration,
-// current rights and accepted agreement.
 
 function consent(
   id: string,
@@ -156,8 +145,7 @@ function consent(
       d.get("state") ===
         "cleared" &&
 
-      d.get("share") ===
-        true &&
+      d.get("share") === true &&
 
       d.get("fee") === 0
   );
@@ -246,16 +234,11 @@ export async function remember(
     shared: false
   };
 
-  // Preserve individual project history.
-
   if (
     stage !== "tests" &&
     stage !== "packageDemo"
   ) {
-    tx.set(
-      target,
-      event
-    );
+    tx.set(target, event);
 
     return;
   }
@@ -294,9 +277,7 @@ export async function remember(
       n =>
         repair.collection(
           "attempts"
-        ).doc(
-          String(n)
-        )
+        ).doc(String(n))
     )
   );
 
@@ -313,13 +294,9 @@ export async function remember(
     attempts.filter(
       d =>
         d.exists &&
-
         d.get("base") ===
           receipts.generate
     );
-
-  // Convert technical issues into
-  // restricted reusable categories.
 
   const issues = rows.map(
     d => {
@@ -344,9 +321,6 @@ export async function remember(
       );
     }
   );
-
-  // Verify the complete technical
-  // history before shared learning.
 
   const verified =
     ok &&
@@ -401,7 +375,8 @@ export async function remember(
 
     Array.isArray(patches) &&
 
-    patches.length === rows.length &&
+    patches.length ===
+      rows.length &&
 
     patches.every(
       (patch, index) =>
@@ -424,7 +399,7 @@ export async function remember(
     design.modules.every(
       (
         m: {
-          id: string;
+          id: string
         }
       ) =>
         typeof m?.id === "string" &&
@@ -442,7 +417,7 @@ export async function remember(
           .map(
             (
               m: {
-                id: string;
+                id: string
               }
             ) => m.id
           )
@@ -453,9 +428,6 @@ export async function remember(
   let packaged = false;
 
   let shared = false;
-
-  // Share eligible technical experience
-  // only after successful packaging.
 
   if (
     verified &&
@@ -484,9 +456,7 @@ export async function remember(
 
       rights.collection(
         "events"
-      ).doc(
-        "declaration"
-      ),
+      ).doc("declaration"),
 
       target
     );
@@ -514,9 +484,6 @@ export async function remember(
       release.get("mode") ===
         scope.mode;
 
-    // Prevent repeated learning
-    // from the same operation.
-
     if (prior.exists) {
       return;
     }
@@ -540,10 +507,6 @@ export async function remember(
         original
       )
     ) {
-      // Record sector experience only
-      // when the approved design matches
-      // the accepted interview version.
-
       if (
         design.version ===
           agreement.get("terms.version") &&
@@ -566,11 +529,13 @@ export async function remember(
 
           features,
 
-          rows.length > 0
+          rows.length > 0,
+
+          release.get("entries"),
+
+          design.screens
         );
       }
-
-      // Retain existing specialist learning.
 
       learn(
         db,
@@ -595,9 +560,6 @@ export async function remember(
       shared = true;
     }
   }
-
-  // Store the outcome in the
-  // authorised project workspace.
 
   tx.set(
     target,
@@ -634,9 +596,6 @@ export async function remember(
     }
   );
 }
-
-// Retrieve recent verified development
-// outcomes for an authorised project.
 
 export async function recentBuilds(
   db: Firestore,
