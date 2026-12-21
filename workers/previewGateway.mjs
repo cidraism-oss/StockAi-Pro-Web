@@ -26,6 +26,12 @@ import {
 } from "./startDemoHosting.mjs";
 
 import {
+  readLead,
+  capture,
+  withEnquiries
+} from "./previewEnquiries.mjs";
+
+import {
   withAssistant,
   message,
   directory,
@@ -109,9 +115,7 @@ export function gateway(
           host.split(".")[0];
 
         if (
-          !/^[a-f0-9]{40}$/.test(
-            id
-          ) ||
+          !/^[a-f0-9]{40}$/.test(id) ||
 
           host !==
             id + "." + domain
@@ -129,6 +133,11 @@ export function gateway(
 
           req.url === "/api/assistant";
 
+        const lead =
+          req.method === "POST" &&
+
+          req.url === "/api/enquiry";
+
         const workspace =
           req.method === "GET" &&
 
@@ -136,7 +145,7 @@ export function gateway(
             "/api/assistant?workspace=1";
 
         if (
-          ask &&
+          (ask || lead) &&
 
           req.headers.origin !==
             "https://" + host
@@ -180,6 +189,8 @@ export function gateway(
           if (
             !ask &&
 
+            !lead &&
+
             req.method !== "GET"
           ) {
             return fail(405);
@@ -204,6 +215,7 @@ export function gateway(
         const cookie = open
           ? randomBytes(32)
               .toString("hex")
+
           : "";
 
         const ref = db.doc(
@@ -216,6 +228,14 @@ export function gateway(
           : null;
 
         if (ask && !text) {
+          return fail(400);
+        }
+
+        const data = lead
+          ? await readLead(req)
+          : null;
+
+        if (lead && !data) {
           return fail(400);
         }
 
@@ -297,6 +317,22 @@ export function gateway(
                 return null;
               }
 
+              if (lead) {
+                return capture(
+                  db,
+
+                  tx,
+
+                  ref,
+
+                  s,
+
+                  p.project,
+
+                  data
+                );
+              }
+
               const info =
                 ask || workspace
                   ? await directory(
@@ -329,6 +365,7 @@ export function gateway(
 
                 const hits = fresh
                   ? 1
+
                   : s.hits + 1;
 
                 if (hits > 30) {
@@ -378,6 +415,22 @@ export function gateway(
 
         if (result.limited) {
           return fail(429);
+        }
+
+        if (result.blocked) {
+          return fail(422);
+        }
+
+        if (lead) {
+          res.setHeader(
+            "Content-Type",
+
+            "application/json"
+          );
+
+          return res.end(
+            JSON.stringify(result)
+          );
         }
 
         const {
@@ -486,9 +539,7 @@ export function gateway(
         if (
           page.status !== 200
         ) {
-          return fail(
-            page.status
-          );
+          return fail(page.status);
         }
 
         res.setHeader(
@@ -498,7 +549,12 @@ export function gateway(
         );
 
         res.end(
-          withAssistant(page)
+          page.type === "text/html"
+            ? withEnquiries(
+                withAssistant(page)
+              )
+
+            : page.body
         );
       } catch {
         fail(503);
