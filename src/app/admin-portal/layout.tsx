@@ -64,6 +64,10 @@ export default function AdminLayout({
         <Link href="/admin-portal/preview-insights">
           Assistant insights
         </Link>
+
+        <Link href="/admin-portal/internal-review">
+          Website review
+        </Link>
       </nav>
 
       <ShieldMonitor />
