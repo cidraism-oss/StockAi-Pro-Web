@@ -9,7 +9,11 @@ RUN node -e "const p=require('./platform.json');const all={...p.dependencies,...
  && npm cache clean --force \
  && rm platform.json
 
-COPY workers/checkWebsite.ts workers/runWebsite.mjs ./
+COPY workers/checkWebsite.ts workers/runWebsite.mjs workers/testImports.mjs ./
+
+RUN test "$(grep -c '^[ ]*"--test",$' runWebsite.mjs)" = 1 \
+ && sed -i '/^[ ]*"--test",$/i\      "--import", "/opt/check/testImports.mjs",' runWebsite.mjs \
+ && node --check runWebsite.mjs
 
 ENV NEXT_TELEMETRY_DISABLED=1 CI=1
 
