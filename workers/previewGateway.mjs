@@ -12,6 +12,7 @@ import {
 
 import {
   access,
+  matchesPreview,
   hash,
   previewDomain
 } from "../src/lib/previewAccess.mjs";
@@ -59,6 +60,10 @@ import {
   retain
 } from "./previewConversations.mjs";
 
+/* ==========================================
+   STOCKAI CORE WEBSITE PREVIEW GATEWAY
+   ========================================== */
+
 export function gateway(
   db,
   mode,
@@ -83,6 +88,10 @@ export function gateway(
 
         res.end();
       };
+
+      /* ====================================
+         PREVIEW SECURITY HEADERS
+         ==================================== */
 
       res.setHeader(
         "Cache-Control",
@@ -146,6 +155,10 @@ export function gateway(
           return fail(404);
         }
 
+        /* ==================================
+           IDENTIFY REQUEST TYPE
+           ================================== */
+
         const open =
           req.method === "POST" &&
           req.url === "/_open";
@@ -174,6 +187,10 @@ export function gateway(
         ) {
           return fail(403);
         }
+
+        /* ==================================
+           VALIDATE PREVIEW CREDENTIALS
+           ================================== */
 
         let secret;
 
@@ -224,6 +241,10 @@ export function gateway(
         ) {
           return fail(403);
         }
+
+        /* ==================================
+           ASSISTANT FEEDBACK AND LEARNING
+           ================================== */
 
         if (feedback) {
           const input = await readFeedback(
@@ -321,6 +342,10 @@ export function gateway(
           );
         }
 
+        /* ==================================
+           CUSTOMER SESSION MANAGEMENT
+           ================================== */
+
         const cookie = open
           ? randomBytes(32).toString("hex")
           : "";
@@ -344,6 +369,10 @@ export function gateway(
         if (lead && !data) {
           return fail(400);
         }
+
+        /* ==================================
+           TRANSACTIONAL ACCESS VERIFICATION
+           ================================== */
 
         const result = await db.runTransaction(
           async tx => {
@@ -371,6 +400,8 @@ export function gateway(
               return null;
             }
 
+            /* RETRIEVE LATEST WEBSITE VERSION */
+
             const p = await access(
               db,
               tx,
@@ -382,29 +413,22 @@ export function gateway(
               s.receipt
             );
 
+            /* VERIFY CURRENT HOSTED REVISION */
+
             if (
-              !p?.ready ||
-
-              p.mode !== mode ||
-
-              p.receipt !== s.receipt ||
-
-              p.lease !== s.lease ||
-
-              p.expires !== s.expires ||
-
-              local?.lease !== s.lease ||
-
-              local.owner !== s.owner ||
-
-              local.project !== p.project ||
-
-              local.mode !== mode ||
-
-              local.host.closed
+              !matchesPreview(
+                p,
+                s,
+                local,
+                mode
+              )
             ) {
               return null;
             }
+
+            /* ==============================
+               ASSISTANT PERMISSIONS
+               ============================== */
 
             if (
               lead ||
@@ -437,6 +461,8 @@ export function gateway(
               }
             }
 
+            /* CAPTURE WEBSITE ENQUIRIES */
+
             if (lead) {
               return capture(
                 db,
@@ -448,6 +474,8 @@ export function gateway(
               );
             }
 
+            /* RETRIEVE ASSISTANT DIRECTORY */
+
             const info = ask || workspace
               ? await directory(db, tx, s)
               : null;
@@ -458,6 +486,8 @@ export function gateway(
             ) {
               return null;
             }
+
+            /* ASSISTANT RATE LIMITING */
 
             if (ask) {
               const now = Date.now();
@@ -489,6 +519,8 @@ export function gateway(
               );
             }
 
+            /* ACTIVATE SINGLE-USE TICKET */
+
             if (open) {
               tx.update(
                 ref,
@@ -518,6 +550,10 @@ export function gateway(
           }
         );
 
+        /* ==================================
+           HANDLE ACCESS RESULTS
+           ================================== */
+
         if (!result) {
           return fail(403);
         }
@@ -546,6 +582,10 @@ export function gateway(
           info
         } = result;
 
+        /* ==================================
+           CONNECTED CUSTOMER WORKSPACE
+           ================================== */
+
         if (workspace) {
           if (!info.linked) {
             return fail(403);
@@ -562,6 +602,10 @@ export function gateway(
 
           return res.end();
         }
+
+        /* ==================================
+           AI ASSISTANT RESPONSE
+           ================================== */
 
         if (ask) {
           const reply = await answer(
@@ -612,6 +656,8 @@ export function gateway(
             })
           );
 
+          /* RETAIN AUTHORISED CONVERSATIONS */
+
           if (
             reply.business === true &&
 
@@ -640,6 +686,10 @@ export function gateway(
 
           return;
         }
+
+        /* ==================================
+           ESTABLISH SECURE PREVIEW COOKIE
+           ================================== */
 
         if (open) {
           const ttl = Math.max(
@@ -675,6 +725,10 @@ export function gateway(
           return res.end();
         }
 
+        /* ==================================
+           SERVE ACTIVE WEBSITE
+           ================================== */
+
         const page = await active.host.page(
           req.url
         );
@@ -698,6 +752,10 @@ export function gateway(
         if (page.type !== "text/html") {
           return res.end(page.body);
         }
+
+        /* ==================================
+           INJECT WEBSITE AI CAPABILITIES
+           ================================== */
 
         const html = withFeedback(
           withEnquiries(
@@ -726,6 +784,10 @@ export function gateway(
     }
   );
 }
+
+/* ==========================================
+   START WEBSITE PREVIEW GATEWAY
+   ========================================== */
 
 if (
   process.argv[1] &&
@@ -765,6 +827,8 @@ if (
 
     previewDomain()
   );
+
+  /* GRACEFUL SERVICE SHUTDOWN */
 
   const close = () => {
     server.close();
