@@ -17,14 +17,17 @@ import {
   previewDomain
 } from "@/lib/previewAccess.mjs";
 
+/* ==========================================
+   STOCKAI CORE
+   CUSTOMER WEBSITE PREVIEW ACCESS
+   ========================================== */
+
 const reply = (
   body: unknown,
-
   status = 200
 ) =>
   Response.json(
     body,
-
     {
       status,
 
@@ -34,6 +37,10 @@ const reply = (
       }
     }
   );
+
+/* ==========================================
+   CUSTOMER PREVIEW REQUEST
+   ========================================== */
 
 export async function POST(
   req: Request
@@ -72,12 +79,18 @@ export async function POST(
       uid
     } = user;
 
+    /* CREATE SINGLE-USE PREVIEW TICKET */
+
     const ticket =
       randomBytes(32)
         .toString("hex");
 
     const id = hash(ticket)
       .slice(0, 40);
+
+    /* ======================================
+       VERIFY CUSTOMER AND WEBSITE VERSION
+       ====================================== */
 
     const result =
       await db.runTransaction(
@@ -95,16 +108,35 @@ export async function POST(
 
           const now = Date.now();
 
+          /* ==================================
+             REOPEN EXPIRED WEBSITE PREVIEW
+             ================================== */
+
           if (
             action === "open" &&
 
             p.status === "expired"
           ) {
+            const revisionId =
+              p.row.get("revisionId");
+
+            const revised =
+              typeof revisionId ===
+                "string" &&
+
+              /^[a-f0-9]{64}$/.test(
+                revisionId
+              );
+
+            const state = revised
+              ? "verified"
+              : "queued";
+
             tx.update(
               p.row.ref,
 
               {
-                status: "queued",
+                status: state,
 
                 attempts: 0,
 
@@ -113,6 +145,12 @@ export async function POST(
                 created: now,
 
                 updated: now,
+
+                ...(revised
+                  ? {
+                      verifiedAt: now
+                    }
+                  : {}),
 
                 lease: null,
 
@@ -128,6 +166,10 @@ export async function POST(
               state: "queued"
             };
           }
+
+          /* ==================================
+             RETURN CURRENT HOSTING STATUS
+             ================================== */
 
           if (!p.ready) {
             return {
@@ -146,12 +188,22 @@ export async function POST(
             };
           }
 
+          /* ==================================
+             CREATE SECURE PREVIEW ADDRESS
+             ================================== */
+
           const url =
             "https://" +
+
             id +
+
             "." +
+
             previewDomain() +
+
             "/_open";
+
+          /* PREVENT RAPID TICKET GENERATION */
 
           if (
             p.row.get(
@@ -165,11 +217,14 @@ export async function POST(
 
           tx.update(
             p.row.ref,
-
             {
               lastTicketAt: now
             }
           );
+
+          /* ==================================
+             REGISTER CUSTOMER SESSION
+             ================================== */
 
           tx.create(
             db.doc(
@@ -219,6 +274,7 @@ export async function POST(
     return result
       ? reply(result)
       : reply({}, 404);
+
   } catch (e) {
     return reply(
       {},
