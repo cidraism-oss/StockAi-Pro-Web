@@ -2,10 +2,19 @@ import {
   createHash
 } from "node:crypto";
 
+/* ==========================================
+   STOCKAI CORE
+   WEBSITE PREVIEW ACCESS MANAGEMENT
+   ========================================== */
+
 export const hash = value =>
   createHash("sha256")
     .update(value)
     .digest("hex");
+
+/* ==========================================
+   VALIDATE PREVIEW DOMAIN
+   ========================================== */
 
 export function previewDomain() {
   const domain =
@@ -31,6 +40,10 @@ export function previewDomain() {
   return domain;
 }
 
+/* ==========================================
+   VERIFY WEBSITE PREVIEW ACCESS
+   ========================================== */
+
 export async function access(
   db,
   tx,
@@ -49,6 +62,10 @@ export async function access(
     return null;
   }
 
+  /* ========================================
+     RETRIEVE ORIGINAL BUILD
+     ======================================== */
+
   const build = await tx.get(
     db.doc(
       "coreBuildJobs/" + job
@@ -59,9 +76,31 @@ export async function access(
     "scope"
   );
 
-  const receipt = build.get(
+  /* ========================================
+     IDENTIFY ACTIVE WEBSITE VERSION
+     ======================================== */
+
+  const original = build.get(
     "workflow.receipts.packageDemo"
   );
+
+  const active = build.get(
+    "previewReceipt"
+  );
+
+  const receipt =
+    active ?? original;
+
+  const validReceipt = value =>
+    typeof value === "string" &&
+
+    /^package-v1-[a-f0-9]{64}$/.test(
+      value
+    );
+
+  /* ========================================
+     VALIDATE BUILD OWNERSHIP AND STATUS
+     ======================================== */
 
   if (
     build.get("status") !==
@@ -87,15 +126,16 @@ export async function access(
       s.project
     ) ||
 
-    typeof receipt !==
-      "string" ||
+    !validReceipt(original) ||
 
-    !/^package-v1-[a-f0-9]{64}$/.test(
-      receipt
-    )
+    !validReceipt(receipt)
   ) {
     return null;
   }
+
+  /* ========================================
+     RETRIEVE ACCESS AUTHORITIES
+     ======================================== */
 
   const [
     row,
@@ -141,12 +181,20 @@ export async function access(
     )
   );
 
+  /* ========================================
+     IDENTIFY TEST OR LIVE PURCHASE
+     ======================================== */
+
   const test =
     purchase.get("mode") ===
       "test" ||
 
     purchase.get("status") ===
       "test_purchase";
+
+  /* ========================================
+     PLATFORM AND CUSTOMER VALIDATION
+     ======================================== */
 
   if (
     flags.get("core") !== true ||
@@ -240,6 +288,122 @@ export async function access(
     return null;
   }
 
+  /* ========================================
+     VERIFY DELIVERED WEBSITE REVISIONS
+     ======================================== */
+
+  if (receipt !== original) {
+    const id = row.get(
+      "revisionId"
+    );
+
+    if (
+      typeof id !== "string" ||
+
+      !/^[a-f0-9]{64}$/.test(id)
+    ) {
+      return null;
+    }
+
+    /* RETRIEVE PERMANENT DELIVERY RECORD */
+
+    const delivery = await tx.get(
+      db.doc(
+        "coreWebsiteDeliveries/" + id
+      )
+    );
+
+    const source = delivery.get(
+      "sourceReceipt"
+    );
+
+    const candidate = delivery.get(
+      "candidateId"
+    );
+
+    const digest = delivery.get(
+      "digest"
+    );
+
+    /* VERIFY REVISION IDENTITY */
+
+    if (
+      !delivery.exists ||
+
+      !validReceipt(source) ||
+
+      source === receipt ||
+
+      id !== hash(
+        JSON.stringify([
+          s.mode,
+
+          owner,
+
+          s.project,
+
+          job,
+
+          source
+        ])
+      ) ||
+
+      typeof candidate !==
+        "string" ||
+
+      !/^[\w-]{1,128}$/.test(
+        candidate
+      ) ||
+
+      typeof digest !==
+        "string" ||
+
+      !/^[a-f0-9]{64}$/.test(
+        digest
+      ) ||
+
+      receipt !==
+        "package-v1-" +
+        hash(
+          JSON.stringify([
+            "revision-v1",
+
+            id,
+
+            candidate,
+
+            digest
+          ])
+        ) ||
+
+      [
+        "owner",
+
+        "job",
+
+        "project",
+
+        "mode",
+
+        "receipt",
+
+        "candidateId",
+
+        "digest"
+      ].some(
+        field =>
+          delivery.get(field) !==
+            row.get(field)
+      )
+    ) {
+      return null;
+    }
+  }
+
+  /* ========================================
+     VERIFY ACTIVE HOSTING LEASE
+     ======================================== */
+
   const {
     lease,
     expires,
@@ -267,6 +431,10 @@ export async function access(
 
     leaseUntil > Date.now();
 
+  /* ========================================
+     RETURN VERIFIED PREVIEW ACCESS
+     ======================================== */
+
   return {
     row,
 
@@ -284,4 +452,55 @@ export async function access(
 
     project: s.project
   };
+}
+
+/* ==========================================
+   VERIFY ACTIVE CUSTOMER PREVIEW SESSION
+
+   Prevent previous website versions from
+   remaining accessible after a revision.
+
+   Confirm the authenticated session matches
+   the currently authorised deployment.
+   ========================================== */
+
+export function matchesPreview(
+  preview,
+  session,
+  local,
+  mode
+) {
+  return !!(
+    preview?.ready &&
+
+    session &&
+
+    local?.host &&
+
+    preview.mode === mode &&
+
+    session.mode === mode &&
+
+    local.mode === mode &&
+
+    preview.receipt ===
+      session.receipt &&
+
+    preview.lease ===
+      session.lease &&
+
+    local.lease ===
+      session.lease &&
+
+    preview.expires ===
+      session.expires &&
+
+    local.owner ===
+      session.owner &&
+
+    local.project ===
+      preview.project &&
+
+    !local.host.closed
+  );
 }
