@@ -8,6 +8,10 @@ import {
   Text
 } from "../../i18n/Language";
 
+/* ==========================================
+   STOCKAI-PRO SUPER ADMIN NAVIGATION
+   ========================================== */
+
 export default function AdminLayout({
   children
 }: {
@@ -53,6 +57,10 @@ export default function AdminLayout({
           Build recovery
         </Link>
 
+        <Link href="/admin-portal/revision-recovery">
+          Revision recovery
+        </Link>
+
         <Link href="/admin-portal/security">
           Security incidents
         </Link>
@@ -70,9 +78,15 @@ export default function AdminLayout({
         </Link>
       </nav>
 
+      {/* PLATFORM SECURITY MONITORING */}
+
       <ShieldMonitor />
 
+      {/* ADMIN PACKAGE MANAGEMENT */}
+
       <PackageControls admin />
+
+      {/* SELECTED ADMIN PAGE */}
 
       {children}
     </>
