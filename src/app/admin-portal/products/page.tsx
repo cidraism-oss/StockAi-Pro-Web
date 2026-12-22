@@ -11,6 +11,8 @@ import {
   type User
 } from "firebase/auth";
 
+import Link from "next/link";
+
 import {
   clientAuth
 } from "../../../lib/clientAuth";
@@ -86,10 +88,9 @@ const switches = {
     "Product details page"
 };
 
-type Product = typeof blank;
-
 type Catalogue = {
-  items: Product[];
+  items: (typeof blank)[];
+
   version: string;
 };
 
@@ -100,7 +101,7 @@ async function request(
   const headers = new Headers({
     Authorization:
       "Bearer " +
-      (await user.getIdToken())
+      await user.getIdToken()
   });
 
   if (body) {
@@ -117,9 +118,8 @@ async function request(
     "/api/admin/products",
 
     {
-      method: body
-        ? "POST"
-        : "GET",
+      method:
+        body ? "POST" : "GET",
 
       headers,
 
@@ -129,17 +129,27 @@ async function request(
     }
   );
 
-  if (!res.ok) {
+  const data = await res
+    .json()
+    .catch(() => null);
+
+  if (!res.ok || !data) {
     throw Error(
-      res.status === 409
-        ? "Catalogue changed or ID taken. Reload before saving."
-        : res.status === 400
-          ? "Check prices, product ID and image links. Only ZAR products are editable."
-          : "Check administrator access, Firebase and storage settings."
+      data?.error ||
+
+      (
+        res.status === 409
+          ? "Catalogue changed or ID taken. Reload before saving."
+
+          : res.status === 400
+            ? "Check prices, product ID and image links. Only ZAR products are editable."
+
+            : "Check administrator access, Firebase and storage settings."
+      )
     );
   }
 
-  return res.json();
+  return data;
 }
 
 async function jpeg(file: File) {
@@ -149,6 +159,7 @@ async function jpeg(file: File) {
       "image/png",
       "image/webp"
     ].includes(file.type) ||
+
     file.size > 10000000
   ) {
     throw Error(
@@ -175,22 +186,16 @@ async function jpeg(file: File) {
   canvas.width = Math.max(
     1,
 
-    Math.round(
-      bitmap.width * scale
-    )
+    Math.round(bitmap.width * scale)
   );
 
   canvas.height = Math.max(
     1,
 
-    Math.round(
-      bitmap.height * scale
-    )
+    Math.round(bitmap.height * scale)
   );
 
-  const ctx = canvas.getContext(
-    "2d"
-  )!;
+  const ctx = canvas.getContext("2d")!;
 
   ctx.fillStyle = "#020617";
 
@@ -240,9 +245,7 @@ export default function Products() {
   const { t } = useLanguage();
 
   const [data, setData] =
-    useState<Catalogue | null>(
-      null
-    );
+    useState<Catalogue | null>(null);
 
   const [owner, setOwner] =
     useState("");
@@ -290,30 +293,24 @@ export default function Products() {
         setOwner("");
 
         if (!user) {
-          location.replace(
-            "/signin"
-          );
+          location.replace("/signin");
 
           return;
         }
 
         try {
-          const result =
-            await request(user);
+          const result = await request(user);
 
-          if (
-            version === current
-          ) {
+          if (version === current) {
             setOwner(user.uid);
 
             setData(result);
 
             say("");
           }
+
         } catch {
-          if (
-            version === current
-          ) {
+          if (version === current) {
             say(
               "Catalogue unavailable. Check administrator access."
             );
@@ -330,15 +327,15 @@ export default function Products() {
   }, []);
 
   async function perform(
-    task: (user: User) =>
-      Promise<void>
+    task: (user: User) => Promise<void>
   ) {
-    const user =
-      clientAuth()?.currentUser;
+    const user = clientAuth()?.currentUser;
 
     if (
       !user ||
+
       user.uid !== owner ||
+
       busy
     ) {
       return;
@@ -350,12 +347,14 @@ export default function Products() {
 
     try {
       await task(user);
+
     } catch (e) {
       say(
         e instanceof Error
           ? e.message
           : "Request failed."
       );
+
     } finally {
       lock(false);
     }
@@ -374,27 +373,28 @@ export default function Products() {
       form.get("id")
     ).trim();
 
-    const flags =
-      Object.fromEntries(
-        Object.keys(switches).map(
-          k => [
-            k,
-            form.has(k)
-          ]
-        )
-      );
+    const flags = Object.fromEntries(
+      Object.keys(switches).map(
+        k => [k, form.has(k)]
+      )
+    );
 
     if (
       !confirm(
         "Save " +
-          key +
-          "? " +
-          (
-            flags.published &&
-            flags.active
-              ? "This listing can appear in the live catalogue."
-              : "This listing will be hidden."
-          )
+
+        key +
+
+        "? " +
+
+        (
+          flags.published &&
+          flags.active
+
+            ? "This listing can appear in the live catalogue."
+
+            : "This listing will be hidden."
+        )
       )
     ) {
       return;
@@ -405,9 +405,7 @@ export default function Products() {
         user,
 
         JSON.stringify({
-          ...Object.fromEntries(
-            form
-          ),
+          ...Object.fromEntries(form),
 
           ...flags,
 
@@ -415,16 +413,14 @@ export default function Products() {
 
           create: !id,
 
-          version:
-            data?.version,
+          version: data?.version,
 
           images
         })
       );
 
       if (
-        clientAuth()?.currentUser ===
-        user
+        clientAuth()?.currentUser === user
       ) {
         location.reload();
       }
@@ -440,6 +436,27 @@ export default function Products() {
         {t("solutions")} · Product editor
       </h1>
 
+      <p>
+        For an internal Website, save the
+        details unpublished with Available
+        on and demos off.
+
+        {" "}After approval in{" "}
+
+        <Link
+          className="text-cyan-200 underline"
+
+          href="/admin-portal/internal-review"
+        >
+          Website review
+        </Link>
+
+        , change only Published.
+
+        {" "}This lists the product without
+        deploying the Website.
+      </p>
+
       <p role="status">
         {busy
           ? t("loading")
@@ -449,6 +466,7 @@ export default function Products() {
       {data && (
         <fieldset
           disabled={busy}
+
           className="space-y-5"
         >
           <label>
@@ -461,8 +479,7 @@ export default function Products() {
               value={id}
 
               onChange={e => {
-                const key =
-                  e.target.value;
+                const key = e.target.value;
 
                 select(key);
 
@@ -482,6 +499,7 @@ export default function Products() {
               {data.items.map(x => (
                 <option
                   key={x.id}
+
                   value={x.id}
                 >
                   {x.name}
@@ -490,8 +508,7 @@ export default function Products() {
 
                   {" "}
 
-                  {x.published &&
-                  x.active
+                  {x.published && x.active
                     ? ""
                     : "· Hidden"}
                 </option>
@@ -499,227 +516,233 @@ export default function Products() {
             </select>
           </label>
 
-          {p.currency !== "ZAR" ? (
-            <p>
-              Only ZAR products can be
-              edited here.
-            </p>
-          ) : (
-            <form
-              key={id}
+          {p.currency !== "ZAR"
+            ? (
+                <p>
+                  Only ZAR products can be
+                  edited here.
+                </p>
+              )
 
-              onSubmit={save}
+            : (
+                <form
+                  key={id}
 
-              className="glass-panel space-y-5 p-5"
-            >
-              <label>
-                Permanent product ID,
-                for example salesai
+                  onSubmit={save}
 
-                <input
-                  name="id"
+                  className="glass-panel space-y-5 p-5"
+                >
+                  <label>
+                    Permanent product ID,
+                    for example salesai
 
-                  className={input}
+                    <input
+                      name="id"
 
-                  required
+                      className={input}
 
-                  readOnly={!!id}
+                      required
 
-                  defaultValue={id}
+                      readOnly={!!id}
 
-                  pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}"
-                />
-              </label>
+                      defaultValue={id}
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                {(
-                  Object.keys(
-                    labels
-                  ) as (
-                    keyof typeof labels
-                  )[]
-                ).map(k => (
-                  <label key={k}>
-                    {labels[k]}
+                      pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}"
+                    />
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {(
+                      Object.keys(
+                        labels
+                      ) as (
+                        keyof typeof labels
+                      )[]
+                    ).map(k => (
+                      <label key={k}>
+                        {labels[k]}
+
+                        <input
+                          className={input}
+
+                          name={k}
+
+                          defaultValue={p[k]}
+
+                          required={
+                            k !== "category"
+                          }
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  <label>
+                    Description
+                    (required to publish)
+
+                    <textarea
+                      className={input}
+
+                      name="description"
+
+                      rows={4}
+
+                      defaultValue={
+                        p.description
+                      }
+                    />
+                  </label>
+
+                  <label>
+                    Features · one per line
+
+                    <textarea
+                      className={input}
+
+                      name="features"
+
+                      rows={5}
+
+                      defaultValue={
+                        p.features
+                      }
+                    />
+                  </label>
+
+                  <label>
+                    Up to six image URLs ·
+                    first is the cover.
+
+                    {" "}Edit lines to reorder
+                    or remove.
+
+                    <textarea
+                      className={input}
+
+                      rows={4}
+
+                      value={images}
+
+                      onChange={e =>
+                        setImages(
+                          e.target.value
+                        )
+                      }
+                    />
+                  </label>
+
+                  <label>
+                    Upload public artwork only
 
                     <input
                       className={input}
 
-                      name={k}
+                      type="file"
 
-                      defaultValue={p[k]}
+                      accept="image/png,image/jpeg,image/webp"
 
-                      required={
-                        k !== "category"
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
+                      onChange={e => {
+                        const file =
+                          e.target.files?.[0];
 
-              <label>
-                Description
-                (required to publish)
+                        e.target.value = "";
 
-                <textarea
-                  className={input}
-
-                  name="description"
-
-                  rows={4}
-
-                  defaultValue={
-                    p.description
-                  }
-                />
-              </label>
-
-              <label>
-                Features · one per line
-
-                <textarea
-                  className={input}
-
-                  name="features"
-
-                  rows={5}
-
-                  defaultValue={
-                    p.features
-                  }
-                />
-              </label>
-
-              <label>
-                Up to six image URLs ·
-                first is the cover.
-                Edit lines to reorder
-                or remove.
-
-                <textarea
-                  className={input}
-
-                  rows={4}
-
-                  value={images}
-
-                  onChange={e =>
-                    setImages(
-                      e.target.value
-                    )
-                  }
-                />
-              </label>
-
-              <label>
-                Upload public artwork only
-
-                <input
-                  className={input}
-
-                  type="file"
-
-                  accept="image/png,image/jpeg,image/webp"
-
-                  onChange={e => {
-                    const file =
-                      e.target.files?.[0];
-
-                    e.target.value = "";
-
-                    if (!file) return;
-
-                    if (
-                      images
-                        .split("\n")
-                        .filter(s =>
-                          s.trim()
-                        ).length >= 6
-                    ) {
-                      say(
-                        "Six images maximum."
-                      );
-
-                      return;
-                    }
-
-                    void perform(
-                      async user => {
-                        const result =
-                          await request(
-                            user,
-
-                            await jpeg(
-                              file
-                            )
-                          );
+                        if (!file) {
+                          return;
+                        }
 
                         if (
-                          clientAuth()
-                            ?.currentUser ===
-                          user
+                          images
+                            .split("\n")
+                            .filter(
+                              s => s.trim()
+                            ).length >= 6
                         ) {
-                          setImages(
-                            [
-                              images.trim(),
-                              result.url
-                            ]
-                              .filter(Boolean)
-                              .join("\n")
+                          say(
+                            "Six images maximum."
                           );
+
+                          return;
                         }
-                      }
-                    );
-                  }}
-                />
-              </label>
 
-              <p>
-                Uploads go to storage
-                immediately. Removing
-                a link leaves the stored
-                image intact.
-              </p>
+                        void perform(
+                          async user => {
+                            const result =
+                              await request(
+                                user,
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                {(
-                  Object.keys(
-                    switches
-                  ) as (
-                    keyof typeof switches
-                  )[]
-                ).map(k => (
-                  <label key={k}>
-                    <input
-                      type="checkbox"
+                                await jpeg(file)
+                              );
 
-                      name={k}
+                            if (
+                              clientAuth()
+                                ?.currentUser ===
+                              user
+                            ) {
+                              setImages(
+                                [
+                                  images.trim(),
 
-                      defaultChecked={
-                        p[k]
-                      }
+                                  result.url
+                                ]
+                                  .filter(Boolean)
+                                  .join("\n")
+                              );
+                            }
+                          }
+                        );
+                      }}
                     />
-
-                    {" "}
-
-                    {switches[k]}
                   </label>
-                ))}
-              </div>
 
-              <p>
-                Published and Available
-                must both be selected.
+                  <p>
+                    Uploads go to storage
+                    immediately.
 
-                Coming soon hides
-                purchases and demos.
-              </p>
+                    {" "}Removing a link leaves
+                    the stored image intact.
+                  </p>
 
-              <button className="rounded-xl bg-cyan-200 px-5 py-3 font-bold text-slate-950">
-                {t("save")}
-              </button>
-            </form>
-          )}
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {(
+                      Object.keys(
+                        switches
+                      ) as (
+                        keyof typeof switches
+                      )[]
+                    ).map(k => (
+                      <label key={k}>
+                        <input
+                          type="checkbox"
+
+                          name={k}
+
+                          defaultChecked={
+                            p[k]
+                          }
+                        />
+
+                        {" "}
+
+                        {switches[k]}
+                      </label>
+                    ))}
+                  </div>
+
+                  <p>
+                    Published and Available
+                    must both be selected.
+
+                    {" "}Coming soon hides
+                    purchases and demos.
+                  </p>
+
+                  <button className="rounded-xl bg-cyan-200 px-5 py-3 font-bold text-slate-950">
+                    {t("save")}
+                  </button>
+                </form>
+              )}
         </fieldset>
       )}
     </section>
