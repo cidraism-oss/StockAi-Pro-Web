@@ -28,6 +28,130 @@ type Result = {
 const button =
   "rounded border border-cyan-400 px-4 py-2 disabled:opacity-50";
 
+function Verification({
+  user,
+  id,
+  revision
+}: {
+  user: User;
+  id: string;
+  revision: number;
+}) {
+  const [busy, lock] =
+    useState(false);
+
+  const [message, say] =
+    useState("");
+
+  async function check(
+    action: "queue" | "status"
+  ) {
+    if (busy) {
+      return;
+    }
+
+    lock(true);
+
+    try {
+      const res = await fetch(
+        "/api/admin/internal-check",
+
+        {
+          method: "POST",
+
+          cache: "no-store",
+
+          headers: {
+            Authorization:
+              "Bearer " +
+              await user.getIdToken(),
+
+            "Content-Type":
+              "application/json"
+          },
+
+          body: JSON.stringify({
+            id,
+
+            revision,
+
+            action
+          })
+        }
+      );
+
+      const data = await res.json();
+
+      say(
+        res.ok
+
+          ? "Revision " +
+
+            revision +
+
+            " · " +
+
+            data.state +
+
+            " · Attempt " +
+
+            data.attempt +
+
+            " " +
+
+            (data.detail || "")
+
+          : data.error ||
+
+            "Verification unavailable."
+      );
+
+    } catch {
+      say(
+        "Request could not be confirmed. Refresh status."
+      );
+
+    } finally {
+      lock(false);
+    }
+  }
+
+  return (
+    <fieldset
+      disabled={busy}
+
+      className="space-y-3"
+    >
+      <button
+        className={button}
+
+        onClick={() => check("queue")}
+      >
+        Verify or retry failed check
+      </button>
+
+      <button
+        className={button}
+
+        onClick={() => check("status")}
+      >
+        Refresh status
+      </button>
+
+      <p role="status">
+        {busy
+          ? "Contacting verification queue…"
+          : message}
+      </p>
+
+      <p>
+        Queued checks need the dedicated worker.
+        Verification does not publish a product.
+      </p>
+    </fieldset>
+  );
+}
+
 function Generate({
   user
 }: {
@@ -199,12 +323,20 @@ function Generate({
                   <>
                     <p>
                       {data.files.length}
+
                       {" "}source files inspected.
 
-                      {" "}Compilation and
-                      publication are separate
-                      steps.
+                      {" "}Compilation and publication
+                      are separate steps.
                     </p>
+
+                    <Verification
+                      user={user}
+
+                      id={id}
+
+                      revision={data.revision}
+                    />
 
                     {data.files.map(
                       ([path, source]) => (
@@ -305,6 +437,7 @@ export default function Template({
       {user && (
         <Generate
           key={user.uid}
+
           user={user}
         />
       )}
