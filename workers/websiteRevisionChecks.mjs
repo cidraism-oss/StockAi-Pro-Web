@@ -1,14 +1,14 @@
 import {
-  randomUUID
-} from "node:crypto";
+  repairTarget,
+  repairSource,
+  saveRepair
+} from "./websiteRevisionRepair.mjs";
 
-import {
-  execFileSync
-} from "node:child_process";
+import { randomUUID } from "node:crypto";
 
-import {
-  pathToFileURL
-} from "node:url";
+import { execFileSync } from "node:child_process";
+
+import { pathToFileURL } from "node:url";
 
 import {
   access,
@@ -26,62 +26,43 @@ const {
 
 const {
   database
-} = await import(
-  "../src/lib/store.ts"
-);
+} = await import("../src/lib/store.ts");
 
 const {
   isolatedCheck
-} = await import(
-  "./isolatedChecks.ts"
-);
+} = await import("./isolatedChecks.ts");
 
 const {
   inspectSources,
   shield
-} = await import(
-  "../src/lib/sourceInspection.ts"
-);
+} = await import("../src/lib/sourceInspection.ts");
 
 const {
   inspect
-} = await import(
-  "../src/lib/buildGuard.ts"
-);
+} = await import("../src/lib/buildGuard.ts");
 
 const {
   safeId
-} = await import(
-  "../src/lib/projectFinance.ts"
-);
+} = await import("../src/lib/projectFinance.ts");
 
 const {
   validId
-} = await import(
-  "../src/lib/engineQueue.ts"
-);
+} = await import("../src/lib/engineQueue.ts");
 
 const {
   mounted
-} = await import(
-  "../src/lib/voiceWorker.ts"
-);
+} = await import("../src/lib/voiceWorker.ts");
 
 const {
   widget,
   widgetPath
-} = await import(
-  "../src/lib/voiceWidget.ts"
-);
+} = await import("../src/lib/voiceWidget.ts");
 
 /* ==========================================
-   RECONSTRUCT AND VERIFY WEBSITE CANDIDATE
+   RECONSTRUCT WEBSITE CANDIDATE
    ========================================== */
 
-export function unpackCandidate(
-  c,
-  chunks
-) {
+export function unpackCandidate(c, chunks) {
   if (
     !Number.isSafeInteger(c.bytes) ||
 
@@ -89,9 +70,7 @@ export function unpackCandidate(
 
     c.bytes > shield.totalBytes ||
 
-    c.count !== Math.ceil(
-      c.bytes / 400000
-    ) ||
+    c.count !== Math.ceil(c.bytes / 400000) ||
 
     chunks.length !== c.count ||
 
@@ -101,52 +80,36 @@ export function unpackCandidate(
 
     c.manifest.length > shield.count ||
 
-    !/^source-v1-[a-f0-9]{64}$/.test(
-      c.base
-    )
+    !/^source-v1-[a-f0-9]{64}$/.test(c.base)
   ) {
-    throw Error(
-      "Invalid manifest"
-    );
+    throw Error("Invalid manifest");
   }
 
-  /* RECONSTRUCT STORED SOURCE DATA */
-
   const data = Buffer.concat(
-    chunks.map(
-      (chunk, i) => {
-        const bytes =
-          chunk.get("data");
+    chunks.map((chunk, i) => {
+      const bytes = chunk.get("data");
 
-        if (
-          !Buffer.isBuffer(bytes) ||
+      if (
+        !Buffer.isBuffer(bytes) ||
 
-          bytes.length !== Math.min(
-            400000,
+        bytes.length !== Math.min(
+          400000,
 
-            c.bytes - i * 400000
-          )
-        ) {
-          throw Error(
-            "Invalid chunk"
-          );
-        }
-
-        return bytes;
+          c.bytes - i * 400000
+        )
+      ) {
+        throw Error("Invalid chunk");
       }
-    )
+
+      return bytes;
+    })
   );
 
   const files = new Map();
 
   let offset = 0;
 
-  /* RECONSTRUCT INDIVIDUAL WEBSITE FILES */
-
-  for (const {
-    path,
-    size
-  } of c.manifest) {
+  for (const { path, size } of c.manifest) {
     if (
       typeof path !== "string" ||
 
@@ -160,9 +123,7 @@ export function unpackCandidate(
 
       offset + size > data.length
     ) {
-      throw Error(
-        "Invalid file"
-      );
+      throw Error("Invalid file");
     }
 
     const bytes = data.subarray(
@@ -171,28 +132,18 @@ export function unpackCandidate(
       offset + size
     );
 
-    const text =
-      bytes.toString("utf8");
+    const text = bytes.toString("utf8");
 
-    if (
-      !Buffer.from(text).equals(bytes)
-    ) {
-      throw Error(
-        "Invalid encoding"
-      );
+    if (!Buffer.from(text).equals(bytes)) {
+      throw Error("Invalid encoding");
     }
 
-    files.set(
-      path,
-      text
-    );
+    files.set(path, text);
 
     offset += size;
   }
 
-  /* ========================================
-     VERIFY SOURCE AND MANDATORY AI FEATURES
-     ======================================== */
+  /* SOURCE AND ASSISTANT INTEGRITY */
 
   if (
     offset !== data.length ||
@@ -208,619 +159,617 @@ export function unpackCandidate(
     files.get(widgetPath) !== widget ||
 
     !mounted(
-      files.get(
-        "src/app/layout.tsx"
-      ) ?? ""
+      files.get("src/app/layout.tsx") ?? ""
     ) ||
 
     inspectSources(files).length
   ) {
-    throw Error(
-      "Candidate failed inspection"
-    );
+    throw Error("Candidate failed inspection");
   }
 
   return files;
 }
 
 /* ==========================================
-   WEBSITE REVISION QUALITY WORKER
+   QUALITY VERIFICATION AND REPAIR WORKER
    ========================================== */
 
 export async function checkNext(
   db,
-
   mode,
-
   image,
-
   signal,
-
-  check = isolatedCheck
+  check = isolatedCheck,
+  provider
 ) {
   signal.throwIfAborted();
 
   if (
-    ![
-      "test",
-      "live"
-    ].includes(mode) ||
+    !["test", "live"].includes(mode) ||
 
     !/^[a-f0-9]{64}$/.test(image)
   ) {
-    throw Error(
-      "Invalid worker configuration"
-    );
+    throw Error("Invalid worker configuration");
   }
 
   const queue = db
-    .collection(
-      "coreWebsiteRevisions"
-    )
-    .where(
-      "mode",
-      "==",
-      mode
-    );
+    .collection("coreWebsiteRevisions")
+    .where("mode", "==", mode);
 
   const token = randomUUID();
 
   /* ========================================
-     TRANSACTIONAL QUALITY CONTROL
+     TRANSACTIONAL WORKFLOW MANAGEMENT
      ======================================== */
 
   async function step(
     claim,
-    outcome
+    outcome,
+    target = null,
+    revised = null
   ) {
-    return db.runTransaction(
-      async tx => {
-        const [
-          flags,
-          platform,
-          guard
-        ] = await tx.getAll(
-          db.doc(
-            "settings/coreEngines"
-          ),
+    return db.runTransaction(async tx => {
+      const [
+        flags,
+        platform,
+        guard
+      ] = await tx.getAll(
+        db.doc("settings/coreEngines"),
 
-          db.doc(
-            "settings/platform"
-          ),
+        db.doc("settings/platform"),
 
-          db.doc(
-            "settings/buildGuard"
-          )
-        );
+        db.doc("settings/buildGuard")
+      );
 
-        /* PLATFORM CONTROL CHECKS */
+      /* PLATFORM OPERATIONAL CONTROLS */
 
-        if (
-          flags.get("core") !== true ||
+      if (
+        flags.get("core") !== true ||
 
-          flags.get("website") !== true ||
+        flags.get("website") !== true ||
 
-          platform.get("maintenance") === true ||
+        platform.get("maintenance") === true ||
 
-          platform.get("demosPaused") === true
-        ) {
-          return {
-            state: "disabled"
-          };
-        }
+        platform.get("demosPaused") === true
+      ) {
+        return {
+          state: "disabled"
+        };
+      }
 
-        /* ====================================
-           FIND AVAILABLE OR INTERRUPTED WORK
-           ==================================== */
+      /* FIND AVAILABLE OR INTERRUPTED WORK */
 
-        const row = claim
+      const row = claim
 
-          ? await tx.get(
-              claim.ref
+        ? await tx.get(claim.ref)
+
+        : (
+            await tx.get(
+              queue
+                .where(
+                  "status",
+                  "==",
+                  "checking"
+                )
+                .where(
+                  "leaseUntil",
+                  "<=",
+                  Date.now()
+                )
+                .orderBy("leaseUntil")
+                .limit(1)
             )
+          ).docs[0]
 
-          : (
-              await tx.get(
-                queue
-                  .where(
-                    "status",
-                    "==",
-                    "checking"
-                  )
-                  .where(
-                    "leaseUntil",
-                    "<=",
-                    Date.now()
-                  )
-                  .orderBy(
-                    "leaseUntil"
-                  )
-                  .limit(1)
-              )
-            ).docs[0]
+          ?? (
+            await tx.get(
+              queue
+                .where(
+                  "status",
+                  "==",
+                  "assembled"
+                )
+                .where(
+                  "updated",
+                  "<=",
+                  Date.now()
+                )
+                .orderBy("updated")
+                .limit(1)
+            )
+          ).docs[0];
 
-            ?? (
-              await tx.get(
-                queue
-                  .where(
-                    "status",
-                    "==",
-                    "assembled"
-                  )
-                  .where(
-                    "updated",
-                    "<=",
-                    Date.now()
-                  )
-                  .orderBy(
-                    "updated"
-                  )
-                  .limit(1)
-              )
-            ).docs[0];
+      const d = row?.data();
 
-        const d = row?.data();
+      if (!d) {
+        return {
+          state: claim ? "lost" : "idle"
+        };
+      }
 
-        if (!d) {
-          return {
-            state: claim
-              ? "lost"
-              : "idle"
-          };
-        }
+      /* VERIFY CURRENT WORKER CLAIM */
 
-        /* VERIFY WORKER OWNERSHIP */
+      if (
+        claim && (
+          d.status !== "checking" ||
 
-        if (
-          claim && (
-            d.status !== "checking" ||
+          d.token !== token ||
 
-            d.token !== token ||
+          d.leaseUntil !== claim.until ||
 
-            d.leaseUntil !== claim.until ||
+          claim.until <= Date.now()
+        )
+      ) {
+        return {
+          state: "lost"
+        };
+      }
 
-            claim.until <= Date.now()
-          )
-        ) {
-          return {
-            state: "lost"
-          };
-        }
+      const { ref, id } = row;
 
-        const {
-          ref,
-          id
-        } = row;
+      /* SAFE WORKER COMPLETION */
 
-        /* SAFE WORKER COMPLETION */
-
-        const finish = (
+      const finish = (
+        status,
+        reason,
+        delay = 0
+      ) => {
+        tx.update(ref, {
           status,
 
           reason,
 
-          delay = 0
-        ) => {
-          tx.update(
-            ref,
-            {
-              status,
+          updated: Date.now() + delay,
 
-              reason,
+          token: null,
 
-              updated:
-                Date.now() + delay,
+          leaseUntil: null
+        });
 
-              token: null,
+        return { state: status };
+      };
 
-              leaseUntil: null
-            }
-          );
+      const {
+        owner,
+        job,
+        project,
+        candidateId,
+        sourceReceipt,
+        candidateDigest
+      } = d;
 
-          return {
-            state: status
-          };
-        };
+      /* PREVENT UNCERTAIN DUPLICATE AI COSTS */
 
-        /* ====================================
-           VALIDATE REVISION IDENTITY
-           ==================================== */
+      if (!claim && d.repairPending) {
+        return finish(
+          "held",
 
-        const {
-          owner,
-
-          job,
-
-          project,
-
-          candidateId,
-
-          sourceReceipt,
-
-          candidateDigest
-        } = d;
-
-        const attempts =
-          d.checkAttempts ?? 0;
-
-        if (
-          !validId(job) ||
-
-          !safeId(owner) ||
-
-          !safeId(project) ||
-
-          !safeId(candidateId) ||
-
-          candidateId !== d.planningRun ||
-
-          d.mode !== mode ||
-
-          d.reviewId !== id ||
-
-          id !== hash(
-            JSON.stringify([
-              mode,
-
-              owner,
-
-              project,
-
-              job,
-
-              sourceReceipt
-            ])
-          ) ||
-
-          !Number.isSafeInteger(attempts) ||
-
-          attempts < 0 ||
-
-          (
-            !claim &&
-            attempts >= 3
-          )
-        ) {
-          return finish(
-            "held",
-
-            "invalid_record_or_check_limit"
-          );
-        }
-
-        /* ====================================
-           RETRIEVE CANDIDATE AND PURCHASE
-           ==================================== */
-
-        const candidate = ref
-          .collection(
-            "candidates"
-          )
-          .doc(candidateId);
-
-        const [
-          snapshot,
-
-          review,
-
-          purchase,
-
-          build
-        ] = await tx.getAll(
-          candidate,
-
-          db.doc(
-            "coreWebsiteReviews/" +
-            id
-          ),
-
-          db.doc(
-            "appBuilderPurchases/" +
-            project
-          ),
-
-          db.doc(
-            "coreBuildJobs/" +
-            job
-          )
+          "repair_outcome_unknown"
         );
+      }
 
-        const c =
-          snapshot.data();
+      const repairs =
+        d.repairAttempts ?? 0;
 
-        const preview = await access(
-          db,
-          tx,
-          job,
-          owner
+      const attempts =
+        d.checkAttempts ?? 0;
+
+      /* ====================================
+         VALIDATE CANDIDATE AND RETRY LIMITS
+         ==================================== */
+
+      if (
+        !validId(job) ||
+
+        !safeId(owner) ||
+
+        !safeId(project) ||
+
+        !safeId(candidateId) ||
+
+        !safeId(d.planningRun) ||
+
+        !Number.isInteger(repairs) ||
+
+        repairs < 0 ||
+
+        repairs > 2 ||
+
+        d.mode !== mode ||
+
+        d.reviewId !== id ||
+
+        id !== hash(
+          JSON.stringify([
+            mode,
+            owner,
+            project,
+            job,
+            sourceReceipt
+          ])
+        ) ||
+
+        !Number.isSafeInteger(attempts) ||
+
+        attempts < 0 ||
+
+        (!claim && attempts >= 3)
+      ) {
+        return finish(
+          "held",
+
+          "invalid_record_or_check_limit"
         );
+      }
 
-        const used =
-          purchase.get(
-            "revisionsUsed"
-          ) ?? 0;
+      /* ====================================
+         RETRIEVE CANDIDATE AND PURCHASE
+         ==================================== */
 
-        const limit =
-          purchase.get(
-            "revisionLimit"
-          ) ?? 4;
+      const candidate = ref
+        .collection("candidates")
+        .doc(candidateId);
 
-        /* ====================================
-           CONFIRM SOURCE AND ENTITLEMENTS
-           ==================================== */
+      const [
+        snapshot,
+        review,
+        purchase,
+        build
+      ] = await tx.getAll(
+        candidate,
 
-        if (
-          !c ||
+        db.doc("coreWebsiteReviews/" + id),
 
-          !preview ||
+        db.doc("appBuilderPurchases/" + project),
 
-          preview.receipt !== sourceReceipt ||
+        db.doc("coreBuildJobs/" + job)
+      );
 
-          preview.mode !== mode ||
+      const c = snapshot.data();
 
-          preview.project !== project ||
+      const preview = await access(
+        db,
+        tx,
+        job,
+        owner
+      );
 
-          c.base !== build.get(
-            "workflow.receipts.generate"
-          ) ||
+      const used =
+        purchase.get("revisionsUsed") ?? 0;
 
-          c.digest !== candidateDigest ||
+      const limit =
+        purchase.get("revisionLimit") ?? 4;
 
-          c.planningRun !== candidateId ||
+      /* VERIFY WEBSITE OWNERSHIP AND VERSION */
 
-          c.sourceReceipt !== sourceReceipt ||
+      if (
+        !c ||
 
-          c.round !== d.round ||
+        !preview ||
 
-          c.notesHash !== d.notesHash ||
+        preview.receipt !== sourceReceipt ||
 
-          c.owner !== owner ||
+        preview.mode !== mode ||
 
-          c.job !== job ||
+        preview.project !== project ||
 
-          c.mode !== mode ||
+        c.base !== build.get(
+          "workflow.receipts.generate"
+        ) ||
 
-          c.project !== project ||
+        c.digest !== candidateDigest ||
 
-          !Number.isSafeInteger(used) ||
+        c.planningRun !== d.planningRun ||
 
-          used < 0 ||
+        (
+          candidateId !== d.planningRun &&
+          c.repairRun !== candidateId
+        ) ||
 
-          used + 1 !== d.round ||
+        c.sourceReceipt !== sourceReceipt ||
 
-          !Number.isSafeInteger(limit) ||
+        c.round !== d.round ||
 
-          limit > 4 ||
+        c.notesHash !== d.notesHash ||
 
-          used >= limit ||
+        c.owner !== owner ||
 
-          (
-            claim && (
-              claim.c.digest !== c.digest ||
+        c.job !== job ||
 
-              claim.c.planningRun !==
-                candidateId ||
+        c.mode !== mode ||
 
-              !snapshot.updateTime.isEqual(
-                claim.version
-              )
+        c.project !== project ||
+
+        !Number.isSafeInteger(used) ||
+
+        used < 0 ||
+
+        used + 1 !== d.round ||
+
+        !Number.isSafeInteger(limit) ||
+
+        limit > 4 ||
+
+        used >= limit ||
+
+        (
+          claim && (
+            claim.c.digest !== c.digest ||
+
+            claim.c.planningRun !==
+              d.planningRun ||
+
+            claim.id !== candidateId ||
+
+            JSON.stringify(
+              claim.changes
+            ) !== JSON.stringify(
+              d.changes
+            ) ||
+
+            !snapshot.updateTime.isEqual(
+              claim.version
             )
           )
-        ) {
-          return finish(
-            "held",
+        )
+      ) {
+        return finish(
+          "held",
 
-            "candidate_context_changed"
-          );
-        }
-
-        /* ====================================
-           RECHECK CURRENT SECURITY POLICIES
-           ==================================== */
-
-        const notes =
-          review.get("notes");
-
-        const rules =
-          guard.get("rules") ?? [];
-
-        if (
-          review.get("state") !==
-            "changes_requested" ||
-
-          review.get("owner") !== owner ||
-
-          review.get("project") !== project ||
-
-          review.get("job") !== job ||
-
-          review.get("mode") !== mode ||
-
-          review.get("receipt") !==
-            sourceReceipt ||
-
-          typeof notes !== "string" ||
-
-          hash(notes) !== d.notesHash ||
-
-          !Array.isArray(rules) ||
-
-          rules.some(
-            r =>
-              typeof r?.phrase !== "string" ||
-
-              !r.phrase.trim() ||
-
-              ![
-                "block",
-                "review"
-              ].includes(r.action)
-          ) ||
-
-          inspect(
-            notes,
-            rules
-          ).action !== "allow" ||
-
-          !Array.isArray(d.changes) ||
-
-          !d.changes.length ||
-
-          d.changes.some(
-            x =>
-              typeof x?.instruction !==
-                "string" ||
-
-              inspect(
-                x.instruction,
-                rules
-              ).action !== "allow"
-          )
-        ) {
-          return finish(
-            "held",
-
-            "review_or_policy_changed"
-          );
-        }
-
-        const now = Date.now();
-
-        /* ====================================
-           CLAIM EXCLUSIVE TESTING RIGHTS
-           ==================================== */
-
-        if (!claim) {
-          const until =
-            now + 480000;
-
-          tx.update(
-            ref,
-            {
-              status: "checking",
-
-              token,
-
-              leaseUntil: until,
-
-              updated: now,
-
-              checkAttempts:
-                attempts + 1,
-
-              reason: null
-            }
-          );
-
-          return {
-            state: "checking",
-
-            ref,
-
-            candidate,
-
-            c,
-
-            until,
-
-            version:
-              snapshot.updateTime
-          };
-        }
-
-        /* DISCARD EXPIRED RESULTS */
-
-        if (now >= claim.until) {
-          return {
-            state: "lost"
-          };
-        }
-
-        /* ====================================
-           RECORD QUALITY TEST HISTORY
-           ==================================== */
-
-        tx.create(
-          ref.collection(
-            "qualityRuns"
-          ).doc(token),
-
-          {
-            candidateId,
-
-            digest: c.digest,
-
-            base: c.base,
-
-            image,
-
-            mode,
-
-            outcome,
-
-            checkedAt: now,
-
-            attempt: attempts
-          }
+          "candidate_context_changed"
         );
+      }
 
-        /* RECOVER TEMPORARY RUNNER FAILURES */
+      /* ====================================
+         SECURITY AND RESTRICTION CHECKS
+         ==================================== */
 
+      const notes = review.get("notes");
+
+      const rules = guard.get("rules") ?? [];
+
+      if (
+        review.get("state") !==
+          "changes_requested" ||
+
+        review.get("owner") !== owner ||
+
+        review.get("project") !== project ||
+
+        review.get("job") !== job ||
+
+        review.get("mode") !== mode ||
+
+        review.get("receipt") !==
+          sourceReceipt ||
+
+        typeof notes !== "string" ||
+
+        hash(notes) !== d.notesHash ||
+
+        !Array.isArray(rules) ||
+
+        rules.some(
+          r =>
+            typeof r?.phrase !== "string" ||
+
+            !r.phrase.trim() ||
+
+            !["block", "review"].includes(
+              r.action
+            )
+        ) ||
+
+        inspect(notes, rules).action !== "allow" ||
+
+        !Array.isArray(d.changes) ||
+
+        !d.changes.length ||
+
+        d.changes.some(
+          x =>
+            typeof x?.instruction !== "string" ||
+
+            inspect(
+              x.instruction,
+              rules
+            ).action !== "allow"
+        )
+      ) {
+        return finish(
+          "held",
+
+          "review_or_policy_changed"
+        );
+      }
+
+      const now = Date.now();
+
+      /* ====================================
+         CLAIM EXCLUSIVE TESTING RIGHTS
+         ==================================== */
+
+      if (!claim) {
+        const until = now + 480000;
+
+        tx.update(ref, {
+          status: "checking",
+
+          token,
+
+          leaseUntil: until,
+
+          updated: now,
+
+          checkAttempts: attempts + 1,
+
+          reason: null
+        });
+
+        return {
+          state: "checking",
+
+          ref,
+
+          candidate,
+
+          c,
+
+          until,
+
+          id: candidateId,
+
+          changes: d.changes,
+
+          version: snapshot.updateTime
+        };
+      }
+
+      if (now >= claim.until) {
+        return {
+          state: "lost"
+        };
+      }
+
+      /* ====================================
+         RESERVE AUTOMATIC AI REPAIR
+         ==================================== */
+
+      if (outcome === "reserve") {
         if (
-          outcome === "runner_error" &&
-          attempts < 3
+          repairs >= 2 ||
+
+          d.repairPending ||
+
+          claim.until - now < 65000
         ) {
-          return finish(
-            "assembled",
-
-            outcome,
-
-            attempts * 60000
-          );
-        }
-
-        /* HOLD CANDIDATES THAT FAILED CHECKS */
-
-        if (outcome !== "passed") {
           return finish(
             "held",
 
-            outcome
+            "repair_limit_or_timeout"
           );
         }
 
-        /* ====================================
-           APPROVE CANDIDATE FOR NEXT STAGE
-           ==================================== */
+        tx.update(ref, {
+          repairAttempts: repairs + 1,
 
-        tx.update(
-          ref,
-          {
-            status: "quality_passed",
+          repairPending: token,
 
-            qualityRun: token,
+          updated: now
+        });
 
-            checkedDigest: c.digest,
+        return {
+          state: "reserved"
+        };
+      }
 
-            updated: now,
+      /* ====================================
+         RECORD QUALITY AND REPAIR HISTORY
+         ==================================== */
 
-            token: null,
+      tx.create(
+        ref.collection("qualityRuns").doc(token),
 
-            leaseUntil: null,
+        {
+          candidateId,
 
-            reason: null
-          }
+          digest: c.digest,
+
+          base: c.base,
+
+          image,
+
+          mode,
+
+          outcome,
+
+          target,
+
+          checkedAt: now,
+
+          attempt: attempts
+        }
+      );
+
+      /* SAVE SUCCESSFULLY REPAIRED CANDIDATE */
+
+      if (
+        outcome === "repaired" &&
+
+        revised &&
+
+        d.repairPending === token
+      ) {
+        saveRepair(
+          tx,
+
+          claim,
+
+          revised,
+
+          token,
+
+          now
         );
 
         return {
-          state: "quality_passed"
+          state: "assembled"
         };
       }
-    );
+
+      /* TEMPORARY RUNNER FAILURE */
+
+      if (
+        outcome === "runner_error" &&
+        attempts < 3
+      ) {
+        return finish(
+          "assembled",
+
+          outcome,
+
+          attempts * 60000
+        );
+      }
+
+      /* HOLD FAILED CANDIDATES */
+
+      if (outcome !== "passed") {
+        return finish(
+          "held",
+
+          outcome
+        );
+      }
+
+      /* ====================================
+         APPROVE SUCCESSFUL QUALITY RESULT
+         ==================================== */
+
+      tx.update(ref, {
+        status: "quality_passed",
+
+        qualityRun: token,
+
+        checkedDigest: c.digest,
+
+        updated: now,
+
+        token: null,
+
+        leaseUntil: null,
+
+        reason: null
+      });
+
+      return {
+        state: "quality_passed"
+      };
+    });
   }
 
   /* ========================================
-     CLAIM NEXT QUALITY CHECK
+     CLAIM NEXT WEBSITE CANDIDATE
      ======================================== */
 
   const claim = await step();
@@ -848,19 +797,18 @@ export async function checkNext(
     );
   }
 
-  let outcome =
-    "runner_error";
+  let outcome = "runner_error";
+
+  let target = null;
+
+  let revised = null;
 
   try {
-    /* ======================================
-       RETRIEVE WEBSITE SOURCE CHUNKS
-       ====================================== */
+    /* RETRIEVE CANDIDATE SOURCE CHUNKS */
 
     const chunks = await db.getAll(
       ...Array.from(
-        {
-          length: c.count
-        },
+        { length: c.count },
 
         (_, i) =>
           candidate
@@ -874,7 +822,6 @@ export async function checkNext(
     try {
       files = unpackCandidate(
         c,
-
         chunks
       );
     } catch {
@@ -886,7 +833,7 @@ export async function checkNext(
     }
 
     /* ======================================
-       EXECUTE ISOLATED QUALITY CHECKS
+       ISOLATED WEBSITE COMPILATION AND TESTS
        ====================================== */
 
     const ms =
@@ -929,6 +876,59 @@ export async function checkNext(
             ? "passed"
 
             : "check_failed";
+
+      /* ====================================
+         AUTOMATIC AI ERROR REPAIR
+         ==================================== */
+
+      if (
+        outcome === "check_failed" &&
+
+        result.passed === false
+      ) {
+        target = repairTarget(
+          result.errors,
+
+          claim.changes,
+
+          files
+        );
+
+        if (target) {
+          const reserved = await step(
+            claim,
+
+            "reserve"
+          );
+
+          if (reserved.state !== "reserved") {
+            return reserved;
+          }
+
+          outcome =
+            "repair_outcome_unknown";
+
+          signal.throwIfAborted();
+
+          revised = await repairSource(
+            db,
+
+            claim,
+
+            files,
+
+            target,
+
+            token,
+
+            provider
+          );
+
+          outcome = revised
+            ? "repaired"
+            : "repair_rejected";
+        }
+      }
     }
   } catch {
     signal.throwIfAborted();
@@ -939,68 +939,58 @@ export async function checkNext(
   return step(
     claim,
 
-    outcome
+    outcome,
+
+    target,
+
+    revised
   );
 }
 
 /* ==========================================
-   DEDICATED REVISION WORKER SERVICE
+   DEDICATED WORKER SERVICE
    ========================================== */
 
 async function start(
   mode,
-
   image,
-
   signal
 ) {
   if (
-    ![
-      "test",
-      "live"
-    ].includes(mode) ||
+    !["test", "live"].includes(mode) ||
 
-    !/^[a-f0-9]{64}$/.test(
-      image ?? ""
-    ) ||
+    !/^[a-f0-9]{64}$/.test(image ?? "") ||
 
     process.platform !== "linux" ||
 
     !process.getuid?.()
   ) {
-    throw Error(
-      "Invalid runner"
-    );
+    throw Error("Invalid runner");
   }
 
-  /* ========================================
-     VERIFY ROOTLESS PODMAN ENVIRONMENT
-     ======================================== */
+  /* VERIFY ROOTLESS EXECUTION ENVIRONMENT */
 
-  const podman = (
-    ...args
-  ) => execFileSync(
-    "/usr/bin/podman",
+  const podman = (...args) =>
+    execFileSync(
+      "/usr/bin/podman",
 
-    args,
+      args,
 
-    {
-      encoding: "utf8",
+      {
+        encoding: "utf8",
 
-      timeout: 15000,
+        timeout: 15000,
 
-      env: {
-        PATH:
-          "/usr/bin:/bin",
+        env: {
+          PATH: "/usr/bin:/bin",
 
-        HOME:
-          process.env.HOME,
+          HOME: process.env.HOME,
 
-        XDG_RUNTIME_DIR:
-          process.env.XDG_RUNTIME_DIR
+          XDG_RUNTIME_DIR:
+            process.env.XDG_RUNTIME_DIR
+        }
       }
-    }
-  ).trim();
+    ).trim();
 
   if (
     podman(
@@ -1027,12 +1017,10 @@ async function start(
       ""
     ) !== image
   ) {
-    throw Error(
-      "Unverified runner"
-    );
+    throw Error("Unverified runner");
   }
 
-  /* VERIFY TESTING ENVIRONMENT */
+  /* VERIFY TESTING RUNNER */
 
   await preflight(
     image,
@@ -1050,8 +1038,6 @@ async function start(
       signal,
 
       async () => {
-        /* RECHECK RUNNER EVERY 30 MINUTES */
-
         if (
           performance.now() -
             verified >= 1800000
@@ -1083,7 +1069,7 @@ async function start(
 }
 
 /* ==========================================
-   WORKER STARTUP AND GRACEFUL SHUTDOWN
+   STARTUP AND GRACEFUL SHUTDOWN
    ========================================== */
 
 if (
@@ -1093,21 +1079,13 @@ if (
     process.argv[1]
   ).href === import.meta.url
 ) {
-  const stop =
-    new AbortController();
+  const stop = new AbortController();
 
-  const drain = () =>
-    stop.abort();
+  const drain = () => stop.abort();
 
-  process.on(
-    "SIGINT",
-    drain
-  );
+  process.on("SIGINT", drain);
 
-  process.on(
-    "SIGTERM",
-    drain
-  );
+  process.on("SIGTERM", drain);
 
   try {
     await start(
@@ -1126,14 +1104,8 @@ if (
       process.exitCode = 1;
     }
   } finally {
-    process.off(
-      "SIGINT",
-      drain
-    );
+    process.off("SIGINT", drain);
 
-    process.off(
-      "SIGTERM",
-      drain
-    );
+    process.off("SIGTERM", drain);
   }
 }
