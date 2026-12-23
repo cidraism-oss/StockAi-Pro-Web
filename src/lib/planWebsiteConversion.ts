@@ -1,5 +1,9 @@
 import "server-only";
 
+import {
+  registerProductionDatabase
+} from "./productionDatabase";
+
 import type {
   Firestore
 } from "firebase-admin/firestore";
@@ -23,7 +27,7 @@ export async function planWebsiteConversion(
 
   id: string
 ) {
-  /* VERIFY RELEASE IDENTIFIER */
+  /* VERIFY PRODUCTION RELEASE IDENTIFIER */
 
   if (
     !/^[a-f0-9]{64}$/.test(id)
@@ -157,7 +161,7 @@ export async function planWebsiteConversion(
       }
 
       /* ====================================
-         VERIFY ACTIVE CUSTOMER AUTHORITY
+         VERIFY CURRENT CUSTOMER AUTHORITY
          ==================================== */
 
       const active = await access(
@@ -198,13 +202,15 @@ export async function planWebsiteConversion(
         job,
 
         job
+
           .collection("artifacts")
+
           .doc("architecture-v1")
       );
 
       const a = architecture.data();
 
-      /* VERIFY ORIGINAL DESIGN AUTHORITY */
+      /* VERIFY APPROVED ARCHITECTURE */
 
       if (
         !a ||
@@ -235,13 +241,14 @@ export async function planWebsiteConversion(
       }
 
       /* ====================================
-         RETRIEVE APPROVED WEBSITE FILES
+         RETRIEVE APPROVED WEBSITE SOURCE
          ==================================== */
 
       const parts = await tx.getAll(
         ...Array.from(
           {
-            length: s.count
+            length:
+              s.count
           },
 
           (_, i) =>
@@ -270,7 +277,7 @@ export async function planWebsiteConversion(
         process.env
       );
 
-      /* CREATE PRODUCTION PLAN IDENTITY */
+      /* CREATE UNIQUE PRODUCTION PLAN ID */
 
       const fingerprint = hash(
         JSON.stringify([
@@ -283,44 +290,101 @@ export async function planWebsiteConversion(
       );
 
       /* ====================================
-         PREVENT DUPLICATE OR STALE PLANS
+         PROTECT EXISTING CONVERSION PLANS
          ==================================== */
 
-      if (prior.exists) {
-        if (
+      if (
+        prior.exists &&
+
+        (
           prior.get(
             "sourceDigest"
           ) !== s.digest ||
 
           prior.get(
             "architecture"
-          ) !== a.digest
-        ) {
-          return "blocked";
-        }
+          ) !== a.digest ||
 
-        /* NO CHANGES REQUIRED */
+          prior.get("owner") !==
+            s.owner ||
 
-        if (
-          prior.get(
-            "fingerprint"
-          ) === fingerprint
-        ) {
-          return "unchanged";
-        }
+          prior.get("project") !==
+            s.project ||
 
-        /* PROTECT PLANS ALREADY IN PROGRESS */
+          prior.get("receipt") !==
+            s.receipt ||
 
-        if (
+          prior.get("job") !==
+            s.job ||
+
+          prior.get("mode") !==
+            "live" ||
+
+          prior.get("reviewId") !==
+            id ||
+
           prior.get("status") !==
-            "planned"
-        ) {
-          return "blocked";
-        }
+            "planned" ||
+
+          prior.get(
+            "deploymentAuthorised"
+          ) !== false
+        )
+      ) {
+        return "blocked";
       }
 
       /* ====================================
-         SAVE CUSTOMER PRODUCTION PLAN
+         REGISTER LIVE CUSTOMER DATABASE
+         ==================================== */
+
+      const schemaId =
+        await registerProductionDatabase(
+          db,
+
+          tx,
+
+          {
+            owner:
+              s.owner,
+
+            project:
+              s.project,
+
+            reviewId:
+              id,
+
+            mode:
+              s.mode,
+
+            architecture:
+              a.digest,
+
+            plan:
+              result
+          }
+        );
+
+      /* ====================================
+         PREVENT DUPLICATE PROVISIONING
+         ==================================== */
+
+      if (
+        prior.exists &&
+
+        prior.get(
+          "fingerprint"
+        ) === fingerprint &&
+
+        prior.get(
+          "databaseSchemaId"
+        ) === schemaId
+      ) {
+        return "unchanged";
+      }
+
+      /* ====================================
+         STORE CUSTOMER PRODUCTION PLAN
          ==================================== */
 
       tx.set(
@@ -329,7 +393,8 @@ export async function planWebsiteConversion(
         {
           ...result,
 
-          reviewId: id,
+          reviewId:
+            id,
 
           owner:
             s.owner,
@@ -350,6 +415,9 @@ export async function planWebsiteConversion(
             a.digest,
 
           fingerprint,
+
+          databaseSchemaId:
+            schemaId,
 
           status:
             "planned",
