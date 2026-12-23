@@ -1,6 +1,6 @@
 "use client";
 
-import WebsiteUpgrades from "@/components/WebsiteUpgrades";
+import Link from "next/link";
 
 import {
   useEffect,
@@ -16,43 +16,57 @@ import {
   clientAuth
 } from "@/lib/clientAuth";
 
+import WebsiteUpgrades from "@/components/WebsiteUpgrades";
+
 /* ==========================================
    STOCKAI-PRO WEBSITE FEATURE MANAGEMENT
    ========================================== */
 
 type Project = {
   id: string;
-
   title: string;
-
   test: boolean;
 };
 
 type Item = {
   key: string;
-
   label: string;
-
   approved: boolean;
-
   enabled: boolean;
 };
 
 type Settings = {
   version: number;
-
   active: boolean;
-
   items: Item[];
 };
 
+type Publication = {
+  release: string;
+  version: number;
+  enabled: boolean;
+  title: string;
+  productIds: string[];
+};
+
+type Product = {
+  id: string;
+
+  values: {
+    sku: string;
+    name: string;
+    priceMinor: number;
+    currency: string;
+  };
+};
+
 /* ==========================================
-   AUTHENTICATED FEATURE REQUEST
+   AUTHENTICATED CUSTOMER REQUEST
    ========================================== */
 
-async function request(
+async function api(
   user: User,
-
+  path = "",
   body?: object
 ) {
   const token =
@@ -60,7 +74,7 @@ async function request(
 
   if (
     clientAuth()?.currentUser?.uid !==
-      user.uid
+    user.uid
   ) {
     throw Error(
       "Sign in again."
@@ -68,13 +82,10 @@ async function request(
   }
 
   const res = await fetch(
-    body
-      ? "/api/portal/website-features"
-      : "/api/portal",
+    "/api/portal" + path,
 
     {
-      method:
-        body ? "POST" : "GET",
+      method: body ? "POST" : "GET",
 
       cache: "no-store",
 
@@ -86,45 +97,62 @@ async function request(
           "application/json"
       },
 
-      body:
-        body
-          ? JSON.stringify(body)
-          : undefined
+      body: body
+        ? JSON.stringify(body)
+        : undefined
     }
   );
 
-  const data =
-    await res.json();
+  const data = await res.json();
 
   if (!res.ok) {
     throw Error(
       data.message ||
-      "Could not load your projects."
+      "Request failed."
     );
   }
 
   return data;
 }
 
+const button = `
+  rounded-lg
+  bg-cyan-200
+  px-4
+  py-2
+  font-semibold
+  text-slate-950
+  disabled:opacity-50
+`;
+
+const input = `
+  w-full
+  rounded-lg
+  border
+  border-slate-600
+  bg-slate-800
+  p-3
+  text-white
+`;
+
 /* ==========================================
    WEBSITE FEATURES DASHBOARD
    ========================================== */
 
 export default function WebsiteFeatures() {
-  const [user, setUser] =
+  const [user, set] =
     useState<User | null>(null);
 
-  const [open, setOpen] =
+  const [open, expand] =
     useState(false);
 
   useEffect(() => {
-    const auth =
-      clientAuth();
+    const auth = clientAuth();
 
     if (auth) {
       return onAuthStateChanged(
         auth,
-        setUser
+        set
       );
     }
   }, []);
@@ -143,9 +171,9 @@ export default function WebsiteFeatures() {
         print:hidden
       "
 
-      onToggle={event =>
-        setOpen(
-          event.currentTarget.open
+      onToggle={e =>
+        expand(
+          e.currentTarget.open
         )
       }
     >
@@ -170,7 +198,7 @@ export default function WebsiteFeatures() {
 }
 
 /* ==========================================
-   CUSTOMER FEATURE CONTROL PANEL
+   CUSTOMER WEBSITE CONTROL PANEL
    ========================================== */
 
 function Panel({
@@ -184,8 +212,23 @@ function Panel({
   const [project, choose] =
     useState("");
 
-  const [data, show] =
+  const [settings, show] =
     useState<Settings>();
+
+  const [pub, save] =
+    useState<Publication>();
+
+  const [products, rows] =
+    useState<Product[]>([]);
+
+  const [next, page] =
+    useState("");
+
+  const [ids, select] =
+    useState<string[]>([]);
+
+  const [title, rename] =
+    useState("");
 
   const [busy, lock] =
     useState(false);
@@ -193,39 +236,42 @@ function Panel({
   const [message, say] =
     useState("");
 
-  /* RETRIEVE CUSTOMER PROJECTS */
+  /* LOAD CUSTOMER PROJECTS */
 
   useEffect(() => {
-    let current = true;
-
-    request(user)
-      .then(result => {
-        if (current) {
-          list(
-            result.projects.filter(
-              (p: Project) => !p.test
-            )
-          );
-        }
-      })
-      .catch(error => {
-        if (current) {
-          say(error.message);
-        }
-      });
-
-    return () => {
-      current = false;
-    };
-
+    api(user)
+      .then(d =>
+        list(
+          d.projects.filter(
+            (p: Project) => !p.test
+          )
+        )
+      )
+      .catch(e =>
+        say(e.message)
+      );
   }, [user]);
 
+  /* APPLY CURRENT PUBLICATION SETTINGS */
+
+  function apply(
+    p: Publication
+  ) {
+    save(p);
+
+    select(p.productIds);
+
+    rename(p.title);
+  }
+
   /* ========================================
-     LOAD OR UPDATE WEBSITE FEATURES
+     FEATURE AND PUBLICATION MANAGEMENT
      ======================================== */
 
-  async function load(
-    id: string,
+  async function run(
+    site: string,
+
+    action = "status",
 
     item?: Item
   ) {
@@ -233,94 +279,212 @@ function Panel({
       return;
     }
 
-    /* REQUEST OWNER CONFIRMATION */
-
     if (
       item &&
-
-      !window.confirm(
+      !confirm(
         (
           item.enabled
             ? "Disable "
             : "Enable "
         ) +
-
         item.label +
-
-        " for this project? Existing records will be retained." +
+        "?" +
 
         (
-          item.key === "shop" &&
-          item.enabled
-
-            ? " The cart preference will also switch off."
-
+          item.key === "shop"
+            ? " Switching off also disables the cart. Switching on restores any published catalogue."
             : ""
-        )
+        ) +
+
+        " Records are retained. Unsaved selections will reset."
       )
     ) {
       return;
     }
 
-    choose(id);
+    if (
+      action === "publish" &&
 
-    say("");
-
-    if (!item) {
-      show(undefined);
+      !confirm(
+        "Publish " +
+        ids.length +
+        " products with live catalogue prices?"
+      )
+    ) {
+      return;
     }
 
-    if (!id) {
+    if (
+      action === "hide" &&
+
+      !confirm(
+        "Hide this public catalogue?"
+      )
+    ) {
       return;
     }
 
     lock(true);
 
+    say("");
+
     try {
-      const result = await request(
-        user,
+      /* PUBLISH OR WITHDRAW CATALOGUE */
 
-        item
+      if (
+        action === "publish" ||
+        action === "hide"
+      ) {
+        apply(
+          await api(
+            user,
 
-          ? {
-              project: id,
+            "/catalogue",
 
-              action: "set",
+            {
+              project: site,
 
-              feature: item.key,
+              action,
 
-              enabled:
-                !item.enabled,
+              title,
+
+              productIds: ids,
+
+              version: pub?.version,
+
+              release: pub?.release
+            }
+          )
+        );
+
+        say(
+          action === "hide"
+            ? "Catalogue hidden."
+            : "Catalogue published."
+        );
+
+        return;
+      }
+
+      /* LOAD WEBSITE FEATURE SETTINGS */
+
+      if (action !== "more") {
+        choose(site);
+
+        show(undefined);
+
+        save(undefined);
+
+        rows([]);
+
+        page("");
+
+        if (!site) {
+          return;
+        }
+
+        const data: Settings =
+          await api(
+            user,
+
+            "/website-features",
+
+            {
+              project: site,
+
+              action,
+
+              feature: item?.key,
+
+              enabled: !item?.enabled,
 
               version:
-                data?.version
+                settings?.version
             }
+          );
 
-          : {
-              project: id,
+        show(data);
 
-              action: "status"
+        if (item) {
+          say(
+            "Feature settings saved."
+          );
+        }
+
+        /* REQUIRE ACTIVE APPROVED CATALOGUE */
+
+        if (
+          !data.active ||
+
+          !data.items.some(
+            i =>
+              i.key === "shop" &&
+              i.enabled
+          )
+        ) {
+          return;
+        }
+
+        apply(
+          await api(
+            user,
+
+            "/catalogue",
+
+            {
+              project: site,
+
+              action: "load"
             }
-      );
-
-      show(result);
-
-      if (item) {
-        say(
-          item.label +
-          " settings saved."
+          )
         );
       }
 
-    } catch (error) {
-      show(undefined);
+      /* LOAD EXISTING CATALOGUE PRODUCTS */
 
+      const data = await api(
+        user,
+
+        "/production-records",
+
+        {
+          owner: user.uid,
+
+          project: site,
+
+          collection: "catalogue",
+
+          action: "list",
+
+          after:
+            action === "more"
+              ? next
+              : undefined
+        }
+      );
+
+      rows(old =>
+        action === "more"
+          ? [
+              ...old,
+
+              ...data.rows.filter(
+                (r: Product) =>
+                  !old.some(
+                    p => p.id === r.id
+                  )
+              )
+            ]
+          : data.rows
+      );
+
+      page(data.next || "");
+
+    } catch (e) {
       say(
-        error instanceof Error
-
-          ? error.message
-
-          : "Refresh to check your settings."
+        e instanceof Error
+          ? e.message
+          : "Refresh settings."
       );
 
     } finally {
@@ -329,195 +493,662 @@ function Panel({
   }
 
   /* ========================================
-     DISPLAY WEBSITE FEATURE SWITCHES
+     CREATE CUSTOMER CATALOGUE PRODUCT
      ======================================== */
 
+  async function addProduct(
+    form: HTMLFormElement
+  ) {
+    const data = new FormData(form);
+
+    const currency = String(
+      data.get("currency")
+    )
+      .trim()
+      .toUpperCase();
+
+    const price = String(
+      data.get("price")
+    ).trim();
+
+    if (
+      !/^[A-Z]{3}$/.test(currency) ||
+
+      !/^\d+(\.\d+)?$/.test(price)
+    ) {
+      say(
+        "Enter a three-letter currency and a decimal price."
+      );
+
+      return;
+    }
+
+    const fmt = new Intl.NumberFormat(
+      "en-ZA",
+
+      {
+        style: "currency",
+
+        currency
+      }
+    );
+
+    const digits =
+      fmt.resolvedOptions()
+        .maximumFractionDigits ?? 2;
+
+    const [
+      whole,
+      fraction = ""
+    ] = price.split(".");
+
+    const priceMinor = Number(
+      whole +
+      fraction.padEnd(digits, "0")
+    );
+
+    if (
+      fraction.length > digits ||
+
+      !Number.isSafeInteger(priceMinor)
+    ) {
+      say(
+        "Check the amount and decimal places."
+      );
+
+      return;
+    }
+
+    const base = {
+      owner: user.uid,
+
+      project,
+
+      collection: "catalogue"
+    };
+
+    lock(true);
+
+    say("");
+
+    try {
+      /* PREPARE PRODUCT FOR CONFIRMATION */
+
+      const draft = await api(
+        user,
+
+        "/production-records",
+
+        {
+          ...base,
+
+          action: "prepare",
+
+          values: {
+            name: data.get("name"),
+
+            sku: data.get("sku"),
+
+            currency,
+
+            priceMinor
+          }
+        }
+      );
+
+      if (
+        !confirm(
+          "Add " +
+          draft.values.sku +
+          " · " +
+          draft.values.name +
+          " for " +
+          currency +
+          " " +
+          price +
+          "?"
+        )
+      ) {
+        return;
+      }
+
+      /* COMMIT CONFIRMED PRODUCT */
+
+      const saved = await api(
+        user,
+
+        "/production-records",
+
+        {
+          ...base,
+
+          action: "confirm",
+
+          ticket: draft.ticket,
+
+          confirm: true
+        }
+      );
+
+      rows(old => [
+        {
+          id: saved.id,
+
+          values: draft.values
+        },
+
+        ...old
+      ]);
+
+      form.reset();
+
+      say(
+        "Product added. Select it to publish it."
+      );
+
+    } catch (e) {
+      say(
+        e instanceof Error
+          ? e.message
+          : "Refresh before retrying."
+      );
+
+    } finally {
+      lock(false);
+    }
+  }
+
+  /* ========================================
+     FEATURE AVAILABILITY
+     ======================================== */
+
+  const enabled = (
+    key: string
+  ) =>
+    settings?.items.some(
+      i =>
+        i.key === key &&
+        i.enabled
+    );
+
   return (
-    <div
+    <fieldset
+      disabled={busy}
+
       className="
         mt-4
         space-y-4
         rounded-xl
         border
         border-slate-700
-        bg-slate-950/90
+        bg-slate-950
         p-5
+        text-white
       "
     >
-      <p>
-        Choose a registered website.
-        Changing access keeps existing records
-        and does not change billing.
-      </p>
-
-      {/* WEBSITE PROJECT SELECTOR */}
+      {/* WEBSITE PROJECT SELECTION */}
 
       <select
-        className="
-          w-full
-          rounded-lg
-          bg-slate-800
-          p-3
-        "
+        className={input}
 
-        aria-label="Website project"
-
-        disabled={busy}
+        aria-label="Website"
 
         value={project}
 
-        onChange={event =>
-          void load(
-            event.target.value
-          )
+        onChange={e =>
+          run(e.target.value)
         }
       >
         <option value="">
-          Select project
+          Choose website
         </option>
 
         {projects.map(p => (
           <option
             key={p.id}
-
             value={p.id}
           >
-            {p.title} · {p.id}
+            {p.title}
+            {" · "}
+            {p.id}
           </option>
         ))}
       </select>
 
-      {/* MANUAL SETTINGS REFRESH */}
-
       {project && (
         <button
-          disabled={busy}
+          type="button"
 
-          className="
-            text-cyan-200
-            underline
-          "
+          className={button}
 
           onClick={() =>
-            void load(project)
+            run(project)
           }
         >
           Refresh settings
         </button>
       )}
 
-      <p role="status">
-        {busy
-          ? "Working…"
-          : message}
+      <p
+        role="status"
+        className="text-cyan-200"
+      >
+        {busy ? "Working…" : message}
       </p>
 
-      {/* FEATURE MANAGEMENT */}
-
-      {data && (
+      {settings && (
         <>
-          {!data.active && (
-            <p className="text-amber-300">
-              Settings apply when the website
-              is activated.
+          {!settings.active && (
+            <p className="text-amber-200">
+              Settings apply on activation.
             </p>
           )}
 
-          {data.items.map(item => (
+          {/* WEBSITE FEATURE SWITCHES */}
+
+          {settings.items.map(i => (
             <div
-              key={item.key}
+              key={i.key}
 
               className="
                 flex
                 items-center
                 justify-between
-                gap-4
-                border-t
+                gap-3
+                border-b
                 border-slate-700
-                py-3
+                pb-3
               "
             >
               <span>
-                {item.label}
+                {i.label}
               </span>
 
-              {item.approved ? (
+              {i.approved ? (
                 <button
+                  type="button"
+
+                  className={button}
+
                   role="switch"
 
-                  aria-checked={
-                    item.enabled
-                  }
+                  aria-label={i.label}
 
-                  aria-label={
-                    item.label
-                  }
+                  aria-checked={i.enabled}
 
                   disabled={
-                    busy ||
-
-                    (
-                      item.key === "cart" &&
-
-                      !data.items.some(
-                        entry =>
-                          entry.key === "shop" &&
-
-                          entry.enabled
-                      )
-                    )
+                    i.key === "cart" &&
+                    !enabled("shop")
                   }
 
                   onClick={() =>
-                    void load(
+                    run(
                       project,
-
-                      item
-                    )
-                  }
-
-                  className={
-                    "rounded-full px-5 py-2 " +
-
-                    (
-                      item.enabled
-
-                        ? "bg-cyan-300 text-slate-950"
-
-                        : "bg-slate-700 text-white"
+                      "set",
+                      i
                     )
                   }
                 >
-                  {item.enabled
+                  {i.enabled
                     ? "On"
                     : "Off"}
                 </button>
-
               ) : (
-                <span
-                  className="text-slate-400"
-                >
+                <span className="text-slate-400">
                   Not included
                 </span>
               )}
             </div>
           ))}
 
-<WebsiteUpgrades project={project} />
-          
-          <p
-            className="
-              text-sm
-              text-slate-300
-            "
-          >
-            The cart preference records your
-            choice only. It requires the catalogue.
-            Ordering and online payments are not
-            active through this switch.
+          <p className="text-sm text-slate-300">
+            Feature switches do not change
+            billing. The cart requires the
+            catalogue.
           </p>
+
+          {/* CONDITIONAL ECOMMERCE MANAGEMENT */}
+
+          {pub && (
+            <>
+              <nav
+                className="
+                  flex
+                  flex-wrap
+                  gap-5
+                  text-cyan-200
+                  underline
+                "
+              >
+                <Link href="/customer-portal/orders/history">
+                  Order history
+                </Link>
+
+                {enabled("cart") && (
+                  <Link href="/customer-portal/orders">
+                    Record order
+                  </Link>
+                )}
+
+                {pub.enabled && (
+                  <a
+                    href={"/shop/" + pub.release}
+
+                    target="_blank"
+
+                    rel="noreferrer"
+                  >
+                    View public catalogue
+                  </a>
+                )}
+              </nav>
+
+              <h2
+                className="
+                  text-lg
+                  font-bold
+                  text-cyan-200
+                "
+              >
+                Public catalogue
+
+                {" · "}
+
+                {pub.enabled
+                  ? "Published"
+                  : "Hidden"}
+              </h2>
+
+              <p className="text-sm text-slate-300">
+                Select up to 100 products.
+                Published products use their
+                current names and prices.
+
+                {enabled("cart")
+                  ? " Visitors can submit unpaid requests."
+                  : " Visitors can browse only."}
+              </p>
+
+              {/* ADD PRIVATE PRODUCT */}
+
+              <form
+                className="
+                  grid
+                  gap-3
+                  rounded-xl
+                  border
+                  border-slate-700
+                  p-4
+                  sm:grid-cols-2
+                "
+
+                onSubmit={e => {
+                  e.preventDefault();
+
+                  void addProduct(
+                    e.currentTarget
+                  );
+                }}
+              >
+                <label>
+                  Product name
+
+                  <input
+                    className={input}
+
+                    name="name"
+
+                    required
+
+                    maxLength={160}
+                  />
+                </label>
+
+                <label>
+                  SKU
+
+                  <input
+                    className={input}
+
+                    name="sku"
+
+                    required
+
+                    maxLength={64}
+                  />
+                </label>
+
+                <label>
+                  Currency
+
+                  <input
+                    className={input}
+
+                    name="currency"
+
+                    required
+
+                    defaultValue="ZAR"
+
+                    maxLength={3}
+                  />
+                </label>
+
+                <label>
+                  Price
+
+                  <input
+                    className={input}
+
+                    name="price"
+
+                    required
+
+                    inputMode="decimal"
+
+                    placeholder="125.00"
+                  />
+                </label>
+
+                <button
+                  type="submit"
+
+                  className={button}
+                >
+                  Add private product
+                </button>
+              </form>
+
+              {/* PUBLIC CATALOGUE TITLE */}
+
+              <label>
+                Catalogue title
+
+                <input
+                  className={input}
+
+                  value={title}
+
+                  maxLength={160}
+
+                  onChange={e =>
+                    rename(
+                      e.target.value
+                    )
+                  }
+                />
+              </label>
+
+              {/* SELECT PRODUCTS FOR PUBLICATION */}
+
+              {products.map(
+                ({
+                  id,
+                  values: v
+                }) => {
+                  const f =
+                    new Intl.NumberFormat(
+                      "en-ZA",
+
+                      {
+                        style: "currency",
+
+                        currency:
+                          v.currency,
+
+                        currencyDisplay:
+                          "code"
+                      }
+                    );
+
+                  return (
+                    <label
+                      key={id}
+
+                      className="
+                        block
+                        rounded-lg
+                        border
+                        border-slate-700
+                        p-3
+                      "
+                    >
+                      <input
+                        type="checkbox"
+
+                        checked={
+                          ids.includes(id)
+                        }
+
+                        disabled={
+                          ids.length >= 100 &&
+                          !ids.includes(id)
+                        }
+
+                        onChange={e =>
+                          select(
+                            e.target.checked
+                              ? [...ids, id]
+                              : ids.filter(
+                                  x => x !== id
+                                )
+                          )
+                        }
+                      />
+
+                      {" "}
+
+                      {v.sku}
+
+                      {" · "}
+
+                      {v.name}
+
+                      {" · "}
+
+                      {f.format(
+                        v.priceMinor /
+                        10 ** (
+                          f.resolvedOptions()
+                            .maximumFractionDigits ?? 2
+                        )
+                      )}
+                    </label>
+                  );
+                }
+              )}
+
+              {next && (
+                <button
+                  type="button"
+
+                  className={button}
+
+                  onClick={() =>
+                    run(
+                      project,
+                      "more"
+                    )
+                  }
+                >
+                  Load more products
+                </button>
+              )}
+
+              {!products.length && (
+                <p>
+                  No catalogue products loaded.
+                </p>
+              )}
+
+              {/* PUBLICATION CONTROLS */}
+
+              <div
+                className="
+                  flex
+                  flex-wrap
+                  gap-4
+                "
+              >
+                <button
+                  type="button"
+
+                  className={button}
+
+                  onClick={() =>
+                    select([])
+                  }
+                >
+                  Clear all selections
+                </button>
+
+                <button
+                  type="button"
+
+                  className={button}
+
+                  disabled={
+                    !title.trim() ||
+                    !ids.length
+                  }
+
+                  onClick={() =>
+                    run(
+                      project,
+                      "publish"
+                    )
+                  }
+                >
+                  Publish selected ({ids.length})
+                </button>
+
+                {pub.enabled && (
+                  <button
+                    type="button"
+
+                    className={button}
+
+                    onClick={() =>
+                      run(
+                        project,
+                        "hide"
+                      )
+                    }
+                  >
+                    Hide catalogue
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* EXISTING FEATURE UPGRADES */}
+
+          <WebsiteUpgrades
+            project={project}
+          />
         </>
       )}
-    </div>
+    </fieldset>
   );
 }
