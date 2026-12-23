@@ -38,6 +38,8 @@ export default function CustomerLayout({
           print:hidden
         "
       >
+        {/* BUSINESS KNOWLEDGE */}
+
         <Link
           href="/business-profile"
 
@@ -45,6 +47,8 @@ export default function CustomerLayout({
         >
           Business knowledge →
         </Link>
+
+        {/* WEBSITE DEVELOPMENT BRIEF */}
 
         <Link
           href="/interview"
@@ -54,6 +58,8 @@ export default function CustomerLayout({
           Start or resume a brief →
         </Link>
 
+        {/* FINANCE AI */}
+
         <Link
           href="/financeai"
 
@@ -61,6 +67,8 @@ export default function CustomerLayout({
         >
           FinanceAI workspace →
         </Link>
+
+        {/* PROJECT MEMORY */}
 
         <Link
           href="/project-memory"
@@ -70,6 +78,8 @@ export default function CustomerLayout({
           Project memory →
         </Link>
 
+        {/* BUSINESS INTELLIGENCE */}
+
         <Link
           href="/business-profile/intelligence"
 
@@ -78,12 +88,34 @@ export default function CustomerLayout({
           Business intelligence →
         </Link>
 
+        {/* CUSTOMER STAFF ACCESS */}
+
         <Link
           href="/customer-portal/staff"
 
           className="underline"
         >
           Staff access →
+        </Link>
+
+        {/* MANUAL WEBSITE ORDER ENTRY */}
+
+        <Link
+          href="/customer-portal/orders"
+
+          className="underline"
+        >
+          Record order →
+        </Link>
+
+        {/* WEBSITE ORDER HISTORY */}
+
+        <Link
+          href="/customer-portal/orders/history"
+
+          className="underline"
+        >
+          Order history →
         </Link>
       </nav>
 
