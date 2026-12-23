@@ -685,3 +685,59 @@ export async function productionAccess(
     uid
   };
 }
+
+/* ==========================================
+   STOCKAI-PRO OPTIONAL COMMERCE ACCESS
+   ========================================== */
+
+export async function orderAccess(
+  db: Firestore,
+  tx: Transaction,
+  uid: string,
+  owner: string,
+  project: string
+) {
+  /* VERIFY LIVE WEBSITE AND SHOP ACCESS */
+
+  const access = await productionAccess(
+    db,
+    tx,
+    uid,
+    owner,
+    project,
+    "write",
+    "shop"
+  );
+
+  const {
+    root,
+    approved
+  } = access;
+
+  /* READ CURRENT WEBSITE FEATURE SETTINGS */
+
+  const [env, row] = await tx.getAll(
+    root,
+
+    root
+      .collection("_system")
+      .doc("features-v1")
+  );
+
+  const state = featureSettings(
+    row,
+    env.get("schemaId"),
+    approved
+  );
+
+  /* REQUIRE EXPLICIT CART ACTIVATION */
+
+  requireAccess(
+    state.enabled.includes("cart")
+  );
+
+  return access;
+}
+
+
+
