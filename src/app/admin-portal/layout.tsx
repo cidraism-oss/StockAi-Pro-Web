@@ -1,3 +1,5 @@
+import WebsiteUpgrades from "@/components/WebsiteUpgrades";
+
 import ShieldMonitor from "@/components/ShieldMonitor";
 
 import PackageControls from "@/components/PackageControls";
@@ -85,6 +87,10 @@ export default function AdminLayout({
       {/* ADMIN PACKAGE MANAGEMENT */}
 
       <PackageControls admin />
+
+      {/* WEBSITE FEATURE UPGRADE MANAGEMENT */}
+
+      <WebsiteUpgrades />
 
       {/* SELECTED ADMIN PAGE */}
 
