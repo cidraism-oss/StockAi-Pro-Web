@@ -10,9 +10,14 @@ import {
   prepareWebsiteRelease
 } from "@/lib/prepareWebsiteRelease";
 
+import {
+  planWebsiteConversion
+} from "@/lib/planWebsiteConversion";
+
 /* ==========================================
    STOCKAI CORE
    AUTOMATED WEBSITE RELEASE PREPARATION
+   AND PRODUCTION CONVERSION PLANNING
    ========================================== */
 
 export const dynamic =
@@ -21,7 +26,7 @@ export const dynamic =
 export const maxDuration = 60;
 
 /* ==========================================
-   SCHEDULED PRODUCTION RELEASE SERVICE
+   SCHEDULED PRODUCTION PREPARATION SERVICE
    ========================================== */
 
 export async function GET(
@@ -52,7 +57,7 @@ export async function GET(
     const db = database();
 
     /* ======================================
-       RETRIEVE PREVIOUS PROCESSING POSITION
+       RETRIEVE PROCESSING POSITION
        ====================================== */
 
     const cursor = db.doc(
@@ -75,13 +80,17 @@ export async function GET(
 
       .where(
         "state",
+
         "==",
+
         "approved"
       )
 
       .where(
         "mode",
+
         "==",
+
         "live"
       )
 
@@ -89,7 +98,7 @@ export async function GET(
         FieldPath.documentId()
       );
 
-    /* CONTINUE FROM PREVIOUS POSITION */
+    /* CONTINUE PROCESSING PREVIOUS QUEUE */
 
     if (after) {
       query = query.startAfter(
@@ -97,7 +106,7 @@ export async function GET(
       );
     }
 
-    /* PROCESS CONTROLLED RELEASE BATCHES */
+    /* RETRIEVE CONTROLLED PROCESSING BATCH */
 
     const page = await query
 
@@ -106,7 +115,7 @@ export async function GET(
       .get();
 
     /* ======================================
-       RELEASE PROCESSING STATISTICS
+       RELEASE PREPARATION STATISTICS
        ====================================== */
 
     const counts = {
@@ -121,12 +130,24 @@ export async function GET(
       errors: 0
     };
 
+    /* PRODUCTION CONVERSION STATISTICS */
+
+    const conversion = {
+      planned: 0,
+
+      unchanged: 0,
+
+      blocked: 0
+    };
+
     /* ======================================
-       PREPARE INDIVIDUAL WEBSITE RELEASES
+       PROCESS INDIVIDUAL WEBSITE RELEASES
        ====================================== */
 
     for (const row of page.docs) {
       try {
+        /* PREPARE APPROVED WEBSITE SNAPSHOT */
+
         const result =
           await prepareWebsiteRelease(
             db,
@@ -136,11 +157,30 @@ export async function GET(
 
         counts[result]++;
 
+        /* ==================================
+           GENERATE PRODUCTION CONVERSION PLAN
+           ================================== */
+
+        if (
+          result === "prepared" ||
+
+          result === "existing"
+        ) {
+          const state =
+            await planWebsiteConversion(
+              db,
+
+              row.id
+            );
+
+          conversion[state]++;
+        }
+
       } catch {
         counts.errors++;
 
         console.error(
-          "Website release preparation failed",
+          "Website preparation or conversion planning failed",
 
           row.id
         );
@@ -148,7 +188,7 @@ export async function GET(
     }
 
     /* ======================================
-       SAVE NEXT PROCESSING POSITION
+       SAVE PROCESSING POSITION
        ====================================== */
 
     await cursor.set({
@@ -161,10 +201,16 @@ export async function GET(
         Date.now()
     });
 
-    /* RETURN RELEASE PROCESSING RESULTS */
+    /* ======================================
+       RETURN PRODUCTION PREPARATION RESULTS
+       ====================================== */
 
     return Response.json(
-      counts,
+      {
+        ...counts,
+
+        conversion
+      },
 
       {
         status:
