@@ -1,23 +1,25 @@
 "use client";
 
 import {
-  useState
+  useRef,
+  useState,
+  type FormEvent
 } from "react";
+
+import {
+  useParams
+} from "next/navigation";
 
 /* ==========================================
    STOCKAI-PRO
-   PUBLIC PRODUCT CATALOGUE AND CART
+   PUBLIC CATALOGUE AND CUSTOMER CHECKOUT
    ========================================== */
 
 export type Product = {
   id: string;
-
   name: string;
-
   sku: string;
-
   priceMinor: number;
-
   currency: string;
 };
 
@@ -29,7 +31,7 @@ function money(
   amount: number,
   currency: string
 ) {
-  const format = new Intl.NumberFormat(
+  const fmt = new Intl.NumberFormat(
     "en-ZA",
     {
       style: "currency",
@@ -40,17 +42,17 @@ function money(
     }
   );
 
-  const digits =
-    format.resolvedOptions()
-      .maximumFractionDigits ?? 2;
-
-  return format.format(
-    amount / 10 ** digits
+  return fmt.format(
+    amount /
+    10 ** (
+      fmt.resolvedOptions()
+        .maximumFractionDigits ?? 2
+    )
   );
 }
 
 /* ==========================================
-   PRODUCT CATALOGUE
+   PUBLIC CATALOGUE
    ========================================== */
 
 export default function Catalogue({
@@ -66,39 +68,44 @@ export default function Catalogue({
 
   cartEnabled: boolean;
 }) {
+  const {
+    release
+  } = useParams<{
+    release: string;
+  }>();
+
   /* ========================================
-     PRODUCT SEARCH
+     CUSTOMER INTERFACE STATE
      ======================================== */
 
   const [search, setSearch] =
     useState("");
-
-  /* ========================================
-     CUSTOMER SHOPPING CART
-     ======================================== */
 
   const [cart, setCart] =
     useState(
       new Map<string, number>()
     );
 
-  const query = search
-    .trim()
-    .toLowerCase();
+  const [busy, lock] =
+    useState(false);
 
-  const visible = products.filter(
-    p =>
-      (
-        p.name +
-        " " +
-        p.sku
-      )
-        .toLowerCase()
-        .includes(query)
-  );
+  const [message, say] =
+    useState("");
+
+  const [receipt, show] =
+    useState("");
+
+  const [retry, setRetry] =
+    useState(false);
+
+  const sending =
+    useRef(false);
+
+  const pending =
+    useRef("");
 
   /* ========================================
-     CART ITEMS
+     SHOPPING CART CALCULATIONS
      ======================================== */
 
   const lines = products.filter(
@@ -108,13 +115,9 @@ export default function Catalogue({
   const currency =
     lines[0]?.currency;
 
-  /* ========================================
-     CALCULATE CART SUBTOTAL
-     ======================================== */
-
   const total = lines.reduce(
-    (sum, p) =>
-      sum +
+    (n, p) =>
+      n +
       p.priceMinor *
       cart.get(p.id)!,
 
@@ -122,41 +125,196 @@ export default function Catalogue({
   );
 
   /* ========================================
-     UPDATE PRODUCT QUANTITIES
+     PRODUCT SEARCH
+     ======================================== */
+
+  const visible = products.filter(
+    p =>
+      (
+        p.name +
+        " " +
+        p.sku
+      )
+        .toLowerCase()
+        .includes(
+          search
+            .trim()
+            .toLowerCase()
+        )
+  );
+
+  /* ========================================
+     UPDATE CART QUANTITIES
      ======================================== */
 
   function change(
     p: Product,
 
-    quantity: number
+    qty: number
   ) {
     if (
       !cartEnabled ||
 
-      quantity < 0 ||
+      pending.current ||
 
-      quantity > 9999
+      qty < 0 ||
+
+      qty > 9999
     ) {
       return;
     }
 
     const next = new Map(cart);
 
-    if (!quantity) {
-      next.delete(p.id);
-
-    } else {
+    if (qty) {
       next.set(
         p.id,
-        quantity
+        qty
       );
+
+    } else {
+      next.delete(p.id);
     }
 
     setCart(next);
+
+    say("");
+
+    show("");
   }
 
   /* ========================================
-     REUSABLE BUTTON STYLE
+     CUSTOMER ORDER SUBMISSION
+     ======================================== */
+
+  async function submit(
+    e: FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault();
+
+    if (
+      sending.current ||
+
+      !cartEnabled ||
+
+      !lines.length
+    ) {
+      return;
+    }
+
+    const form = new FormData(
+      e.currentTarget
+    );
+
+    /* PRESERVE ORIGINAL REQUEST FOR RETRIES */
+
+    if (!pending.current) {
+      pending.current = JSON.stringify({
+        release,
+
+        ticket:
+          crypto.randomUUID(),
+
+        confirm: true,
+
+        name: String(
+          form.get("name")
+        ).trim(),
+
+        email: String(
+          form.get("email")
+        ).trim(),
+
+        items: lines.map(p => ({
+          ...p,
+
+          quantity:
+            cart.get(p.id)
+        }))
+      });
+    }
+
+    sending.current = true;
+
+    lock(true);
+
+    say("");
+
+    try {
+      const res = await fetch(
+        "/api/shop/orders",
+
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type":
+              "application/json"
+          },
+
+          body: pending.current
+        }
+      );
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        if (
+          !retry &&
+
+          res.status >= 400 &&
+
+          res.status < 500
+        ) {
+          pending.current = "";
+        }
+
+        throw Error(
+          data.message ||
+          "Order could not be confirmed."
+        );
+      }
+
+      /* VERIFY ORDER REFERENCE */
+
+      if (
+        !/^[a-f0-9]{64}$/.test(data.id)
+      ) {
+        throw Error(
+          "Missing order reference."
+        );
+      }
+
+      /* SUCCESSFUL ORDER */
+
+      pending.current = "";
+
+      setRetry(false);
+
+      show(data.id);
+
+      setCart(new Map());
+
+    } catch (error) {
+      setRetry(
+        !!pending.current
+      );
+
+      say(
+        error instanceof Error
+          ? error.message
+          : "Unable to confirm order."
+      );
+
+    } finally {
+      sending.current = false;
+
+      lock(false);
+    }
+  }
+
+  /* ========================================
+     REUSABLE INTERFACE STYLES
      ======================================== */
 
   const button = `
@@ -170,6 +328,18 @@ export default function Catalogue({
     hover:bg-cyan-100
     disabled:cursor-not-allowed
     disabled:opacity-50
+  `;
+
+  const input = `
+    w-full
+    rounded-lg
+    border
+    border-slate-600
+    bg-slate-900
+    p-3
+    text-white
+    placeholder:text-slate-400
+    focus:border-cyan-300
   `;
 
   return (
@@ -204,17 +374,7 @@ export default function Catalogue({
 
         placeholder="Search by product or SKU"
 
-        className="
-          w-full
-          rounded-lg
-          border
-          border-slate-600
-          bg-slate-900
-          p-3
-          text-white
-          placeholder:text-slate-400
-          focus:border-cyan-300
-        "
+        className={input}
 
         value={search}
 
@@ -224,6 +384,37 @@ export default function Catalogue({
           )
         }
       />
+
+      {/* ORDER CONFIRMATION */}
+
+      {receipt && (
+        <p
+          role="status"
+
+          className="
+            break-all
+            rounded-xl
+            border
+            border-emerald-700
+            bg-emerald-950
+            p-5
+            text-emerald-200
+          "
+        >
+          Order request received.
+          No payment taken.
+
+          <br />
+
+          Save your reference
+
+          <br />
+
+          <strong>
+            {receipt}
+          </strong>
+        </p>
+      )}
 
       {/* ====================================
           OPTIONAL SHOPPING CART
@@ -258,143 +449,157 @@ export default function Catalogue({
 
           {/* CART PRODUCT ROWS */}
 
-          {lines.map(p => {
-            const qty =
-              cart.get(p.id)!;
+          <fieldset
+            disabled={busy || retry}
 
-            return (
-              <div
-                key={p.id}
+            className="space-y-3"
+          >
+            {lines.map(p => {
+              const qty =
+                cart.get(p.id)!;
 
-                className="
-                  flex
-                  flex-wrap
-                  items-center
-                  gap-3
-                  border-b
-                  border-slate-700
-                  pb-3
-                "
-              >
-                <span
-                  className="
-                    flex-1
-                    break-words
-                  "
-                >
-                  {p.name}
-                  {" · "}
-                  {p.sku}
-                </span>
-
-                {/* REDUCE QUANTITY */}
-
-                <button
-                  type="button"
-
-                  className={button}
-
-                  aria-label={
-                    "Decrease " +
-                    p.sku
-                  }
-
-                  disabled={
-                    qty === 1
-                  }
-
-                  onClick={() =>
-                    change(
-                      p,
-                      qty - 1
-                    )
-                  }
-                >
-                  −
-                </button>
-
-                {/* CURRENT QUANTITY */}
-
-                <span
-                  className="
-                    min-w-8
-                    text-center
-                    font-semibold
-                  "
-                >
-                  {qty}
-                </span>
-
-                {/* INCREASE QUANTITY */}
-
-                <button
-                  type="button"
-
-                  className={button}
-
-                  aria-label={
-                    "Increase " +
-                    p.sku
-                  }
-
-                  disabled={
-                    qty >= 9999 ||
-
-                    !Number.isSafeInteger(
-                      total +
-                      p.priceMinor
-                    )
-                  }
-
-                  onClick={() =>
-                    change(
-                      p,
-                      qty + 1
-                    )
-                  }
-                >
-                  +
-                </button>
-
-                {/* PRODUCT LINE TOTAL */}
-
-                <span
-                  className="
-                    font-semibold
-                    text-emerald-300
-                  "
-                >
-                  {money(
-                    p.priceMinor * qty,
-
-                    p.currency
-                  )}
-                </span>
-
-                {/* REMOVE PRODUCT */}
-
-                <button
-                  type="button"
+              return (
+                <div
+                  key={p.id}
 
                   className="
-                    text-cyan-200
-                    underline
+                    flex
+                    flex-wrap
+                    items-center
+                    gap-3
+                    border-b
+                    border-slate-700
+                    pb-3
                   "
-
-                  onClick={() =>
-                    change(p, 0)
-                  }
                 >
-                  Remove
-                </button>
-              </div>
-            );
-          })}
+                  <span
+                    className="
+                      flex-1
+                      break-words
+                    "
+                  >
+                    {p.name}
+                    {" · "}
+                    {p.sku}
+                  </span>
 
-          {/* CART SUBTOTAL */}
+                  {/* REDUCE QUANTITY */}
 
-          {lines.length > 0 && (
-            <>
+                  <button
+                    type="button"
+
+                    className={button}
+
+                    aria-label={
+                      "Decrease " +
+                      p.sku
+                    }
+
+                    disabled={
+                      qty === 1
+                    }
+
+                    onClick={() =>
+                      change(
+                        p,
+                        qty - 1
+                      )
+                    }
+                  >
+                    −
+                  </button>
+
+                  {/* CURRENT QUANTITY */}
+
+                  <span
+                    className="
+                      min-w-8
+                      text-center
+                      font-semibold
+                    "
+                  >
+                    {qty}
+                  </span>
+
+                  {/* INCREASE QUANTITY */}
+
+                  <button
+                    type="button"
+
+                    className={button}
+
+                    aria-label={
+                      "Increase " +
+                      p.sku
+                    }
+
+                    disabled={
+                      qty >= 9999 ||
+
+                      !Number.isSafeInteger(
+                        total +
+                        p.priceMinor
+                      )
+                    }
+
+                    onClick={() =>
+                      change(
+                        p,
+                        qty + 1
+                      )
+                    }
+                  >
+                    +
+                  </button>
+
+                  {/* PRODUCT TOTAL */}
+
+                  <span
+                    className="
+                      font-semibold
+                      text-emerald-300
+                    "
+                  >
+                    {money(
+                      p.priceMinor * qty,
+
+                      p.currency
+                    )}
+                  </span>
+
+                  {/* REMOVE PRODUCT */}
+
+                  <button
+                    type="button"
+
+                    className="
+                      text-cyan-200
+                      underline
+                    "
+
+                    onClick={() =>
+                      change(p, 0)
+                    }
+                  >
+                    Remove
+                  </button>
+                </div>
+              );
+            })}
+          </fieldset>
+
+          {/* ==================================
+              CUSTOMER CHECKOUT
+              ================================== */}
+
+          {!!lines.length && (
+            <form
+              className="space-y-4"
+
+              onSubmit={submit}
+            >
+              {/* ORDER SUBTOTAL */}
+
               <p
                 aria-live="polite"
 
@@ -423,23 +628,144 @@ export default function Catalogue({
                 Up to 25 different products.
               </p>
 
+              <h2
+                className="
+                  border-t
+                  border-slate-700
+                  pt-5
+                  text-xl
+                  font-semibold
+                  text-cyan-200
+                "
+              >
+                Checkout
+              </h2>
+
+              {/* CUSTOMER DETAILS */}
+
+              <fieldset
+                disabled={busy || retry}
+
+                className="
+                  grid
+                  gap-4
+                  sm:grid-cols-2
+                "
+              >
+                <label
+                  className="
+                    flex
+                    flex-col
+                    gap-2
+                  "
+                >
+                  Full name
+
+                  <input
+                    className={input}
+
+                    name="name"
+
+                    autoComplete="name"
+
+                    required
+
+                    maxLength={100}
+                  />
+                </label>
+
+                <label
+                  className="
+                    flex
+                    flex-col
+                    gap-2
+                  "
+                >
+                  Email
+
+                  <input
+                    className={input}
+
+                    name="email"
+
+                    autoComplete="email"
+
+                    type="email"
+
+                    required
+
+                    maxLength={254}
+                  />
+                </label>
+              </fieldset>
+
               <p
                 className="
                   text-sm
                   text-slate-300
                 "
               >
-                Checkout is unavailable.
-                Refreshing this page clears
-                the cart.
+                The seller can contact you
+                by email to confirm availability
+                and delivery. No payment is taken.
               </p>
-            </>
+
+              {/* ERROR NOTIFICATIONS */}
+
+              {message && (
+                <p
+                  role="alert"
+
+                  className="
+                    rounded-lg
+                    border
+                    border-amber-800
+                    bg-amber-950
+                    p-3
+                    text-amber-200
+                  "
+                >
+                  {message}
+                </p>
+              )}
+
+              {/* RETRY NOTIFICATION */}
+
+              {retry && (
+                <p
+                  className="
+                    text-sm
+                    text-slate-300
+                  "
+                >
+                  Keep this page open and
+                  retry the same request to
+                  avoid a duplicate.
+                </p>
+              )}
+
+              {/* CONFIRM ORDER */}
+
+              <button
+                type="submit"
+
+                disabled={busy}
+
+                className={button}
+              >
+                {busy
+                  ? "Submitting…"
+                  : retry
+                    ? "Retry same request"
+                    : "Confirm order request"}
+              </button>
+            </form>
           )}
         </section>
       )}
 
       {/* ====================================
-          EMPTY PRODUCT SEARCH RESULTS
+          EMPTY SEARCH RESULTS
           ==================================== */}
 
       {!visible.length && (
@@ -451,7 +777,7 @@ export default function Catalogue({
       )}
 
       {/* ====================================
-          RESPONSIVE PRODUCT GRID
+          RESPONSIVE PRODUCT CATALOGUE
           ==================================== */}
 
       <div
@@ -516,7 +842,7 @@ export default function Catalogue({
               )}
             </p>
 
-            {/* CONDITIONAL ADD TO CART */}
+            {/* OPTIONAL ADD TO CART */}
 
             {cartEnabled && (
               <button
@@ -525,13 +851,16 @@ export default function Catalogue({
                 className={button}
 
                 disabled={
+                  busy ||
+
+                  retry ||
+
                   cart.has(p.id) ||
 
                   lines.length >= 25 ||
 
                   (
                     !!currency &&
-
                     currency !== p.currency
                   ) ||
 
