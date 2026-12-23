@@ -38,7 +38,6 @@ export default function CustomerLayout({
       >
         <Link
           href="/business-profile"
-
           className="underline"
         >
           Business knowledge →
@@ -46,7 +45,6 @@ export default function CustomerLayout({
 
         <Link
           href="/interview"
-
           className="underline"
         >
           Start or resume a brief →
@@ -54,7 +52,6 @@ export default function CustomerLayout({
 
         <Link
           href="/financeai"
-
           className="underline"
         >
           FinanceAI workspace →
@@ -62,7 +59,6 @@ export default function CustomerLayout({
 
         <Link
           href="/project-memory"
-
           className="underline"
         >
           Project memory →
@@ -70,10 +66,16 @@ export default function CustomerLayout({
 
         <Link
           href="/business-profile/intelligence"
-
           className="underline"
         >
           Business intelligence →
+        </Link>
+
+        <Link
+          href="/customer-portal/staff"
+          className="underline"
+        >
+          Staff access →
         </Link>
       </nav>
 
