@@ -1,5 +1,7 @@
 "use client";
 
+import WebsiteUpgrades from "@/components/WebsiteUpgrades";
+
 import {
   useEffect,
   useState
@@ -501,6 +503,8 @@ function Panel({
             </div>
           ))}
 
+<WebsiteUpgrades project={project} />
+          
           <p
             className="
               text-sm
