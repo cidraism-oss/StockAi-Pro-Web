@@ -7,6 +7,10 @@ import {
   financialModule
 } from "./databaseSchema";
 
+/* ==========================================
+   STOCKAI-PRO WEBSITE SOURCE PLANNING
+   ========================================== */
+
 type Scope =
   Parameters<typeof databasePlan>[0];
 
@@ -28,6 +32,10 @@ type FileTask = {
 
   dependsOn: string[];
 };
+
+/* ==========================================
+   FINANCIAL DEVELOPMENT INSTRUCTIONS
+   ========================================== */
 
 const tasks: Record<string, string> = {
   ledger:
@@ -58,8 +66,13 @@ const tasks: Record<string, string> = {
     "Calculate on-hand units and movement value by SKU and location"
 };
 
+/* ==========================================
+   GENERATE WEBSITE SOURCE PLAN
+   ========================================== */
+
 export function websiteSourcePlan(
   scope: Scope,
+
   design: WebsiteDesign
 ) {
   if (
@@ -76,6 +89,8 @@ export function websiteSourcePlan(
     );
   }
 
+  /* LOAD APPROVED DATABASE PLAN */
+
   const database = databasePlan(
     scope
   );
@@ -83,6 +98,8 @@ export function websiteSourcePlan(
   const ids = new Set(
     design.moduleIds
   );
+
+  /* VERIFY APPROVED DEVELOPMENT SCOPE */
 
   if (
     ids.size !==
@@ -100,8 +117,15 @@ export function websiteSourcePlan(
     );
   }
 
+  /* ========================================
+     VALIDATE WEBSITE PAGE ROUTES
+     ======================================== */
+
   const pages = design.pages.map(
-    ({ title, path }) => {
+    ({
+      title,
+      path
+    }) => {
       if (
         typeof title !== "string" ||
 
@@ -135,6 +159,7 @@ export function websiteSourcePlan(
 
       return {
         title: title.trim(),
+
         path
       };
     }
@@ -149,6 +174,10 @@ export function websiteSourcePlan(
       "Missing homepage"
     );
   }
+
+  /* ========================================
+     ORDER GENERATED FILE DEPENDENCIES
+     ======================================== */
 
   const files: FileTask[] = [];
 
@@ -183,12 +212,18 @@ export function websiteSourcePlan(
 
     files.push({
       path,
+
       purpose,
+
       dependsOn
     });
 
     return path;
   }
+
+  /* ========================================
+     WEBSITE FOUNDATION
+     ======================================== */
 
   const financial =
     ids.has("ledger");
@@ -223,6 +258,10 @@ export function websiteSourcePlan(
     pkg
   );
 
+  /* ========================================
+     WEBSITE ACCESS MANAGEMENT
+     ======================================== */
+
   const access = add(
     "src/server/access.ts",
 
@@ -236,6 +275,10 @@ export function websiteSourcePlan(
 
     ts
   );
+
+  /* ========================================
+     WEBSITE DATABASE
+     ======================================== */
 
   const data = add(
     "src/server/data.ts",
@@ -252,6 +295,10 @@ export function websiteSourcePlan(
 
     access
   );
+
+  /* ========================================
+     WEBSITE AI ASSISTANT
+     ======================================== */
 
   const brain = add(
     "src/server/assistant.ts",
@@ -279,9 +326,14 @@ export function websiteSourcePlan(
     api
   );
 
+  /* ========================================
+     APPROVED WEBSITE SERVICES
+     ======================================== */
+
   const services =
     new Map<string, string>([
       ["ai", brain],
+
       ["voice", api]
     ]);
 
@@ -300,6 +352,7 @@ export function websiteSourcePlan(
 
     if (
       !ids.has(id) ||
+
       visiting.has(id)
     ) {
       throw Error(
@@ -320,6 +373,16 @@ export function websiteSourcePlan(
         ? "Existing domain status only. No purchasing"
 
         : "Implement " + id;
+
+    /* OPTIONAL ECOMMERCE PREVIEW */
+
+    if (id === "shop") {
+      purpose =
+        "Provide read-only synthetic catalogue examples. " +
+        "No live orders, customer details or payment processing.";
+    }
+
+    /* FINANCIAL MODULE PROTECTION */
 
     if (financialModule(id)) {
       if (!tasks[id]) {
@@ -354,6 +417,10 @@ export function websiteSourcePlan(
 
     return path;
   }
+
+  /* ========================================
+     APPROVED FEATURE ENDPOINTS
+     ======================================== */
 
   const endpoints: string[] = [];
 
@@ -399,15 +466,30 @@ export function websiteSourcePlan(
       )
     ) {
       internal.push(path);
+
     } else {
       endpoints.push(path);
     }
   }
 
+  /* ========================================
+     OPTIONAL ECOMMERCE GENERATION
+     ======================================== */
+
+  const shop = ids.has("shop");
+
   const layout = add(
     "src/app/layout.tsx",
 
-    "Default function returning html with <Assistant /> directly inside body. Import from @/components/Assistant",
+    "Default function returning html with <Assistant /> directly inside body. Import from @/components/Assistant" +
+
+    (
+      shop
+
+        ? ". Include one empty <span data-stockai-catalogue='active' /> in the navigation for production binding. Do not hardcode a store URL, cart or checkout."
+
+        : ". Omit store, cart and checkout controls."
+    ),
 
     css,
 
@@ -415,6 +497,10 @@ export function websiteSourcePlan(
 
     widget
   );
+
+  /* ========================================
+     GENERATE APPROVED WEBSITE PAGES
+     ======================================== */
 
   const routes = pages.map(
     page =>
@@ -448,6 +534,10 @@ export function websiteSourcePlan(
       )
   );
 
+  /* ========================================
+     WEBSITE AUTOMATED TEST PLAN
+     ======================================== */
+
   add(
     "tests/website.test.ts",
 
@@ -469,6 +559,10 @@ export function websiteSourcePlan(
 
     ...internal
   );
+
+  /* ========================================
+     RETURN COMPLETE SOURCE PLAN
+     ======================================== */
 
   return {
     version: 1,
