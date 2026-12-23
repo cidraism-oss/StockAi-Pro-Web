@@ -22,10 +22,6 @@ import {
 
 export class AccessDenied extends Error {}
 
-/* ==========================================
-   CENTRAL ACCESS REQUIREMENT
-   ========================================== */
-
 function requireAccess(
   ok: unknown
 ): asserts ok {
@@ -35,112 +31,77 @@ function requireAccess(
 }
 
 /* ==========================================
-   VALIDATE STAFF PERMISSIONS
+   VALIDATE EMPLOYEE PERMISSIONS
    ========================================== */
 
 export function validGrants(
   value: unknown,
-
   approved: string[]
 ): value is string[] {
   if (
     !Array.isArray(value) ||
-
     value.length > 64 ||
-
-    new Set(value).size !==
-      value.length
+    new Set(value).size !== value.length
   ) {
     return false;
   }
 
-  return value.every(
-    grant => {
-      if (
-        typeof grant !== "string"
-      ) {
-        return false;
-      }
-
-      /* FINANCIAL ACCESS PERMISSION */
-
-      if (grant === "finance") {
-        return approved.some(
-          sensitive
-        );
-      }
-
-      /* PAYROLL ACCESS PERMISSION */
-
-      if (grant === "payroll") {
-        return approved.includes(
-          "payroll"
-        );
-      }
-
-      /* VALIDATE MODULE AND ACTION */
-
-      const match =
-        /^([a-z]+):(read|write)$/.exec(
-          grant
-        );
-
-      if (
-        !match ||
-
-        !approved.includes(
-          match[1]
-        ) ||
-
-        match[1] === "auth"
-      ) {
-        return false;
-      }
-
-      /* PREVENT GENERIC WRITE ACCESS */
-
-      if (
-        match[2] === "write" &&
-
-        [
-          "ai",
-
-          "voice",
-
-          "domain",
-
-          "payments"
-        ].includes(match[1])
-      ) {
-        return false;
-      }
-
-      /* REQUIRE ADDITIONAL SENSITIVE GRANTS */
-
-      return (
-        (
-          !sensitive(match[1]) ||
-
-          value.includes("finance")
-        ) &&
-
-        (
-          match[1] !== "payroll" ||
-
-          value.includes("payroll")
-        )
-      );
+  return value.every(grant => {
+    if (typeof grant !== "string") {
+      return false;
     }
-  );
+
+    if (grant === "finance") {
+      return approved.some(sensitive);
+    }
+
+    if (grant === "payroll") {
+      return approved.includes("payroll");
+    }
+
+    const match =
+      /^([a-z]+):(read|write)$/.exec(grant);
+
+    if (
+      !match ||
+      !approved.includes(match[1]) ||
+      match[1] === "auth"
+    ) {
+      return false;
+    }
+
+    if (
+      match[2] === "write" &&
+
+      [
+        "ai",
+        "voice",
+        "domain",
+        "payments"
+      ].includes(match[1])
+    ) {
+      return false;
+    }
+
+    return (
+      (
+        !sensitive(match[1]) ||
+        value.includes("finance")
+      ) &&
+
+      (
+        match[1] !== "payroll" ||
+        value.includes("payroll")
+      )
+    );
+  });
 }
 
 /* ==========================================
-   IDENTIFY FINANCIAL AND PAYMENT MODULES
+   SENSITIVE BUSINESS MODULES
    ========================================== */
 
-function sensitive(
-  id: string
-) {
+function sensitive(id: string) {
   return (
     financialModule(id) ||
 
@@ -151,7 +112,7 @@ function sensitive(
 }
 
 /* ==========================================
-   CHECK ACCOUNT OPERATING STATUS
+   ACCOUNT OPERATING STATUS
    ========================================== */
 
 function enabled(
@@ -168,65 +129,43 @@ function enabled(
 
     ![
       "disabled",
-
       "suspended",
-
       "blocked",
-
       "closed"
-    ].includes(
-      doc.get("status")
-    )
+    ].includes(doc.get("status"))
   );
 }
 
 /* ==========================================
-   VERIFY STOCKAI ACCOUNT AND RESTRICTIONS
+   VERIFY CUSTOMER ACCOUNT
    ========================================== */
 
 export async function checkAccount(
   db: Firestore,
-
   tx: Transaction,
-
   uid: string
 ) {
-  requireAccess(
-    safeId(uid)
-  );
+  requireAccess(safeId(uid));
 
   const [
     user,
-
     customer,
-
     hold
   ] = await tx.getAll(
-    db.doc(
-      "users/" + uid
-    ),
+    db.doc("users/" + uid),
 
-    db.doc(
-      "customers/" + uid
-    ),
+    db.doc("customers/" + uid),
 
-    db.doc(
-      "shieldRestrictions/" + uid
-    )
+    db.doc("shieldRestrictions/" + uid)
   );
-
-  /* VERIFY CUSTOMER ACCOUNT */
 
   requireAccess(
     enabled(user) &&
 
-    user.get("role") ===
-      "customer" &&
+    user.get("role") === "customer" &&
 
     enabled(customer)
   );
-
-  /* VERIFY STOCKAI SHIELD RESTRICTIONS */
 
   requireAccess(
     !hold.exists ||
@@ -238,10 +177,109 @@ export async function checkAccount(
         hold.get("until")
       ) &&
 
-      hold.get("until") <=
-        Date.now()
+      hold.get("until") <= Date.now()
     )
   );
+}
+
+/* ==========================================
+   CUSTOMER WEBSITE FEATURE REGISTRY
+   ========================================== */
+
+export const switches = {
+  shop: "Product catalogue",
+
+  cart: "Shopping cart preference",
+
+  booking: "Bookings",
+
+  tracking: "Vehicle records"
+};
+
+export type Switch =
+  keyof typeof switches;
+
+/* ==========================================
+   VERIFY CUSTOMER FEATURE SETTINGS
+   ========================================== */
+
+export function featureSettings(
+  row: DocumentSnapshot,
+
+  schemaId: string,
+
+  approved: string[]
+) {
+  /* IDENTIFY APPROVED CUSTOMER FEATURES */
+
+  const selected = Object.keys(switches)
+    .filter(
+      key =>
+        approved.includes(
+          key === "cart"
+            ? "shop"
+            : key
+        )
+    ) as Switch[];
+
+  /*
+    Approved operational modules remain
+    enabled by default.
+
+    Shopping cart requires separate opt-in.
+  */
+
+  if (!row.exists) {
+    return {
+      version: 0,
+
+      selected,
+
+      enabled:
+        selected.filter(
+          key => key !== "cart"
+        ) as Switch[]
+    };
+  }
+
+  const version =
+    row.get("version");
+
+  const enabled =
+    row.get("enabled");
+
+  /* VERIFY SAVED FEATURE CONFIGURATION */
+
+  requireAccess(
+    row.get("schemaId") === schemaId &&
+
+    Number.isSafeInteger(version) &&
+
+    version > 0 &&
+
+    Array.isArray(enabled) &&
+
+    enabled.every(
+      key => selected.includes(key)
+    ) &&
+
+    new Set(enabled).size ===
+      enabled.length &&
+
+    (
+      !enabled.includes("cart") ||
+
+      enabled.includes("shop")
+    )
+  );
+
+  return {
+    version: version as number,
+
+    selected,
+
+    enabled: enabled as Switch[]
+  };
 }
 
 /* ==========================================
@@ -249,6 +287,7 @@ export async function checkAccount(
    ========================================== */
 
 type Operation =
+  | "settings"
   | "manage"
   | "read"
   | "write"
@@ -274,21 +313,15 @@ export async function productionAccess(
 
   feature: string
 ) {
-  /* VERIFY ACCOUNT AND PROJECT IDENTITIES */
-
   requireAccess(
     [
       uid,
-
       owner,
-
       project
     ].every(safeId)
   );
 
-  /* ========================================
-     IDENTIFY ISOLATED CUSTOMER ENVIRONMENT
-     ======================================== */
+  /* IDENTIFY CUSTOMER PRODUCTION DATABASE */
 
   const root = db.doc(
     "tenants/" +
@@ -304,11 +337,8 @@ export async function productionAccess(
 
   const [
     env,
-
     config,
-
     platform,
-
     flags
   ] = await tx.getAll(
     root,
@@ -317,21 +347,15 @@ export async function productionAccess(
       .collection("_system")
       .doc("schema-v1"),
 
-    db.doc(
-      "settings/platform"
-    ),
+    db.doc("settings/platform"),
 
-    db.doc(
-      "settings/coreEngines"
-    )
+    db.doc("settings/coreEngines")
   );
 
   const approved =
     config.get("modules");
 
-  /* ========================================
-     VERIFY DATABASE OWNERSHIP AND SCHEMA
-     ======================================== */
+  /* VERIFY DATABASE OWNERSHIP */
 
   requireAccess(
     env.get("owner") === owner &&
@@ -351,15 +375,13 @@ export async function productionAccess(
     config.get("policy.default") ===
       "deny" &&
 
-    config.get(
-      "policy.clientAccess"
-    ) === false &&
+    config.get("policy.clientAccess") ===
+      false &&
 
     Array.isArray(approved) &&
 
     approved.every(
-      id =>
-        Object.hasOwn(modules, id)
+      id => Object.hasOwn(modules, id)
     ) &&
 
     /^[a-f0-9]{64}$/.test(
@@ -371,52 +393,48 @@ export async function productionAccess(
 
   await checkAccount(
     db,
-
     tx,
-
     owner
   );
 
-  /* VERIFY INDIVIDUAL STAFF ACCOUNT */
+  /* VERIFY EMPLOYEE ACCOUNT */
 
-  if (
-    uid !== owner
-  ) {
+  if (uid !== owner) {
     await checkAccount(
       db,
-
       tx,
-
       uid
     );
   }
 
   /* ========================================
-     BUSINESS OWNER MANAGEMENT PERMISSIONS
+     OWNER MANAGEMENT AND FEATURE SETTINGS
      ======================================== */
 
   if (
-    action === "manage"
+    action === "manage" ||
+
+    action === "settings"
   ) {
     requireAccess(
       uid === owner &&
 
-      approved.includes("auth") &&
+      (
+        action === "settings" ||
+
+        approved.includes("auth")
+      ) &&
 
       [
         "registered",
-
         "active"
-      ].includes(
-        env.get("status")
-      )
+      ].includes(env.get("status"))
     );
 
     return {
       root,
 
-      approved:
-        approved as string[],
+      approved: approved as string[],
 
       owner,
 
@@ -427,17 +445,14 @@ export async function productionAccess(
   }
 
   /* ========================================
-     VERIFY LIVE BUSINESS OPERATING STATUS
+     VERIFY LIVE WEBSITE OPERATING STATUS
      ======================================== */
 
   requireAccess(
     [
       "read",
-
       "write",
-
       "explain",
-
       "draft"
     ].includes(action) &&
 
@@ -447,11 +462,9 @@ export async function productionAccess(
 
     platform.exists &&
 
-    platform.get("maintenance") !==
-      true &&
+    platform.get("maintenance") !== true &&
 
-    env.get("status") ===
-      "active" &&
+    env.get("status") === "active" &&
 
     approved.includes(feature) &&
 
@@ -459,7 +472,33 @@ export async function productionAccess(
   );
 
   /* ========================================
-     VERIFY CURRENT PRODUCTION RELEASE
+     ENFORCE CUSTOMER FEATURE SWITCHES
+     ======================================== */
+
+  const settings = featureSettings(
+    await tx.get(
+      root
+        .collection("_system")
+        .doc("features-v1")
+    ),
+
+    env.get("schemaId"),
+
+    approved
+  );
+
+  if (
+    Object.hasOwn(switches, feature)
+  ) {
+    requireAccess(
+      settings.enabled.includes(
+        feature as Switch
+      )
+    );
+  }
+
+  /* ========================================
+     VERIFY ACTIVE WEBSITE RELEASE
      ======================================== */
 
   const id =
@@ -473,22 +512,16 @@ export async function productionAccess(
 
   const [
     binding,
-
     plan
   ] = await tx.getAll(
     root
-
       .collection("_releases")
-
       .doc(id),
 
     db.doc(
-      "coreWebsiteConversionPlans/" +
-      id
+      "coreWebsiteConversionPlans/" + id
     )
   );
-
-  /* VERIFY APPROVED DEPLOYMENT IDENTITY */
 
   requireAccess(
     binding.get("schemaId") ===
@@ -496,8 +529,7 @@ export async function productionAccess(
 
     binding.get("owner") === owner &&
 
-    binding.get("project") ===
-      project &&
+    binding.get("project") === project &&
 
     binding.get("reviewId") === id &&
 
@@ -515,50 +547,41 @@ export async function productionAccess(
     plan.get("sourceDigest") ===
       binding.get("sourceDigest") &&
 
-    plan.get(
-      "deploymentAuthorised"
-    ) === true &&
+    plan.get("deploymentAuthorised") ===
+      true &&
 
-    safeId(
-      plan.get("job")
-    )
+    safeId(plan.get("job"))
   );
 
   /* ========================================
-     VERIFY CUSTOMER PAYMENT AUTHORITY
+     VERIFY PAYMENT ELIGIBILITY
      ======================================== */
 
   const agreement = await tx.get(
     db.doc(
       "coreAgreements/" +
-
       plan.get("job")
     )
   );
 
   requireAccess(
-    agreement.get("owner") ===
-      owner &&
+    agreement.get("owner") === owner &&
 
-    agreement.get(
-      "receipt.project"
-    ) === project &&
+    agreement.get("receipt.project") ===
+      project &&
 
-    agreement.get(
-      "terms.mode"
-    ) === "live" &&
+    agreement.get("terms.mode") ===
+      "live" &&
 
-    agreement.get(
-      "terms.engine"
-    ) === "website" &&
+    agreement.get("terms.engine") ===
+      "website" &&
 
-    agreement.get(
-      "paymentStatus"
-    ) === "verified"
+    agreement.get("paymentStatus") ===
+      "verified"
   );
 
   /* ========================================
-     VERIFY AI ASSISTANT PERMISSIONS
+     AI ASSISTANT ACCESS RESTRICTIONS
      ======================================== */
 
   const assistant =
@@ -567,9 +590,8 @@ export async function productionAccess(
     action === "draft";
 
   if (assistant) {
-    const allowed = plan.get(
-      "assistant.allowedActions"
-    );
+    const allowed =
+      plan.get("assistant.allowedActions");
 
     requireAccess(
       approved.includes("ai") &&
@@ -580,42 +602,31 @@ export async function productionAccess(
     );
   }
 
-  /* ========================================
-     RESTRICT HIGH-IMPACT WRITE OPERATIONS
-     ======================================== */
+  /* RESTRICT SENSITIVE WRITE OPERATIONS */
 
-  if (
-    action === "write"
-  ) {
+  if (action === "write") {
     requireAccess(
       ![
         "ai",
-
         "voice",
-
         "domain",
-
         "payments"
       ].includes(feature)
     );
   }
 
   /* ========================================
-     VERIFY STAFF MEMBERSHIP AND GRANTS
+     VERIFY EMPLOYEE PERMISSIONS
      ======================================== */
 
-  if (
-    uid !== owner
-  ) {
+  if (uid !== owner) {
     requireAccess(
       approved.includes("auth")
     );
 
     const member = await tx.get(
       root
-
         .collection("members")
-
         .doc(uid)
     );
 
@@ -625,24 +636,18 @@ export async function productionAccess(
     requireAccess(
       enabled(member) &&
 
-      member.get("active") ===
-        true &&
+      member.get("active") === true &&
 
-      member.get("role") ===
-        "staff" &&
+      member.get("role") === "staff" &&
 
-      member.get("subject") ===
-        uid &&
+      member.get("subject") === uid &&
 
-      member.get("owner") ===
-        owner &&
+      member.get("owner") === owner &&
 
-      member.get("project") ===
-        project &&
+      member.get("project") === project &&
 
       validGrants(
         grants,
-
         approved
       ) &&
 
@@ -666,15 +671,12 @@ export async function productionAccess(
     );
   }
 
-  /* ========================================
-     RETURN VERIFIED PRODUCTION CONTEXT
-     ======================================== */
+  /* RETURN AUTHORISED PRODUCTION CONTEXT */
 
   return {
     root,
 
-    approved:
-      approved as string[],
+    approved: approved as string[],
 
     owner,
 
