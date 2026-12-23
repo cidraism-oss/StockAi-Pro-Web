@@ -1,3 +1,5 @@
+import WebsiteFeatures from "./WebsiteFeatures";
+
 import RevisionUpdates from "@/components/RevisionUpdates";
 
 import WebsitePreviews from "@/components/WebsitePreviews";
@@ -38,6 +40,7 @@ export default function CustomerLayout({
       >
         <Link
           href="/business-profile"
+
           className="underline"
         >
           Business knowledge →
@@ -45,6 +48,7 @@ export default function CustomerLayout({
 
         <Link
           href="/interview"
+
           className="underline"
         >
           Start or resume a brief →
@@ -52,6 +56,7 @@ export default function CustomerLayout({
 
         <Link
           href="/financeai"
+
           className="underline"
         >
           FinanceAI workspace →
@@ -59,6 +64,7 @@ export default function CustomerLayout({
 
         <Link
           href="/project-memory"
+
           className="underline"
         >
           Project memory →
@@ -66,6 +72,7 @@ export default function CustomerLayout({
 
         <Link
           href="/business-profile/intelligence"
+
           className="underline"
         >
           Business intelligence →
@@ -73,13 +80,18 @@ export default function CustomerLayout({
 
         <Link
           href="/customer-portal/staff"
+
           className="underline"
         >
           Staff access →
         </Link>
       </nav>
 
-      {/* COMPLETED WEBSITE REVISION UPDATES */}
+      {/* WEBSITE FEATURE MANAGEMENT */}
+
+      <WebsiteFeatures />
+
+      {/* WEBSITE REVISION UPDATES */}
 
       <RevisionUpdates />
 
@@ -87,7 +99,7 @@ export default function CustomerLayout({
 
       <WebsitePreviews />
 
-      {/* CUSTOMER SUBSCRIPTION MANAGEMENT */}
+      {/* SUBSCRIPTION MANAGEMENT */}
 
       <PackageControls />
 
@@ -95,7 +107,7 @@ export default function CustomerLayout({
 
       <CreditWallet />
 
-      {/* CUSTOMER DASHBOARD CONTENT */}
+      {/* CUSTOMER DASHBOARD */}
 
       {children}
 
