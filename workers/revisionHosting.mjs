@@ -1,5 +1,8 @@
 import {
-  access,
+  websiteRevisionAccess
+} from "../src/lib/websiteRevisionAccess.mjs";
+
+import {
   hash
 } from "../src/lib/previewAccess.mjs";
 
@@ -14,16 +17,13 @@ import {
 
 const cursors = new WeakMap();
 
-const hex = value =>
+const hex = (value) =>
   typeof value === "string" &&
-
   /^[a-f0-9]{64}$/.test(value);
 
-const key = value =>
+const key = (value) =>
   typeof value === "string" &&
-
   /^[\w-]{1,128}$/.test(value) &&
-
   !/^__.*__$/.test(value);
 
 /* ==========================================
@@ -35,17 +35,12 @@ export async function stageRevision(
   mode,
   api
 ) {
-  if (
-    !["test", "live"].includes(mode)
-  ) {
+  if (!["test", "live"].includes(mode)) {
     throw Error("Invalid mode");
   }
 
   if (!cursors.has(db)) {
-    cursors.set(
-      db,
-      new Map()
-    );
+    cursors.set(db, new Map());
   }
 
   const cursor = cursors.get(db);
@@ -53,11 +48,7 @@ export async function stageRevision(
   let q = db
     .collection("coreWebsiteRevisions")
     .where("mode", "==", mode)
-    .where(
-      "status",
-      "==",
-      "quality_passed"
-    );
+    .where("status", "==", "quality_passed");
 
   if (cursor.has(mode)) {
     q = q.startAfter(
@@ -65,165 +56,234 @@ export async function stageRevision(
     );
   }
 
-  const page = await q
-    .limit(8)
-    .get();
+  const page = await q.limit(8).get();
 
   /* ========================================
      PROCESS APPROVED REVISIONS
      ======================================== */
 
   for (const item of page.docs) {
-    const added =
-      await db.runTransaction(
-        async tx => {
-          const d = (
-            await tx.get(item.ref)
-          ).data();
+    const added = await db.runTransaction(
+      async (tx) => {
+        const d = (
+          await tx.get(item.ref)
+        ).data();
 
-          const id = item.id;
+        const id = item.id;
 
-          /* VERIFY REVISION AUTHORITY */
+        /* ====================================
+           VERIFY REVISION IDENTITY
+           ==================================== */
 
-          if (
-            !d ||
+        if (
+          !d ||
 
-            d.mode !== mode ||
+          d.mode !== mode ||
 
-            d.status !==
-              "quality_passed" ||
+          d.status !== "quality_passed" ||
 
-            !hex(id) ||
+          !hex(id) ||
 
-            d.reviewId !== id ||
+          d.reviewId !== id ||
 
-            !api.validId(d.job) ||
+          !api.validId(d.job) ||
 
-            !api.safeId(d.owner) ||
+          !api.safeId(d.owner) ||
 
-            !api.safeId(d.project) ||
+          !api.safeId(d.project) ||
 
-            !key(d.candidateId) ||
+          !key(d.candidateId) ||
 
-            !key(d.qualityRun) ||
+          !key(d.qualityRun) ||
 
-            !hex(d.checkedDigest) ||
+          !hex(d.checkedDigest) ||
 
-            d.checkedDigest !==
-              d.candidateDigest ||
+          d.checkedDigest !==
+            d.candidateDigest ||
 
-            id !== hash(
-              JSON.stringify([
-                mode,
-                d.owner,
-                d.project,
-                d.job,
-                d.sourceReceipt
-              ])
-            )
-          ) {
-            return false;
-          }
+          id !== hash(
+            JSON.stringify([
+              mode,
+              d.owner,
+              d.project,
+              d.job,
+              d.sourceReceipt
+            ])
+          )
+        ) {
+          return false;
+        }
 
-          const {
-            owner,
-            project,
-            job,
-            candidateId,
-            checkedDigest: digest
-          } = d;
+        const {
+          owner,
+          project,
+          job,
+          candidateId,
+          checkedDigest: digest
+        } = d;
 
-          /* CREATE UNIQUE RELEASE RECEIPT */
+        /* ====================================
+           CREATE UNIQUE DELIVERY RECEIPT
+           ==================================== */
 
-          const receipt = deliveryReceipt(
-            id,
-            candidateId,
-            digest
-          );
+        const receipt = deliveryReceipt(
+          id,
+          candidateId,
+          digest
+        );
 
-          const ref = db.doc(
-            "coreDemoDeployments/" +
-            receipt
-          );
+        const ref = db.doc(
+          "coreDemoDeployments/" + receipt
+        );
 
-          /* PREVENT DUPLICATE DELIVERY */
+        /* Prevent duplicate delivery */
 
-          const [
-            slot,
-            ledger
-          ] = await tx.getAll(
-            ref,
+        const [
+          slot,
+          ledger
+        ] = await tx.getAll(
+          ref,
 
-            db.doc(
-              "coreWebsiteDeliveries/" +
-              id
-            )
-          );
+          db.doc(
+            "coreWebsiteDeliveries/" + id
+          )
+        );
 
-          if (
-            slot.exists ||
-            ledger.exists
-          ) {
-            return false;
-          }
+        if (
+          slot.exists ||
+          ledger.exists
+        ) {
+          return false;
+        }
 
-          /* VERIFY CURRENT CUSTOMER ACCESS */
+        /* ====================================
+           VERIFY CURRENT CUSTOMER ACCESS
+           ==================================== */
 
-          const current = await access(
+        const current =
+          await websiteRevisionAccess(
             db,
             tx,
             job,
             owner
           );
 
-          if (
-            !current ||
+        if (
+          !current ||
 
-            current.mode !== mode ||
+          current.mode !== mode ||
 
-            current.project !== project ||
+          current.project !== project ||
 
-            current.receipt !==
-              d.sourceReceipt
-          ) {
-            return false;
-          }
+          current.receipt !== d.sourceReceipt ||
 
-          /* REGISTER REVISION FOR HOSTING */
+          current.reviewId !== id ||
 
-          const now = Date.now();
+          current.used >= current.limit ||
 
-          tx.create(
-            ref,
-            {
-              owner,
-              project,
-              job,
-              mode,
-              receipt,
-              candidateId,
-              digest,
-
-              revisionId: id,
-
-              status: "verified",
-
-              verifiedAt: now,
-
-              updated: now,
-
-              hostAttempts: 0
-            }
-          );
-
-          return true;
+          current.used + 1 !== d.round
+        ) {
+          return false;
         }
-      );
 
-    cursor.set(
-      mode,
-      item
+        /* ====================================
+           VERIFY ORIGINAL CUSTOMER REQUEST
+           ==================================== */
+
+        const review = await tx.get(
+          db.doc(
+            "coreWebsiteReviews/" + id
+          )
+        );
+
+        const notes = review.get("notes");
+
+        if (
+          review.get("state") !==
+            "changes_requested" ||
+
+          [
+            "owner",
+            "job",
+            "project",
+            "mode"
+          ].some(
+            (k) => review.get(k) !== d[k]
+          ) ||
+
+          review.get("receipt") !==
+            d.sourceReceipt ||
+
+          typeof notes !== "string" ||
+
+          !notes.trim() ||
+
+          notes.length > 3000 ||
+
+          hash(notes) !== d.notesHash ||
+
+          (
+            current.unpaid &&
+            (
+              review.get("previewDigest") !==
+                current.account.get("digest") ||
+
+              review.get("previewVersion") !==
+                current.account.get("version") ||
+
+              review.get("requestedRound") !==
+                d.round
+            )
+          )
+        ) {
+          return false;
+        }
+
+        /* ====================================
+           REGISTER REVISION FOR HOSTING
+           ==================================== */
+
+        const now = Date.now();
+
+        tx.create(ref, {
+          owner,
+
+          project,
+
+          job,
+
+          mode,
+
+          receipt,
+
+          candidateId,
+
+          digest,
+
+          revisionId: id,
+
+          status: "verified",
+
+          verifiedAt: now,
+
+          updated: now,
+
+          hostAttempts: 0
+        });
+
+        /*
+         * Registration does not deduct
+         * a customer revision round.
+         *
+         * Deduction occurs after successful
+         * website activation.
+         */
+
+        return true;
+      }
     );
+
+    cursor.set(mode, item);
 
     if (added) {
       return true;
@@ -254,7 +314,7 @@ export async function loadRevision(
     receipt
   } = slot;
 
-  /* VERIFY RELEASE IDENTITY */
+  /* Verify release identity */
 
   if (
     !hex(id) ||
@@ -280,7 +340,9 @@ export async function loadRevision(
     await ref.get()
   ).data();
 
-  /* VERIFY APPROVED OR DELIVERED VERSION */
+  /* ========================================
+     VERIFY APPROVED OR DELIVERED VERSION
+     ======================================== */
 
   if (
     !d ||
@@ -300,7 +362,6 @@ export async function loadRevision(
 
       (
         d.status === "delivered" &&
-
         d.deliveredReceipt === receipt
       )
     )
@@ -360,9 +421,8 @@ export async function loadRevision(
       "job",
       "mode"
     ].some(
-      field =>
+      (field) =>
         d[field] !== slot[field] ||
-
         c[field] !== slot[field]
     ) ||
 
@@ -372,8 +432,7 @@ export async function loadRevision(
       "notesHash",
       "round"
     ].some(
-      field =>
-        c[field] !== d[field]
+      (field) => c[field] !== d[field]
     ) ||
 
     !Number.isInteger(c.count) ||
@@ -382,9 +441,7 @@ export async function loadRevision(
 
     c.count > 20
   ) {
-    throw Error(
-      "Unverified source"
-    );
+    throw Error("Unverified source");
   }
 
   /* ========================================
@@ -404,7 +461,7 @@ export async function loadRevision(
     )
   );
 
-  /* REUSE EXISTING SOURCE VALIDATION */
+  /* Reuse existing source validation */
 
   if (!unpack) {
     unpack = (
@@ -414,7 +471,9 @@ export async function loadRevision(
     ).unpackCandidate;
   }
 
-  /* RETURN VERIFIED WEBSITE PACKAGE */
+  /* ========================================
+     RETURN VERIFIED WEBSITE PACKAGE
+     ======================================== */
 
   return {
     base: c.base,
