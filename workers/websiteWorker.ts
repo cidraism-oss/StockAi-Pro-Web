@@ -1,16 +1,16 @@
 import "server-only";
 
 import {
-  templatesReady
-} from "../src/lib/componentLibrary";
-
-import {
   randomUUID
 } from "node:crypto";
 
 import type {
   Firestore
 } from "firebase-admin/firestore";
+
+import {
+  templatesReady
+} from "../src/lib/componentLibrary";
 
 import {
   enabled,
@@ -27,24 +27,41 @@ import {
 } from "../src/lib/generationWorker";
 
 import {
+  AccessDenied
+} from "../src/lib/productionAccess";
+
+import {
+  checkPreviewWorker,
+  isPreviewJob
+} from "../src/lib/previewWorkerAccess";
+
+import {
   isolatedHandlers
 } from "./isolatedChecks";
+
+/* ==========================================
+   STOCKAI-PRO
+   DEDICATED WEBSITE DEVELOPMENT WORKER
+   ========================================== */
 
 type Extensions = Required<
   Pick<
     Handlers,
 
-    "assistant" |
-    "voice" |
-    "packageDemo"
+    | "assistant"
+    | "voice"
+    | "packageDemo"
   >
 > & Pick<
   Handlers,
   "finance"
 >;
 
-// Registration must be side-effect free.
-// Firestore can retry the transaction.
+/*
+  Registration must remain side-effect free.
+
+  Firestore may retry the transaction.
+*/
 
 export type Register = (
   db: Firestore,
@@ -53,6 +70,10 @@ export type Register = (
 
   token: string
 ) => Extensions;
+
+/* ==========================================
+   RUN AUTHORISED WEBSITE DEVELOPMENT JOB
+   ========================================== */
 
 export async function runWebsiteJob(
   db: Firestore,
@@ -63,10 +84,11 @@ export async function runWebsiteJob(
 
   register: Register
 ) {
+  /* VERIFY WORKER CONFIGURATION */
+
   if (
     (
       mode !== "test" &&
-
       mode !== "live"
     ) ||
 
@@ -78,6 +100,10 @@ export async function runWebsiteJob(
       "Invalid website worker configuration"
     );
   }
+
+  /* ========================================
+     RETRIEVE NEXT WEBSITE DEVELOPMENT JOB
+     ======================================== */
 
   const queue = db
     .collection("coreBuildJobs")
@@ -113,6 +139,10 @@ export async function runWebsiteJob(
 
     .limit(1);
 
+  /* ========================================
+     ATOMIC WORKER CLAIM
+     ======================================== */
+
   const claim = await db.runTransaction(
     async tx => {
       const flags = await tx.get(
@@ -121,10 +151,11 @@ export async function runWebsiteJob(
         )
       );
 
+      /* VERIFY CORE AND WEBSITE ENGINE */
+
       if (
         !enabled(
           flags.data() ?? {},
-
           "website"
         )
       ) {
@@ -153,6 +184,10 @@ export async function runWebsiteJob(
 
       const finance =
         Boolean(job.get("finance"));
+
+      /* ====================================
+         VERIFY DEVELOPMENT QUEUE INTEGRITY
+         ==================================== */
 
       if (
         !validId(id) ||
@@ -212,6 +247,58 @@ export async function runWebsiteJob(
         } as const;
       }
 
+      /* ====================================
+         VERIFY PRE-PAYMENT WEBSITE PERMIT
+         ==================================== */
+
+      if (isPreviewJob(job)) {
+        try {
+          await checkPreviewWorker(
+            db,
+
+            tx,
+
+            job
+          );
+
+        } catch (e) {
+          if (
+            !(e instanceof AccessDenied)
+          ) {
+            throw e;
+          }
+
+          /* HOLD EXPIRED OR INVALID PREVIEWS */
+
+          tx.update(
+            job.ref,
+
+            {
+              status: "held",
+
+              stage:
+                "Preview authorisation required",
+
+              updated:
+                Date.now(),
+
+              retryable:
+                false
+            }
+          );
+
+          return {
+            state: "held",
+
+            id
+          } as const;
+        }
+      }
+
+      /* ====================================
+         REGISTER DEVELOPMENT HANDLERS
+         ==================================== */
+
       const token =
         randomUUID();
 
@@ -247,6 +334,8 @@ export async function runWebsiteJob(
         )
       };
 
+      /* VERIFY REQUIRED ENGINE HANDLERS */
+
       for (
         const key of [
           "assistant",
@@ -274,15 +363,18 @@ export async function runWebsiteJob(
           "function"
         ) {
           return {
-            state: "unconfigured",
+            state:
+              "unconfigured",
 
-            stage: key
+            stage:
+              key
           } as const;
         }
       }
 
-      // Shield requires trusted configuration
-      // before planning, design or generation.
+      /* ====================================
+         STOCKAI-SHIELD TEMPLATE VERIFICATION
+         ==================================== */
 
       if (
         index <= 2 &&
@@ -298,6 +390,10 @@ export async function runWebsiteJob(
         } as const;
       }
 
+      /* ====================================
+         ACTIVATE DEVELOPMENT WORKER
+         ==================================== */
+
       tx.update(
         job.ref,
 
@@ -312,9 +408,11 @@ export async function runWebsiteJob(
           updated:
             Date.now(),
 
-          stage: "Starting",
+          stage:
+            "Starting",
 
-          retryable: false,
+          retryable:
+            false,
 
           workflow:
             job.get("workflow") ?? {
@@ -341,6 +439,10 @@ export async function runWebsiteJob(
     }
   );
 
+  /* ========================================
+     RETURN UNAVAILABLE WORKER STATUS
+     ======================================== */
+
   if (claim.state !== "claimed") {
     return claim;
   }
@@ -353,11 +455,9 @@ export async function runWebsiteJob(
     handlers
   } = claim;
 
-  // The first three stages use the existing
-  // planning, design and generation handlers.
-
-  // Recovery owns expired leases and retries
-  // following uncertain failures.
+  /* ========================================
+     EXECUTE WEBSITE DEVELOPMENT WORKFLOW
+     ======================================== */
 
   for (
     let i = claim.index;
@@ -387,11 +487,15 @@ export async function runWebsiteJob(
             handlers
           );
 
+    /* CONTINUE ACTIVE DEVELOPMENT */
+
     if (
       result.state === "running"
     ) {
       continue;
     }
+
+    /* RETURN FINAL WORKER RESULT */
 
     if (
       result.state === "failed" ||
