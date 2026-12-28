@@ -15,21 +15,18 @@ import {
 } from "@/lib/aiProviders";
 
 import {
-  validId
-} from "@/lib/engineQueue";
+  revisionInput,
+  validRules,
+  readRevisionInput
+} from "@/lib/revisionInput";
 
 import {
-  safeId
-} from "@/lib/projectFinance";
-
-import {
-  access,
   hash
 } from "@/lib/previewAccess.mjs";
 
 import {
-  readDemoPackage
-} from "@/lib/packageWorker";
+  inspect
+} from "@/lib/buildGuard";
 
 import {
   planWebsiteRevision
@@ -40,6 +37,11 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export const maxDuration = 90;
+
+/* ==========================================
+   STOCKAI CORE
+   AUTOMATED AI WEBSITE REVISION PLANNING
+   ========================================== */
 
 function reply(
   state: string,
@@ -59,15 +61,10 @@ function reply(
   );
 }
 
-/* ==========================================
-   AUTOMATED AI REVISION PLANNING WORKER
-   ========================================== */
-
 export async function GET(
   req: Request
 ) {
-  const secret =
-    process.env.CRON_SECRET;
+  const secret = process.env.CRON_SECRET;
 
   if (
     !secret ||
@@ -81,13 +78,9 @@ export async function GET(
     );
   }
 
-  /* VERIFY OPERATING ENVIRONMENT */
-
   const mode = new URL(
     req.url
-  ).searchParams.get(
-    "mode"
-  );
+  ).searchParams.get("mode");
 
   if (
     mode !== "test" &&
@@ -103,42 +96,28 @@ export async function GET(
     const db = database();
 
     const queue = db
-      .collection(
-        "coreWebsiteRevisions"
-      )
-      .where(
-        "mode",
-        "==",
-        mode
-      );
+      .collection("coreWebsiteRevisions")
+      .where("mode", "==", mode);
 
     const token = randomUUID();
 
-    /* ========================================
-       CLAIM THE NEXT VERIFIED REVISION
-       ======================================== */
+    /* ======================================
+       CLAIM NEXT VERIFIED REVISION
+       ====================================== */
 
     const claim = await db.runTransaction(
-      async tx => {
+      async (tx) => {
         const [
           flags,
           platform,
           guard
         ] = await tx.getAll(
-          db.doc(
-            "settings/coreEngines"
-          ),
+          db.doc("settings/coreEngines"),
 
-          db.doc(
-            "settings/platform"
-          ),
+          db.doc("settings/platform"),
 
-          db.doc(
-            "settings/buildGuard"
-          )
+          db.doc("settings/buildGuard")
         );
-
-        /* PLATFORM OPERATIONAL CONTROLS */
 
         if (
           flags.get("core") !== true ||
@@ -156,47 +135,44 @@ export async function GET(
 
         const now = Date.now();
 
-        /* CHECK INTERRUPTED PLANNING REQUESTS */
+        /* Check interrupted planning requests */
 
-        const row = (
-          await tx.get(
-            queue
-              .where(
-                "status",
-                "==",
-                "planning"
-              )
-              .where(
-                "leaseUntil",
-                "<=",
-                now
-              )
-              .orderBy(
-                "leaseUntil"
-              )
-              .limit(1)
-          )
-        ).docs[0]
+        const row =
+          (
+            await tx.get(
+              queue
+                .where(
+                  "status",
+                  "==",
+                  "planning"
+                )
+                .where(
+                  "leaseUntil",
+                  "<=",
+                  now
+                )
+                .orderBy("leaseUntil")
+                .limit(1)
+            )
+          ).docs[0] ??
 
-        ?? (
-          await tx.get(
-            queue
-              .where(
-                "status",
-                "==",
-                "verified"
-              )
-              .where(
-                "updated",
-                "<=",
-                now
-              )
-              .orderBy(
-                "updated"
-              )
-              .limit(1)
-          )
-        ).docs[0];
+          (
+            await tx.get(
+              queue
+                .where(
+                  "status",
+                  "==",
+                  "verified"
+                )
+                .where(
+                  "updated",
+                  "<=",
+                  now
+                )
+                .orderBy("updated")
+                .limit(1)
+            )
+          ).docs[0];
 
         if (!row) {
           return {
@@ -210,23 +186,18 @@ export async function GET(
            SAFE PROCESSING HOLD
            ==================================== */
 
-        function hold(
-          reason: string
-        ) {
-          tx.update(
-            ref,
-            {
-              status: "held",
+        function hold(reason: string) {
+          tx.update(ref, {
+            status: "held",
 
-              reason,
+            reason,
 
-              token: null,
+            token: null,
 
-              leaseUntil: null,
+            leaseUntil: null,
 
-              updated: now
-            }
-          );
+            updated: now
+          });
 
           return {
             state: "held"
@@ -235,15 +206,10 @@ export async function GET(
 
         const data = row.data();
 
-        /*
-         * An interrupted AI request may already
-         * have incurred provider costs.
-         * Hold it for reconciliation.
-         */
+        /* An interrupted AI request may
+           already have incurred provider costs. */
 
-        if (
-          data.status === "planning"
-        ) {
+        if (data.status === "planning") {
           return hold(
             "planning_outcome_unknown"
           );
@@ -254,8 +220,7 @@ export async function GET(
           project,
           job,
           sourceReceipt,
-          notesHash,
-          round
+          notesHash
         } = data;
 
         const attempts =
@@ -266,31 +231,9 @@ export async function GET(
            ==================================== */
 
         if (
-          !validId(job) ||
-
-          !safeId(owner) ||
-
-          !safeId(project) ||
-
-          data.reviewId !== row.id ||
-
           data.mode !== mode ||
 
-          typeof sourceReceipt !== "string" ||
-
-          !/^package-v1-[a-f0-9]{64}$/.test(
-            sourceReceipt
-          ) ||
-
-          row.id !== hash(
-            JSON.stringify([
-              mode,
-              owner,
-              project,
-              job,
-              sourceReceipt
-            ])
-          ) ||
+          !/^[a-f0-9]{64}$/.test(row.id) ||
 
           !Number.isSafeInteger(attempts) ||
 
@@ -304,167 +247,96 @@ export async function GET(
         }
 
         /* ====================================
-           RETRIEVE CUSTOMER REVIEW
+           REVALIDATE CUSTOMER INSTRUCTIONS
            ==================================== */
 
-        const reviewRef = db.doc(
-          "coreWebsiteReviews/" +
-          row.id
+        const review = await tx.get(
+          db.doc(
+            "coreWebsiteReviews/" + row.id
+          )
         );
 
-        const purchaseRef = db.doc(
-          "appBuilderPurchases/" +
-          project
-        );
-
-        const [
-          review,
-          purchase
-        ] = await tx.getAll(
-          reviewRef,
-          purchaseRef
-        );
-
-        const notes =
-          review.get("notes");
-
-        /* VERIFY THE ORIGINAL INSTRUCTIONS */
-
-        if (
-          review.get("state") !==
-            "changes_requested" ||
-
-          review.get("owner") !== owner ||
-
-          review.get("project") !== project ||
-
-          review.get("job") !== job ||
-
-          review.get("mode") !== mode ||
-
-          review.get("receipt") !==
-            sourceReceipt ||
-
-          typeof notes !== "string" ||
-
-          hash(notes) !== notesHash
-        ) {
-          return hold(
-            "review_changed"
-          );
-        }
-
-        /* ====================================
-           VERIFY SOURCE WEBSITE OWNERSHIP
-           ==================================== */
-
-        const preview = await access(
+        const input = await revisionInput(
           db,
           tx,
-          job,
-          owner
+          review,
+          row
         );
 
         if (
-          !preview ||
-
-          preview.receipt !== sourceReceipt ||
-
-          preview.mode !== mode ||
-
-          preview.project !== project
+          !input ||
+          !input.allowed
         ) {
           return hold(
-            "source_changed"
+            "review_or_allowance_changed"
           );
         }
 
-        /* ====================================
-           CONFIRM REVISION ALLOWANCE
-           ==================================== */
-
-        const used =
-          purchase.get(
-            "revisionsUsed"
-          ) ?? 0;
-
-        const limit =
-          purchase.get(
-            "revisionLimit"
-          ) ?? 4;
-
-        if (
-          !Number.isSafeInteger(used) ||
-
-          used < 0 ||
-
-          used + 1 !== round ||
-
-          !Number.isSafeInteger(limit) ||
-
-          limit > 4 ||
-
-          used >= limit
-        ) {
-          return hold(
-            "allowance_changed"
-          );
-        }
+        const {
+          notes,
+          account
+        } = input;
 
         /* ====================================
            VALIDATE CURRENT BUILD RESTRICTIONS
            ==================================== */
 
-        const rules =
-          guard.get("rules") ?? [];
+        const rules = guard.get("rules") ?? [];
 
-        if (
-          !Array.isArray(rules) ||
-
-          rules.some(
-            r =>
-              typeof r?.phrase !== "string" ||
-
-              !r.phrase.trim() ||
-
-              ![
-                "block",
-                "review"
-              ].includes(r.action)
-          )
-        ) {
-          return hold(
-            "invalid_rules"
-          );
+        if (!validRules(rules)) {
+          return hold("invalid_rules");
         }
 
-        /* SELECT CONFIGURED AI PROVIDER */
-
-        const route =
-          routes("plan")[0];
-
-        const leaseUntil =
-          now + 120000;
-
-        /* CLAIM EXCLUSIVE PROCESSING RIGHTS */
-
-        tx.update(
-          ref,
-          {
-            status: "planning",
-
-            token,
-
-            leaseUntil,
-
-            updated: now,
-
-            planAttempts:
-              attempts + 1,
-
-            reason: null
-          }
+        const check = inspect(
+          notes,
+          rules
         );
+
+        if (check.action !== "allow") {
+          tx.create(
+            db.collection("coreGuardEvents")
+              .doc(),
+
+            {
+              ...check,
+
+              uid: owner,
+
+              stage: "revision_planning",
+
+              reviewId: row.id,
+
+              at: now,
+
+              version:
+                guard.get("version") ?? 0
+            }
+          );
+
+          return hold("policy");
+        }
+
+        /* Select configured AI provider */
+
+        const route = routes("plan")[0];
+
+        const leaseUntil = now + 120000;
+
+        /* Claim exclusive processing rights */
+
+        tx.update(ref, {
+          status: "planning",
+
+          token,
+
+          leaseUntil,
+
+          updated: now,
+
+          planAttempts: attempts + 1,
+
+          reason: null
+        });
 
         return {
           state: "planning",
@@ -487,14 +359,13 @@ export async function GET(
 
           route,
 
-          attempts:
-            attempts + 1,
+          attempts: attempts + 1,
 
           leaseUntil,
 
           snapshots: [
             review,
-            purchase,
+            account,
             guard,
             flags,
             platform
@@ -504,14 +375,12 @@ export async function GET(
     );
 
     if (!claim.ref) {
-      return reply(
-        claim.state
-      );
+      return reply(claim.state);
     }
 
-    /* ========================================
-       RETRIEVE ORIGINAL VERIFIED SOURCE
-       ======================================== */
+    /* ======================================
+       RETRIEVE CURRENT VERIFIED SOURCE
+       ====================================== */
 
     const {
       ref,
@@ -524,364 +393,306 @@ export async function GET(
 
     let result:
       | Awaited<
-          ReturnType<
-            typeof planWebsiteRevision
-          >
+          ReturnType<typeof planWebsiteRevision>
         >
       | undefined;
 
-    let failure =
-      "source_read_failed";
+    let failure = "source_read_failed";
 
     try {
-      const files =
-        await readDemoPackage(
-          db,
+      const files = await readRevisionInput(
+        db,
 
-          job,
+        job,
 
-          {
-            owner,
-            project,
-            mode
-          },
+        {
+          owner,
+          project,
+          mode
+        },
 
-          sourceReceipt
-        );
+        sourceReceipt
+      );
 
       if (
-        claim.leaseUntil -
-          Date.now() < 60000
+        claim.leaseUntil - Date.now() < 60000
       ) {
-        throw Error(
-          "Insufficient time"
-        );
+        throw Error("Insufficient time");
       }
 
-      /* ======================================
+      /* ====================================
          EXECUTE AI REVISION PLANNING
-         ====================================== */
+         ==================================== */
 
-      failure =
-        "planning_outcome_unknown";
+      failure = "planning_outcome_unknown";
 
-      result =
-        await planWebsiteRevision(
-          {
-            files,
+      result = await planWebsiteRevision(
+        {
+          files,
 
-            sourceReceipt,
+          sourceReceipt,
 
-            notesHash,
+          notesHash,
 
-            notes: claim.notes,
+          notes: claim.notes,
 
-            rules: claim.rules
-          },
+          rules: claim.rules
+        },
 
-          claim.route
-        );
+        claim.route
+      );
     } catch {
-      /*
-       * Never automatically repeat a
-       * potentially billable request.
-       */
+      // Never automatically repeat a
+      // potentially billable AI request.
     }
 
     const plan = result;
 
-    /* ========================================
-       SAVE AI PLAN AND USAGE TRANSACTIONALLY
-       ======================================== */
+    /* ======================================
+       SAVE AI PLAN AND USAGE
+       ====================================== */
 
-    const state =
-      await db.runTransaction(
-        async tx => {
-          const receipt = ref
-            .collection(
-              "planningRuns"
+    const state = await db.runTransaction(
+      async (tx) => {
+        const receipt = ref
+          .collection("planningRuns")
+          .doc(token);
+
+        const [
+          row,
+          prior
+        ] = await tx.getAll(
+          ref,
+          receipt
+        );
+
+        /* Prevent duplicate cost recording */
+
+        if (prior.exists) {
+          return "recorded";
+        }
+
+        const current = await tx.getAll(
+          ...claim.snapshots.map(
+            (s) => s.ref
+          )
+        );
+
+        const input = await revisionInput(
+          db,
+          tx,
+          current[0],
+          row
+        );
+
+        const now = Date.now();
+
+        /* Verify processing ownership */
+
+        const owns =
+          row.get("status") === "planning" &&
+          row.get("token") === token;
+
+        /* ====================================
+           RECHECK SOURCE AND PERMISSIONS
+           ==================================== */
+
+        const valid =
+          owns &&
+
+          row.get("leaseUntil") ===
+            claim.leaseUntil &&
+
+          claim.leaseUntil > now &&
+
+          row.get("notesHash") === notesHash &&
+
+          row.get("sourceReceipt") ===
+            sourceReceipt &&
+
+          row.get("owner") === owner &&
+
+          row.get("project") === project &&
+
+          row.get("job") === job &&
+
+          row.get("mode") === mode &&
+
+          input?.allowed === true &&
+
+          current.every((s, i) => {
+            const before =
+              claim.snapshots[i].updateTime;
+
+            return before
+              ? s.updateTime?.isEqual(before)
+              : !s.exists;
+          });
+
+        const usage = plan?.usage ?? null;
+
+        /* ====================================
+           PERMANENT PROCESSING RECORD
+           ==================================== */
+
+        tx.create(receipt, {
+          owner,
+
+          project,
+
+          job,
+
+          mode,
+
+          sourceReceipt,
+
+          notesHash,
+
+          usage,
+
+          outcome: plan?.state ?? failure,
+
+          valid,
+
+          created: now
+        });
+
+        /* ====================================
+           AI TOKEN AND PROVIDER COST TRACKING
+           ==================================== */
+
+        if (usage) {
+          const counters = {
+            tokens: FieldValue.increment(
+              usage.incoming +
+              usage.outgoing
+            ),
+
+            costCents: FieldValue.increment(
+              usage.costCents
             )
-            .doc(token);
+          };
 
-          const [
-            row,
-            prior
-          ] = await tx.getAll(
-            ref,
-            receipt
+          const key = hash(
+            JSON.stringify([
+              owner,
+              project,
+              mode
+            ])
           );
 
-          /* PREVENT DUPLICATE COST RECORDING */
+          tx.update(
+            db.doc(
+              "coreBuildJobs/" + job
+            ),
 
-          if (prior.exists) {
-            return "recorded";
-          }
-
-          const current =
-            await tx.getAll(
-              ...claim.snapshots.map(
-                s => s.ref
-              )
-            );
-
-          const preview = await access(
-            db,
-            tx,
-            job,
-            owner
+            counters
           );
 
-          const now = Date.now();
+          tx.set(
+            db.doc(
+              "coreProjectUsage/" + key
+            ),
 
-          /* VERIFY PROCESSING OWNERSHIP */
-
-          const owns =
-            row.get("status") ===
-              "planning" &&
-
-            row.get("token") === token;
-
-          /* ==================================
-             RECHECK ALL SOURCE AND PERMISSION
-             CONDITIONS BEFORE ACCEPTING PLAN
-             ================================== */
-
-          const valid =
-            owns &&
-
-            row.get("leaseUntil") ===
-              claim.leaseUntil &&
-
-            claim.leaseUntil > now &&
-
-            row.get("notesHash") ===
-              notesHash &&
-
-            row.get("sourceReceipt") ===
-              sourceReceipt &&
-
-            row.get("owner") === owner &&
-
-            row.get("project") === project &&
-
-            row.get("job") === job &&
-
-            row.get("mode") === mode &&
-
-            preview?.receipt ===
-              sourceReceipt &&
-
-            preview.mode === mode &&
-
-            preview.project === project &&
-
-            current.every(
-              (s, i) => {
-                const before =
-                  claim.snapshots[i]
-                    .updateTime;
-
-                return before
-
-                  ? s.updateTime?.isEqual(
-                      before
-                    )
-
-                  : !s.exists;
-              }
-            );
-
-          const usage =
-            plan?.usage ?? null;
-
-          /* ==================================
-             CREATE PERMANENT PROCESSING RECORD
-             ================================== */
-
-          tx.create(
-            receipt,
             {
               owner,
 
               project,
 
-              job,
-
               mode,
 
-              sourceReceipt,
+              ...counters,
 
-              notesHash,
+              updated: now
+            },
 
-              usage,
-
-              outcome:
-                plan?.state ?? failure,
-
-              valid,
-
-              created: now
+            {
+              merge: true
             }
           );
+        }
 
-          /* ==================================
-             RECORD AI TOKEN AND PROVIDER COSTS
-             ================================== */
+        /* Prevent stale worker updates */
 
-          if (usage) {
-            const counters = {
-              tokens:
-                FieldValue.increment(
-                  usage.incoming +
-                  usage.outgoing
-                ),
+        if (!owns) {
+          return "lost";
+        }
 
-              costCents:
-                FieldValue.increment(
-                  usage.costCents
-                )
-            };
+        /* ====================================
+           COMPLETE PLANNING WORKFLOW
+           ==================================== */
 
-            const key = hash(
-              JSON.stringify([
-                owner,
-                project,
-                mode
-              ])
-            );
+        const finish = (
+          status: string,
+          reason: string,
+          delay = 0
+        ) => {
+          tx.update(ref, {
+            status,
 
-            tx.update(
-              db.doc(
-                "coreBuildJobs/" +
-                job
-              ),
+            reason,
 
-              counters
-            );
+            updated: now + delay,
 
-            tx.set(
-              db.doc(
-                "coreProjectUsage/" +
-                key
-              ),
+            token: null,
 
-              {
-                owner,
+            leaseUntil: null,
 
-                project,
+            planningRun: token,
 
-                mode,
+            changes:
+              valid &&
+              plan?.state === "planned"
+                ? plan.changes
+                : []
+          });
 
-                ...counters,
+          return status;
+        };
 
-                updated: now
-              },
+        /* Source or permissions changed */
 
-              {
-                merge: true
-              }
-            );
-          }
-
-          /* DO NOT OVERWRITE A NEWER WORKER */
-
-          if (!owns) {
-            return "lost";
-          }
-
-          /* ==================================
-             COMPLETE PLANNING WORKFLOW
-             ================================== */
-
-          const finish = (
-            status: string,
-
-            reason: string,
-
-            delay = 0
-          ) => {
-            tx.update(
-              ref,
-              {
-                status,
-
-                reason,
-
-                updated:
-                  now + delay,
-
-                token: null,
-
-                leaseUntil: null,
-
-                planningRun: token,
-
-                changes:
-                  valid &&
-                  plan?.state === "planned"
-
-                    ? plan.changes
-
-                    : []
-              }
-            );
-
-            return status;
-          };
-
-          /* SOURCE OR PERMISSIONS CHANGED */
-
-          if (!valid) {
-            return finish(
-              "held",
-
-              "planning_context_changed"
-            );
-          }
-
-          /* PROVIDER OR SOURCE FAILURE */
-
-          if (!plan) {
-            return finish(
-              "held",
-
-              failure
-            );
-          }
-
-          /* ==================================
-             CONTROLLED RATE LIMIT RECOVERY
-             ================================== */
-
-          if (
-            plan.state === "rate_limited"
-          ) {
-            return claim.attempts >= 3
-
-              ? finish(
-                  "held",
-
-                  "provider_rate_limit"
-                )
-
-              : finish(
-                  "verified",
-
-                  "provider_rate_limit",
-
-                  60000 * claim.attempts
-                );
-          }
-
-          /* FINAL VALIDATED PLAN */
-
+        if (!valid) {
           return finish(
-            plan.state,
-
-            plan.reason
+            "held",
+            "planning_context_changed"
           );
         }
-      );
+
+        /* Provider or source failure */
+
+        if (!plan) {
+          return finish(
+            "held",
+            failure
+          );
+        }
+
+        /* ====================================
+           CONTROLLED RATE LIMIT RECOVERY
+           ==================================== */
+
+        if (plan.state === "rate_limited") {
+          return claim.attempts >= 3
+            ? finish(
+                "held",
+                "provider_rate_limit"
+              )
+            : finish(
+                "verified",
+                "provider_rate_limit",
+                60000 * claim.attempts
+              );
+        }
+
+        /* Final validated revision plan */
+
+        return finish(
+          plan.state,
+          plan.reason
+        );
+      }
+    );
 
     return reply(state);
   } catch {
