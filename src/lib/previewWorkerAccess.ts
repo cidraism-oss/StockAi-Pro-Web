@@ -7,13 +7,13 @@ import type {
 } from "firebase-admin/firestore";
 
 import {
-  createHash
-} from "node:crypto";
-
-import {
   AccessDenied,
   checkAccount
 } from "./productionAccess";
+
+import {
+  createHash
+} from "node:crypto";
 
 import {
   classify,
@@ -25,19 +25,17 @@ import {
 } from "./projectFinance";
 
 /* ==========================================
-   STOCKAI-PRO
-   PREVIEW DEVELOPMENT WORKER ACCESS
+   STOCKAI CORE
+   WEBSITE PREVIEW WORKER AUTHORISATION
    ========================================== */
 
-const fingerprint = (
-  value: string
-) =>
+const fingerprint = (value: string) =>
   createHash("sha256")
     .update(value)
     .digest("hex");
 
 /* ==========================================
-   IDENTIFY PRE-PAYMENT DEVELOPMENT JOBS
+   IDENTIFY PRE-PAYMENT WEBSITE PREVIEWS
    ========================================== */
 
 export function isPreviewJob(
@@ -45,41 +43,186 @@ export function isPreviewJob(
 ) {
   return (
     job.get("previewDigest") !== undefined ||
-
     job.get("previewExpires") !== undefined
   );
 }
 
 /* ==========================================
-   VERIFY PREVIEW WORKER AUTHORISATION
+   VERIFY ACTIVE WORKER AUTHORISATION
    ========================================== */
 
 export async function checkPreviewWorker(
   db: Firestore,
-
   tx: Transaction,
-
   job: DocumentSnapshot
+) {
+  return validate(
+    db,
+    tx,
+    job,
+    "queued"
+  );
+}
+
+/* ==========================================
+   AUTOMATIC WEBSITE PREVIEW ACTIVATION
+   ========================================== */
+
+export async function activatePreview(
+  db: Firestore,
+  uid: string,
+  id: string,
+  version: number,
+  digest: string
+) {
+  if (
+    !safeId(uid) ||
+    !/^brief-[a-f0-9]{64}$/.test(id)
+  ) {
+    throw new AccessDenied();
+  }
+
+  const ref = db.doc(
+    "coreBuildJobs/" + id
+  );
+
+  const permit = db.doc(
+    "coreWebsitePreviewPermits/" + id
+  );
+
+  return db.runTransaction(async (tx) => {
+    const job = await tx.get(ref);
+
+    const status = job.get("status");
+
+    const first = status === "held";
+
+    /* Verify customer and preview identity */
+
+    if (
+      job.get("scope.owner") !== uid ||
+
+      job.get("previewDigest") !== digest ||
+
+      (
+        !first &&
+        ![
+          "queued",
+          "running",
+          "completed"
+        ].includes(status)
+      )
+    ) {
+      throw new AccessDenied();
+    }
+
+    /* Only untouched preview reservations
+       may enter the automatic build queue. */
+
+    if (
+      first &&
+      (
+        job.get("stage") !==
+          "Awaiting preview worker authorisation" ||
+
+        job.get("attempts") !== 0 ||
+
+        job.get("progress") !== 0 ||
+
+        job.get("tokens") !== 0 ||
+
+        job.get("costCents") !== 0 ||
+
+        job.get("retryable") !== false ||
+
+        job.get("token") != null ||
+
+        job.get("active") != null ||
+
+        job.get("workflow") != null
+      )
+    ) {
+      throw new AccessDenied();
+    }
+
+    /* Revalidate the complete reservation,
+       quotation, pricing and customer rights. */
+
+    const checked = await validate(
+      db,
+      tx,
+      job,
+      first ? "reserved" : "queued"
+    );
+
+    const now = Date.now();
+
+    if (
+      checked.terms.version !== version ||
+      checked.expires <= now
+    ) {
+      throw new AccessDenied();
+    }
+
+    /* Activate the reservation and build job
+       together in one Firestore transaction. */
+
+    if (first) {
+      tx.update(permit, {
+        state: "queued",
+        queuedAt: now
+      });
+
+      tx.update(ref, {
+        status: "queued",
+        stage: "Website preview queued",
+        updated: now
+      });
+    }
+
+    /* Repeated requests return the existing
+       build state without restarting work. */
+
+    return {
+      id,
+
+      project: checked.project,
+
+      state: "queued",
+
+      jobStatus: first
+        ? "queued"
+        : status,
+
+      expires: checked.expires
+    };
+  });
+}
+
+/* ==========================================
+   COMPLETE PREVIEW VALIDATION
+   ========================================== */
+
+async function validate(
+  db: Firestore,
+  tx: Transaction,
+  job: DocumentSnapshot,
+  expected: "reserved" | "queued"
 ) {
   const id = job.id;
 
-  const scope =
-    job.get("scope");
+  const scope = job.get("scope");
 
-  const uid =
-    scope?.owner;
+  const uid = scope?.owner;
 
-  const project =
-    scope?.project;
+  const project = scope?.project;
 
-  const digest =
-    job.get("previewDigest");
+  const digest = job.get("previewDigest");
 
-  const expires =
-    job.get("previewExpires");
+  const expires = job.get("previewExpires");
 
   /* ========================================
-     VERIFY DEVELOPMENT JOB IDENTITY
+     VERIFY WEBSITE BUILD IDENTITY
      ======================================== */
 
   if (
@@ -101,13 +244,13 @@ export async function checkPreviewWorker(
 
     project !==
       "project-" +
-      fingerprint(
-        JSON.stringify([
-          uid,
-          id,
-          "live"
-        ])
-      ) ||
+        fingerprint(
+          JSON.stringify([
+            uid,
+            id,
+            "live"
+          ])
+        ) ||
 
     scope.quoteId !== id ||
 
@@ -124,7 +267,9 @@ export async function checkPreviewWorker(
     throw new AccessDenied();
   }
 
-  /* VERIFY CUSTOMER ACCOUNT */
+  /* ========================================
+     VALIDATE CUSTOMER ACCOUNT
+     ======================================== */
 
   await checkAccount(
     db,
@@ -132,70 +277,48 @@ export async function checkPreviewWorker(
     uid
   );
 
-  /* ========================================
-     RETRIEVE PREVIEW AUTHORITIES
-     ======================================== */
-
   const [
     permit,
-
     slot,
-
     link,
-
     agreement,
-
     purchase,
-
     flags,
-
     platform
   ] = await tx.getAll(
     db.doc(
-      "coreWebsitePreviewPermits/" +
-      id
+      "coreWebsitePreviewPermits/" + id
     ),
 
     db.doc(
-      "coreWebsitePreviewSlots/" +
-      uid
+      "coreWebsitePreviewSlots/" + uid
     ),
 
     db.doc(
-      "coreDemoRequests/" +
-      id
+      "coreDemoRequests/" + id
     ),
 
     db.doc(
-      "coreAgreements/" +
-      id
+      "coreAgreements/" + id
     ),
 
     db.doc(
-      "appBuilderPurchases/" +
-      project
+      "appBuilderPurchases/" + project
     ),
 
-    db.doc(
-      "settings/coreEngines"
-    ),
+    db.doc("settings/coreEngines"),
 
-    db.doc(
-      "settings/platform"
-    )
+    db.doc("settings/platform")
   );
 
-  const t =
-    permit.get("terms");
+  const t = permit.get("terms");
 
-  const version =
-    permit.get("version");
+  const version = permit.get("version");
 
-  const hash =
-    permit.get("fingerprint");
+  const hash = permit.get("fingerprint");
 
   /* ========================================
-     VERIFY ACTIVE PREVIEW PERMISSION
+     VERIFY RESERVATION AND PLATFORM STATUS
      ======================================== */
 
   if (
@@ -223,7 +346,7 @@ export async function checkPreviewWorker(
 
     permit.get("delivery") !== "demo" ||
 
-    permit.get("state") !== "queued" ||
+    permit.get("state") !== expected ||
 
     permit.get("digest") !== digest ||
 
@@ -269,36 +392,32 @@ export async function checkPreviewWorker(
 
     id !==
       "brief-" +
-      fingerprint(
-        JSON.stringify([
-          uid,
-          version,
-          hash
-        ])
-      )
+        fingerprint(
+          JSON.stringify([
+            uid,
+            version,
+            hash
+          ])
+        )
   ) {
     throw new AccessDenied();
   }
 
   /* ========================================
-     RETRIEVE ORIGINAL CUSTOMER BRIEF
+     RETRIEVE CONFIRMED CUSTOMER BRIEF
      ======================================== */
 
   const source = db.doc(
     "customers/" +
-    uid +
-    "/interviews/scope"
+      uid +
+      "/interviews/scope"
   );
 
   const [
     head,
-
     brief,
-
     quote,
-
     ticket,
-
     rights
   ] = await tx.getAll(
     source,
@@ -320,42 +439,36 @@ export async function checkPreviewWorker(
     )
   );
 
+  const q = quote.data() as
+    | Quote
+    | undefined;
+
+  const d = q?.decision;
+
+  const owner = process.env.STOCKAI_OWNER_UID;
+
   /* ========================================
-     VERIFY COMMERCIAL APPROVAL
+     VERIFY AUTOMATIC OR OWNER APPROVAL
      ======================================== */
 
-  const q =
-    quote.data() as Quote | undefined;
-
-  const d =
-    q?.decision;
-
-  const owner =
-    process.env.STOCKAI_OWNER_UID;
-
-  const approved = q && (
+  const approved =
+    q &&
     (
-      q.status === "automatic" &&
+      (
+        q.status === "automatic" &&
+        !d &&
+        classify(q, q.threshold) === "automatic"
+      ) ||
 
-      !d &&
-
-      classify(
-        q,
-        q.threshold
-      ) === "automatic"
-    ) ||
-
-    (
-      q.status === "approved" &&
-
-      owner &&
-
-      d?.actor === owner
-    )
-  );
+      (
+        q.status === "approved" &&
+        owner &&
+        d?.actor === owner
+      )
+    );
 
   /* ========================================
-     VERIFY DEVELOPMENT REQUIREMENTS
+     VERIFY BRIEF AND QUOTATION INTEGRITY
      ======================================== */
 
   if (
@@ -380,8 +493,7 @@ export async function checkPreviewWorker(
 
     brief.get("scope") !== t.scope ||
 
-    brief.get("answers.engine") !==
-      "website" ||
+    brief.get("answers.engine") !== "website" ||
 
     brief.get("pending")?.length !== 0 ||
 
@@ -399,39 +511,26 @@ export async function checkPreviewWorker(
 
     ticket.get("fingerprint") !== hash ||
 
-    ticket.get(
-      "assessment.verified"
-    ) !== true ||
+    ticket.get("assessment.verified") !== true ||
 
-    ticket.get(
-      "assessment.fingerprint"
-    ) !== hash ||
+    ticket.get("assessment.fingerprint") !== hash ||
 
-    ticket.get(
-      "assessment.pages"
-    ) !== t.pages ||
+    ticket.get("assessment.pages") !== t.pages ||
 
-    ticket.get(
-      "assessment.domain"
-    ) !== t.domain ||
+    ticket.get("assessment.domain") !== t.domain ||
 
     scope.brief !==
       t.scope +
-
-      "\nConfirmed website: " +
-
-      t.pages +
-
-      " pages, domain: " +
-
-      t.domain
+        "\nConfirmed website: " +
+        t.pages +
+        " pages, domain: " +
+        t.domain
   ) {
     throw new AccessDenied();
   }
 
   /* ========================================
-     VERIFY CUSTOMER INTELLECTUAL PROPERTY
-     AND LEARNING PERMISSIONS
+     VERIFY CUSTOMER OWNERSHIP RIGHTS
      ======================================== */
 
   const r = rights.data();
@@ -459,53 +558,50 @@ export async function checkPreviewWorker(
 
     (
       r.kind === "standard"
+        ? (
+            r.state !== "cleared" ||
 
-        ? r.state !== "cleared" ||
+            r.fee !== 0 ||
 
-          r.fee !== 0 ||
+            (r.share === true) !== t.rights.share
+          )
+        : (
+            ![
+              "restricted",
+              "exclusive"
+            ].includes(r.kind) ||
 
-          (
-            r.share === true
-          ) !== t.rights.share
+            r.state !== "approved" ||
 
-        : ![
-            "restricted",
-            "exclusive"
-          ].includes(r.kind) ||
+            !owner ||
 
-          r.state !== "approved" ||
+            r.actor !== owner ||
 
-          !owner ||
+            r.share !== false ||
 
-          r.actor !== owner ||
+            !d ||
 
-          r.share !== false ||
-
-          !d ||
-
-          d.at !== r.decidedAt
+            d.at !== r.decidedAt
+          )
     )
   ) {
     throw new AccessDenied();
   }
 
   /* ========================================
-     VERIFY ORIGINAL QUOTATION AMOUNTS
+     VERIFY FINAL PROJECT PRICING
      ======================================== */
 
   const prices =
     d?.prices ??
-    q.lines.map(l => l.price);
+    q.lines.map((l) => l.price);
 
   const subtotal = prices.reduce(
-    (sum, price) =>
-      sum + price,
-
+    (sum, price) => sum + price,
     0
   );
 
-  const pricing =
-    job.get("pricing");
+  const pricing = job.get("pricing");
 
   if (
     !Array.isArray(t.lines) ||
@@ -517,17 +613,12 @@ export async function checkPreviewWorker(
     q.lines.some(
       (l, i) =>
         l.label !== t.lines[i]?.label ||
-
         prices[i] !== t.lines[i]?.price
     ) ||
 
-    (
-      d?.total ?? subtotal
-    ) !== t.price ||
+    (d?.total ?? subtotal) !== t.price ||
 
-    (
-      d?.monthly ?? q.monthly
-    ) !== t.monthly ||
+    (d?.monthly ?? q.monthly) !== t.monthly ||
 
     pricing?.currency !== "ZAR" ||
 
@@ -540,9 +631,8 @@ export async function checkPreviewWorker(
     pricing.adjustment !==
       t.price - subtotal ||
 
-    JSON.stringify(
-      pricing.prices
-    ) !== JSON.stringify(prices) ||
+    JSON.stringify(pricing.prices) !==
+      JSON.stringify(prices) ||
 
     expires <= Date.now()
   ) {
