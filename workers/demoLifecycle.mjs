@@ -1,17 +1,13 @@
-import {
-  randomUUID
-} from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import {
   setTimeout as wait
 } from "node:timers/promises";
 
-import {
-  startDemo
-} from "./demoHost.mjs";
+import { startDemo } from "./demoHost.mjs";
 
 import {
-  access
+  customerPreviewAccess
 } from "../src/lib/previewAccess.mjs";
 
 import {
@@ -40,9 +36,7 @@ export async function hostOne(
 ) {
   signal.throwIfAborted();
 
-  if (
-    !["test", "live"].includes(mode)
-  ) {
+  if (!["test", "live"].includes(mode)) {
     throw Error("Invalid mode");
   }
 
@@ -51,15 +45,9 @@ export async function hostOne(
      ======================================== */
 
   try {
-    await stageRevision(
-      db,
-      mode,
-      api
-    );
+    await stageRevision(db, mode, api);
   } catch {
-    console.warn(
-      "Revision staging unavailable"
-    );
+    console.warn("Revision staging unavailable");
   }
 
   const queue = db
@@ -78,7 +66,6 @@ export async function hostOne(
       platform
     ] = await tx.getAll(
       db.doc("settings/coreEngines"),
-
       db.doc("settings/platform")
     );
 
@@ -87,12 +74,8 @@ export async function hostOne(
         flags.data() ?? {},
         "website"
       ) ||
-
-      platform.get("maintenance") ===
-        true ||
-
-      platform.get("demosPaused") ===
-        true
+      platform.get("maintenance") === true ||
+      platform.get("demosPaused") === true
     );
   }
 
@@ -100,144 +83,102 @@ export async function hostOne(
      CLAIM AVAILABLE HOSTING JOB
      ======================================== */
 
-  const claim =
-    await db.runTransaction(
-      async tx => {
-        if (
-          await paused(tx) ||
-
-          signal.aborted
-        ) {
-          return "paused";
-        }
-
-        const now = Date.now();
-
-        /* RECOVER INTERRUPTED HOSTING JOBS */
-
-        const old = await tx.get(
-          queue
-            .where(
-              "status",
-              "in",
-              [
-                "starting",
-                "hosting"
-              ]
-            )
-            .where(
-              "leaseUntil",
-              "<=",
-              now
-            )
-            .orderBy("leaseUntil")
-            .limit(1)
-        );
-
-        /* RETRIEVE VERIFIED WEBSITE PACKAGE */
-
-        const batch = old.empty
-          ? await tx.get(
-              queue
-                .where(
-                  "status",
-                  "==",
-                  "verified"
-                )
-                .orderBy("verifiedAt")
-                .limit(1)
-            )
-          : old;
-
-        const row = batch.docs[0];
-
-        if (!row) {
-          return "idle";
-        }
-
-        const slot = row.data();
-
-        const {
-          job,
-          owner,
-          project,
-          receipt,
-          hostAttempts: n = 0
-        } = slot;
-
-        /* VERIFY RELEASE AND RETRY LIMIT */
-
-        if (
-          !api.validId(job) ||
-
-          !api.safeId(owner) ||
-
-          !api.safeId(project) ||
-
-          receipt !== row.id ||
-
-          !/^package-v1-[a-f0-9]{64}$/.test(
-            receipt
-          ) ||
-
-          !Number.isSafeInteger(n) ||
-
-          n < 0 ||
-
-          n >= 3
-        ) {
-          tx.update(
-            row.ref,
-            {
-              status: "hosting_failed",
-
-              updated: now,
-
-              lease: null,
-
-              leaseUntil: null,
-
-              reason:
-                "Invalid deployment or hosting retry limit"
-            }
-          );
-
-          return "hosting_failed";
-        }
-
-        /* RESERVE HOSTING CAPACITY */
-
-        tx.update(
-          row.ref,
-          {
-            status: "starting",
-
-            hostAttempts: n + 1,
-
-            lease,
-
-            leaseUntil:
-              now + 240000,
-
-            updated: now,
-
-            reason: null
-          }
-        );
-
-        return {
-          ref: row.ref,
-
-          slot,
-
-          attempt: n + 1
-        };
+  const claim = await db.runTransaction(
+    async (tx) => {
+      if (
+        (await paused(tx)) ||
+        signal.aborted
+      ) {
+        return "paused";
       }
-    );
 
-  if (
-    typeof claim === "string"
-  ) {
+      const now = Date.now();
+
+      /* Recover interrupted hosting jobs */
+
+      const old = await tx.get(
+        queue
+          .where(
+            "status",
+            "in",
+            ["starting", "hosting"]
+          )
+          .where("leaseUntil", "<=", now)
+          .orderBy("leaseUntil")
+          .limit(1)
+      );
+
+      /* Retrieve verified website package */
+
+      const batch = old.empty
+        ? await tx.get(
+            queue
+              .where("status", "==", "verified")
+              .orderBy("verifiedAt")
+              .limit(1)
+          )
+        : old;
+
+      const row = batch.docs[0];
+
+      if (!row) {
+        return "idle";
+      }
+
+      const slot = row.data();
+
+      const {
+        job,
+        owner,
+        project,
+        receipt,
+        hostAttempts: n = 0
+      } = slot;
+
+      /* Verify release identity and retry limit */
+
+      if (
+        !api.validId(job) ||
+        !api.safeId(owner) ||
+        !api.safeId(project) ||
+        receipt !== row.id ||
+        !/^package-v1-[a-f0-9]{64}$/.test(receipt) ||
+        !Number.isSafeInteger(n) ||
+        n < 0 ||
+        n >= 3
+      ) {
+        tx.update(row.ref, {
+          status: "hosting_failed",
+          updated: now,
+          lease: null,
+          leaseUntil: null,
+          reason:
+            "Invalid deployment or hosting retry limit"
+        });
+
+        return "hosting_failed";
+      }
+
+      /* Reserve hosting capacity */
+
+      tx.update(row.ref, {
+        status: "starting",
+        hostAttempts: n + 1,
+        lease,
+        leaseUntil: now + 240000,
+        updated: now,
+        reason: null
+      });
+
+      return {
+        ref: row.ref,
+        slot,
+        attempt: n + 1
+      };
+    }
+  );
+
+  if (typeof claim === "string") {
     return claim;
   }
 
@@ -257,185 +198,146 @@ export async function hostOne(
     digest
   } = slot;
 
-  const revised =
-    revisionId !== undefined;
+  const revised = revisionId !== undefined;
 
   const source = db.doc(
     "coreBuildJobs/" + job
   );
 
   let host;
-
   let expires;
+  let deadline;
 
   /* ========================================
      MAINTAIN ACTIVE HOSTING AUTHORITY
      ======================================== */
 
-  async function update(
-    failed = false
-  ) {
-    return db.runTransaction(
-      async tx => {
-        const row =
-          await tx.get(ref);
+  async function update(failed = false) {
+    return db.runTransaction(async (tx) => {
+      const row = await tx.get(ref);
 
-        const stopped =
-          await paused(tx);
+      const stopped = await paused(tx);
 
-        const active = await access(
-          db,
-          tx,
-          job,
-          owner
-        );
+      const active = await customerPreviewAccess(
+        db,
+        tx,
+        job,
+        owner
+      );
 
-        const now = Date.now();
+      const now = Date.now();
 
-        /* PREVENT STALE HOSTING WORKERS */
+      /* Prevent stale hosting workers */
 
-        if (
-          row.get("lease") !==
-            lease ||
+      if (
+        row.get("lease") !== lease ||
 
-          !(
-            row.get("leaseUntil") >
-            now
-          ) ||
+        !(row.get("leaseUntil") > now) ||
 
-          ![
-            "starting",
-            "hosting"
-          ].includes(
-            row.get("status")
-          ) ||
+        !["starting", "hosting"].includes(
+          row.get("status")
+        ) ||
 
-          [
-            "receipt",
-            "mode",
-            "job",
-            "owner",
-            "project",
-            "revisionId",
-            "candidateId",
-            "digest"
-          ].some(
-            field =>
-              row.get(field) !==
-                slot[field]
-          )
-        ) {
-          return "stale";
-        }
+        [
+          "receipt",
+          "mode",
+          "job",
+          "owner",
+          "project",
+          "revisionId",
+          "candidateId",
+          "digest"
+        ].some(
+          (field) =>
+            row.get(field) !== slot[field]
+        )
+      ) {
+        return "stale";
+      }
 
-        /* RELEASE HOSTING CAPACITY */
+      /* Release hosting capacity */
 
-        function release(
+      function release(status, extra = {}) {
+        tx.update(ref, {
           status,
-          extra = {}
-        ) {
-          tx.update(
-            ref,
-            {
-              status,
+          updated: now,
+          lease: null,
+          leaseUntil: null,
+          expires: null,
+          ...extra
+        });
 
-              updated: now,
+        return status;
+      }
 
-              lease: null,
+      /* Platform pause or shutdown */
 
-              leaseUntil: null,
+      if (stopped || signal.aborted) {
+        return release("verified", {
+          hostAttempts: attempt - 1
+        });
+      }
 
-              expires: null,
+      /* Expire authorised pre-payment previews */
 
-              ...extra
-            }
-          );
+      if (
+        Number.isSafeInteger(deadline) &&
+        now >= deadline
+      ) {
+        return release("expired");
+      }
 
-          return status;
-        }
+      /* Automatic hosting retries */
 
-        /* PLATFORM PAUSE OR SHUTDOWN */
-
-        if (
-          stopped ||
-          signal.aborted
-        ) {
-          return release(
-            "verified",
-            {
-              hostAttempts:
-                attempt - 1
-            }
-          );
-        }
-
-        /* AUTOMATIC HOSTING RETRIES */
-
-        if (failed) {
-          return release(
-            attempt >= 3
-              ? "hosting_failed"
-              : "verified",
-
-            {
-              reason:
-                "Preview launch or health check failed"
-            }
-          );
-        }
-
-        /* VERIFY ACTIVE WEBSITE VERSION */
-
-        if (
-          !active ||
-
-          active.mode !== mode ||
-
-          active.project !== project ||
-
-          active.receipt !== receipt ||
-
-          active.lease !== lease
-        ) {
-          return release(
-            "hosting_failed",
-            {
-              reason:
-                "Deployment authority changed"
-            }
-          );
-        }
-
-        /* EXPIRE COMPLETED PREVIEW */
-
-        if (now >= expires) {
-          return release(
-            "expired"
-          );
-        }
-
-        /* RENEW ACTIVE HOSTING LEASE */
-
-        tx.update(
-          ref,
+      if (failed) {
+        return release(
+          attempt >= 3
+            ? "hosting_failed"
+            : "verified",
           {
-            status: "hosting",
-
-            updated: now,
-
-            expires,
-
-            leaseUntil: Math.min(
-              expires + 30000,
-
-              now + 90000
-            )
+            reason:
+              "Preview launch or health check failed"
           }
         );
-
-        return "hosting";
       }
-    );
+
+      /* Verify active website version */
+
+      if (
+        !active ||
+        active.mode !== mode ||
+        active.project !== project ||
+        active.receipt !== receipt ||
+        active.lease !== lease
+      ) {
+        return release("hosting_failed", {
+          reason: "Deployment authority changed"
+        });
+      }
+
+      /* Expire completed preview */
+
+      if (
+        now >= expires ||
+        !Number.isSafeInteger(expires)
+      ) {
+        return release("expired");
+      }
+
+      /* Renew active hosting lease */
+
+      tx.update(ref, {
+        status: "hosting",
+        updated: now,
+        expires,
+        leaseUntil: Math.min(
+          expires + 30000,
+          now + 90000
+        )
+      });
+
+      return "hosting";
+    });
   }
 
   /* ========================================
@@ -446,31 +348,26 @@ export async function hostOne(
     let snapshot;
 
     if (revised) {
-      /* REVISED WEBSITE PACKAGE */
+      /* Revised website package */
 
       snapshot = await loadRevision(
         db,
         slot,
         image
       );
-
     } else {
-      /* ORIGINAL WEBSITE PACKAGE */
+      /* Original website package */
 
-      const files =
-        await api.readDemoPackage(
-          db,
-
-          job,
-
-          {
-            owner,
-            project,
-            mode
-          },
-
-          receipt
-        );
+      const files = await api.readDemoPackage(
+        db,
+        job,
+        {
+          owner,
+          project,
+          mode
+        },
+        receipt
+      );
 
       const manifest = await source
         .collection("artifacts")
@@ -478,82 +375,93 @@ export async function hostOne(
         .get();
 
       if (
-        manifest.get("receipt") !==
-          receipt
+        manifest.get("receipt") !== receipt
       ) {
-        throw Error(
-          "Package changed"
-        );
+        throw Error("Package changed");
       }
 
       snapshot = {
-        base:
-          manifest.get("base"),
-
-        digest:
-          manifest.get("digest"),
-
+        base: manifest.get("base"),
+        digest: manifest.get("digest"),
         files
       };
     }
 
     signal.throwIfAborted();
 
-    /* VERIFY HOSTING RESERVATION */
+    /* ======================================
+       VERIFY HOSTING RESERVATION
+       ====================================== */
 
-    const current =
-      await ref.get();
+    const [
+      current,
+      build
+    ] = await Promise.all([
+      ref.get(),
+      source.get()
+    ]);
+
+    deadline = build.get("previewExpires");
+
+    const marked =
+      deadline !== undefined ||
+      build.get("previewDigest") !== undefined;
 
     if (
-      current.get("lease") !==
-        lease ||
+      marked &&
+      (
+        !Number.isSafeInteger(deadline) ||
+        deadline <= Date.now()
+      )
+    ) {
+      return await update();
+    }
 
+    if (
+      current.get("lease") !== lease ||
       current.get("leaseUntil") <
         Date.now() + 160000
     ) {
       return "stale";
     }
 
-    /* START ISOLATED WEBSITE HOST */
+    /* ======================================
+       START ISOLATED WEBSITE HOST
+       ====================================== */
 
     host = await launch(
       image,
-
       snapshot,
-
       signal
     );
 
-    expires =
-      Date.now() + 1800000;
+    /* Maximum thirty-minute hosting session.
+       Pre-payment sessions must also respect
+       the authorised preview deadline. */
+
+    expires = Math.min(
+      Date.now() + 1800000,
+      marked ? deadline : Infinity
+    );
 
     /* ======================================
        ACTIVATE SUCCESSFUL WEBSITE REVISION
        ====================================== */
 
     if (revised) {
-      const result =
-        await activateRevision(
-          db,
-
-          {
-            id: revisionId,
-
-            candidateId,
-
-            digest,
-
-            mode,
-
-            lease,
-
-            expires
-          },
-
-          host,
-
-          signal
-        );
+      const result = await activateRevision(
+        db,
+        {
+          id: revisionId,
+          candidateId,
+          digest,
+          mode,
+          lease,
+          expires
+        },
+        host,
+        signal
+      );
 
       if (
         ![
@@ -571,86 +479,65 @@ export async function hostOne(
 
     while (true) {
       if (host.closed) {
-        throw Error(
-          "Host stopped"
-        );
+        throw Error("Host stopped");
       }
 
-      const status =
-        await update();
+      const status = await update();
 
-      if (
-        status !== "hosting"
-      ) {
+      if (status !== "hosting") {
         return status;
       }
 
-      /* REGISTER ACTIVE PREVIEW */
+      /* Register active preview */
 
-      previews.set(
-        receipt,
-        {
-          owner,
-          project,
-          mode,
-          lease,
-          expires,
-          host
-        }
-      );
+      previews.set(receipt, {
+        owner,
+        project,
+        mode,
+        lease,
+        expires,
+        host
+      });
 
-      /* CONTINUOUS HEALTH MONITORING */
+      /* Continuous health monitoring */
 
       await wait(
         Math.min(
           30000,
-
           Math.max(
             0,
             expires - Date.now()
           )
         ),
-
         undefined,
-
         {
           signal
         }
       );
 
-      if (
-        Date.now() >= expires
-      ) {
+      if (Date.now() >= expires) {
         return await update();
       }
 
-      const home =
-        await host.page("/");
+      const home = await host.page("/");
 
       if (
         home.status !== 200 ||
-
         home.type !== "text/html" ||
-
         !home.body?.length
       ) {
-        throw Error(
-          "Homepage unavailable"
-        );
+        throw Error("Homepage unavailable");
       }
     }
-
   } catch {
     return await update(true);
-
   } finally {
     /* ======================================
        CLEAN UP HOSTING RESOURCES
        ====================================== */
 
     if (
-      previews.get(receipt)?.lease ===
-        lease
+      previews.get(receipt)?.lease === lease
     ) {
       previews.delete(receipt);
     }
