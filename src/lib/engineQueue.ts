@@ -1,6 +1,15 @@
 import "server-only";
 
 import {
+  isPreviewJob,
+  checkPreviewWorker
+} from "./previewWorkerAccess";
+
+import {
+  AccessDenied
+} from "./productionAccess";
+
+import {
   randomUUID
 } from "node:crypto";
 
@@ -18,11 +27,19 @@ import type {
   RequestScope
 } from "./coreDispatch";
 
+/* ==========================================
+   STOCKAI-PRO CORE ENGINE REGISTRY
+   ========================================== */
+
 export const engines = [
   "core",
+
   "website",
+
   "apps",
+
   "software",
+
   "business"
 ] as const;
 
@@ -68,30 +85,43 @@ type Approval = {
   selected: Feature[];
 };
 
+/* ==========================================
+   BUILD IDENTIFIER VALIDATION
+   ========================================== */
+
 export const validId = (
   id: string
 ) =>
   typeof id === "string" &&
   /^[A-Za-z0-9-]{1,100}$/.test(id);
 
+/* ==========================================
+   ENGINE AVAILABILITY
+   ========================================== */
+
 export function enabled(
   flags: Record<string, unknown>,
+
   key: string
 ) {
   return (
     flags.core === true &&
+
     flags[key] === true
   );
 }
 
-// Compatibility check.
-// New jobs are created atomically
-// with the quote decision.
+/* ==========================================
+   VERIFY EXISTING DEVELOPMENT QUEUE ENTRY
+   ========================================== */
 
 export async function enqueue(
   db: Firestore,
+
   id: string,
+
   engine: Job["engine"],
+
   approval?: Approval
 ) {
   if (!validId(id)) {
@@ -104,7 +134,8 @@ export async function enqueue(
     "coreBuildJobs"
   ).doc(id).get();
 
-  const f = job.get("finance");
+  const f =
+    job.get("finance");
 
   if (
     !job.exists ||
@@ -143,8 +174,13 @@ export async function enqueue(
   }
 }
 
+/* ==========================================
+   CLAIM DEVELOPMENT JOB
+   ========================================== */
+
 export async function claim(
   db: Firestore,
+
   id: string
 ) {
   if (!validId(id)) {
@@ -161,6 +197,7 @@ export async function claim(
     async tx => {
       const [
         config,
+
         job
       ] = await tx.getAll(
         db.doc(
@@ -170,14 +207,12 @@ export async function claim(
         ref
       );
 
-      const engine = job.get(
-        "engine"
-      );
+      const engine =
+        job.get("engine");
 
       if (
-        job.get(
-          "status"
-        ) !== "queued" ||
+        job.get("status") !==
+          "queued" ||
 
         !engines
           .slice(1)
@@ -191,31 +226,88 @@ export async function claim(
         return null;
       }
 
-      const token = randomUUID();
+      /* ====================================
+         VERIFY UNPAID PREVIEW AUTHORISATION
+         ==================================== */
 
-      tx.update(ref, {
-        token,
+      if (isPreviewJob(job)) {
+        try {
+          await checkPreviewWorker(
+            db,
+            tx,
+            job
+          );
 
-        status: "running",
+        } catch (e) {
+          if (
+            !(e instanceof AccessDenied)
+          ) {
+            throw e;
+          }
 
-        stage: "Starting",
+          tx.update(
+            ref,
 
-        updated: Date.now(),
+            {
+              status: "held",
 
-        attempts:
-          job.get("attempts") + 1,
+              stage:
+                "Preview authorisation required",
 
-        retryable: false
-      });
+              updated:
+                Date.now(),
+
+              retryable:
+                false
+            }
+          );
+
+          return null;
+        }
+      }
+
+      /* CREATE UNIQUE WORKER TOKEN */
+
+      const token =
+        randomUUID();
+
+      tx.update(
+        ref,
+
+        {
+          token,
+
+          status:
+            "running",
+
+          stage:
+            "Starting",
+
+          updated:
+            Date.now(),
+
+          attempts:
+            job.get("attempts") + 1,
+
+          retryable:
+            false
+        }
+      );
 
       return token;
     }
   );
 }
 
+/* ==========================================
+   RETRIEVE VERIFIED DEVELOPMENT SCOPE
+   ========================================== */
+
 export async function buildScope(
   db: Firestore,
+
   id: string,
+
   token: string
 ) {
   if (!validId(id) || !token) {
@@ -232,27 +324,24 @@ export async function buildScope(
         ).doc(id)
       );
 
-      if (
-        job.get(
-          "status"
-        ) !== "running" ||
+      /* VERIFY CURRENT WORKER TOKEN */
 
-        job.get(
-          "token"
-        ) !== token
+      if (
+        job.get("status") !==
+          "running" ||
+
+        job.get("token") !== token
       ) {
         throw Error(
           "Stale worker"
         );
       }
 
-      const scope = job.get(
-        "scope"
-      );
+      const scope =
+        job.get("scope");
 
-      const f = job.get(
-        "finance"
-      );
+      const f =
+        job.get("finance");
 
       const owner =
         scope?.owner ?? f?.owner;
@@ -263,9 +352,26 @@ export async function buildScope(
       const mode =
         scope?.mode ?? f?.mode;
 
+      /* ====================================
+         VERIFY CURRENT PREVIEW PERMISSION
+         ==================================== */
+
+      const preview =
+        isPreviewJob(job);
+
+      if (preview) {
+        await checkPreviewWorker(
+          db,
+          tx,
+          job
+        );
+      }
+
       if (!scope && !f) {
         return null;
       }
+
+      /* VERIFY DEMONSTRATION SCOPE */
 
       if (
         scope &&
@@ -281,24 +387,35 @@ export async function buildScope(
         );
       }
 
-      const p = await tx.get(
-        db.collection(
-          "appBuilderPurchases"
-        ).doc(project)
-      );
+      /* ====================================
+         EXISTING PURCHASED PROJECT ACCESS
+         ==================================== */
 
-      if (
-        p.get("ownerUid") !== owner ||
-
-        environment(
-          p.get("mode"),
-          p.get("status")
-        ) !== mode
-      ) {
-        throw Error(
-          "Ownership changed"
+      if (!preview) {
+        const p = await tx.get(
+          db.collection(
+            "appBuilderPurchases"
+          ).doc(project)
         );
+
+        if (
+          p.get("ownerUid") !== owner ||
+
+          environment(
+            p.get("mode"),
+
+            p.get("status")
+          ) !== mode
+        ) {
+          throw Error(
+            "Ownership changed"
+          );
+        }
       }
+
+      /* ====================================
+         FINANCIAL DATABASE PERMISSIONS
+         ==================================== */
 
       if (f) {
         const book = await tx.get(
@@ -314,23 +431,19 @@ export async function buildScope(
 
           f.mode !== mode ||
 
-          book.get(
-            "owner"
-          ) !== owner ||
+          book.get("owner") !== owner ||
 
-          book.get(
-            "project"
-          ) !== project ||
+          book.get("project") !== project ||
 
-          book.get(
-            "mode"
-          ) !== mode
+          book.get("mode") !== mode
         ) {
           throw Error(
             "Book mismatch"
           );
         }
       }
+
+      /* RETURN VERIFIED DEVELOPMENT SCOPE */
 
       return {
         scope: scope as
@@ -372,9 +485,15 @@ export async function buildScope(
   );
 }
 
+/* ==========================================
+   RETRIEVE FINANCIAL DEVELOPMENT SCOPE
+   ========================================== */
+
 export async function financialScope(
   db: Firestore,
+
   id: string,
+
   token: string
 ) {
   return (
@@ -388,17 +507,28 @@ export async function financialScope(
   );
 }
 
+/* ==========================================
+   DEVELOPMENT PROGRESS REPORTING
+   ========================================== */
+
 export async function report(
   db: Firestore,
+
   id: string,
+
   token: string,
 
   data: Pick<
     Job,
+
     | "progress"
+
     | "stage"
+
     | "tokens"
+
     | "costCents"
+
     | "retryable"
   > & {
     status:
@@ -409,12 +539,19 @@ export async function report(
 ) {
   const {
     status,
+
     stage,
+
     progress,
+
     tokens,
+
     costCents,
+
     retryable
   } = data;
+
+  /* VERIFY PROGRESS INFORMATION */
 
   if (
     !validId(id) ||
@@ -460,16 +597,16 @@ export async function report(
 
   await db.runTransaction(
     async tx => {
-      const job = await tx.get(ref);
+      const job =
+        await tx.get(ref);
+
+      /* PREVENT STALE PROGRESS UPDATES */
 
       if (
-        job.get(
-          "status"
-        ) !== "running" ||
+        job.get("status") !==
+          "running" ||
 
-        job.get(
-          "token"
-        ) !== token ||
+        job.get("token") !== token ||
 
         tokens <
           job.get("tokens") ||
@@ -485,6 +622,8 @@ export async function report(
         );
       }
 
+      /* ENFORCE STRUCTURED DEVELOPMENT TASKS */
+
       if (
         job.get("scope") &&
 
@@ -499,6 +638,18 @@ export async function report(
         );
       }
 
+      /* RECHECK UNPAID PREVIEW PERMISSIONS */
+
+      if (isPreviewJob(job)) {
+        await checkPreviewWorker(
+          db,
+          tx,
+          job
+        );
+      }
+
+      /* SAVE DEVELOPMENT PROGRESS */
+
       const update = {
         status,
 
@@ -510,21 +661,28 @@ export async function report(
 
         costCents,
 
-        updated: Date.now(),
+        updated:
+          Date.now(),
 
         retryable:
           status === "failed" &&
           retryable === true
       };
 
-      tx.update(ref, {
-        ...update,
+      tx.update(
+        ref,
 
-        token:
-          status === "running"
-            ? token
-            : null
-      });
+        {
+          ...update,
+
+          token:
+            status === "running"
+              ? token
+              : null
+        }
+      );
+
+      /* RECORD COMPLETED WORKER ATTEMPTS */
 
       if (status !== "running") {
         tx.create(
