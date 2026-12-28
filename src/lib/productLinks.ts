@@ -1,5 +1,12 @@
 import "server-only";
 
+import { AccessDenied } from "./productionAccess";
+
+import {
+  isPreviewJob,
+  checkPreviewWorker
+} from "./previewWorkerAccess";
+
 import {
   createHash,
   randomBytes,
@@ -12,6 +19,7 @@ import type {
 } from "firebase-admin/firestore";
 
 import { enabled } from "./engineQueue";
+
 import { environment } from "./projectFinance";
 
 const hash = (text: string) =>
@@ -29,10 +37,14 @@ export const productId = (
   job: string
 ) => hash("website-demo-v1:" + job);
 
+// Verify the product connection and determine
+// whether the requested access is authorised.
+
 async function verified(
   db: Firestore,
   tx: Transaction,
   id: string,
+  allowPreview: boolean,
   secret?: string
 ) {
   if (!valid(id)) return null;
@@ -41,9 +53,7 @@ async function verified(
     .collection("coreProductLinks")
     .doc(id);
 
-  const link = (
-    await tx.get(ref)
-  ).data();
+  const link = (await tx.get(ref)).data();
 
   if (
     !link ||
@@ -75,6 +85,9 @@ async function verified(
   const fresh =
     !Number.isSafeInteger(link.windowStart) ||
     at - link.windowStart >= 60000;
+
+  // Limit connector requests to twelve
+  // per minute for each active product key.
 
   if (
     secret !== undefined &&
@@ -109,13 +122,11 @@ async function verified(
   ] = await tx.getAll(
     job,
 
-    db.collection(
-      "appBuilderPurchases"
-    ).doc(link.project),
+    db.collection("appBuilderPurchases")
+      .doc(link.project),
 
-    db.collection(
-      "coreAgreements"
-    ).doc(link.job),
+    db.collection("coreAgreements")
+      .doc(link.job),
 
     db.doc("settings/platform"),
 
@@ -131,79 +142,31 @@ async function verified(
     "workflow.receipts.packageDemo"
   );
 
+  // Both previews and purchased websites must
+  // have successfully completed packaging.
+
   if (
-    !enabled(
-      engines.data() ?? {},
-      "website"
-    ) ||
-
+    !enabled(engines.data() ?? {}, "website") ||
     platform.get("maintenance") === true ||
-
     platform.get("demosPaused") === true ||
-
     j.get("status") !== "completed" ||
-
     j.get("engine") !== "website" ||
-
     scope?.delivery !== "demo" ||
-
     scope.quoteId !== link.job ||
-
     scope.owner !== link.owner ||
-
     scope.project !== link.project ||
-
     scope.mode !== link.mode ||
-
-    purchase.get("ownerUid") !== link.owner ||
-
-    purchase.get("quoteId") !== link.job ||
-
-    environment(
-      purchase.get("mode"),
-      purchase.get("status")
-    ) !== link.mode ||
-
-    agreement.get("owner") !== link.owner ||
-
-    agreement.get(
-      "receipt.project"
-    ) !== link.project ||
-
-    agreement.get(
-      "terms.mode"
-    ) !== link.mode ||
-
-    agreement.get(
-      "terms.id"
-    ) !== link.job ||
-
-    agreement.get("paymentStatus") !== (
-      link.mode === "test"
-        ? "test_only"
-        : "verified"
-    ) ||
-
-    j.get(
-      "workflow.receipts.assistant"
-    ) !== link.assistant ||
-
-    j.get(
-      "workflow.receipts.generate"
-    ) !== link.source ||
-
+    j.get("workflow.receipts.assistant") !==
+      link.assistant ||
+    j.get("workflow.receipts.generate") !==
+      link.source ||
     !/^checked-v1-[a-f0-9]{64}$/.test(
       j.get("workflow.receipts.tests")
     ) ||
-
     typeof pack !== "string" ||
-
     !pack ||
-
     task.get("status") !== "completed" ||
-
     task.get("receipt") !== pack ||
-
     (
       secret !== undefined &&
       link.pack !== pack
@@ -211,6 +174,46 @@ async function verified(
   ) {
     return null;
   }
+
+  // Only explicitly permitted directory operations
+  // may use pre-payment preview authorisation.
+
+  if (isPreviewJob(j)) {
+    if (!allowPreview) {
+      return null;
+    }
+
+    try {
+      await checkPreviewWorker(db, tx, j);
+    } catch (error) {
+      if (error instanceof AccessDenied) {
+        return null;
+      }
+
+      throw error;
+    }
+  } else if (
+    purchase.get("ownerUid") !== link.owner ||
+    purchase.get("quoteId") !== link.job ||
+    environment(
+      purchase.get("mode"),
+      purchase.get("status")
+    ) !== link.mode ||
+    agreement.get("owner") !== link.owner ||
+    agreement.get("receipt.project") !== link.project ||
+    agreement.get("terms.mode") !== link.mode ||
+    agreement.get("terms.id") !== link.job ||
+    agreement.get("paymentStatus") !==
+      (
+        link.mode === "test"
+          ? "test_only"
+          : "verified"
+      )
+  ) {
+    return null;
+  }
+
+  // Record authorised product directory activity.
 
   if (secret !== undefined) {
     tx.update(ref, {
@@ -248,11 +251,12 @@ export async function issueProductKey(
   const secret = randomBytes(32)
     .toString("hex");
 
-  return db.runTransaction(async tx => {
+  return db.runTransaction(async (tx) => {
     const result = await verified(
       db,
       tx,
-      id
+      id,
+      true
     );
 
     if (
@@ -326,17 +330,20 @@ export async function directory(
 ) {
   if (!valid(secret)) return null;
 
-  return db.runTransaction(async tx => {
+  return db.runTransaction(async (tx) => {
     const result = await verified(
       db,
       tx,
       id,
+      true,
       secret
     );
 
     if (!result) return null;
 
-    if (result.limited) return result;
+    if (result.limited) {
+      return result;
+    }
 
     const { link } = result;
 
@@ -363,6 +370,9 @@ export async function directory(
 // Private customer access.
 // The owner UID must originate from a verified
 // StockAI-Pro customer session.
+//
+// Pre-payment preview permission cannot authorise
+// private purchased-product operations.
 
 export async function ownerProduct(
   db: Firestore,
@@ -373,29 +383,21 @@ export async function ownerProduct(
   const result = await verified(
     db,
     tx,
-    id
+    id,
+    false
   );
 
   if (!result || result.limited) {
     return null;
   }
 
-  const {
-    link,
-    pack
-  } = result;
+  const { link, pack } = result;
 
   if (
     link.owner !== owner ||
-
     !valid(link.keyHash) ||
-
     link.pack !== pack ||
-
-    !Number.isSafeInteger(
-      link.version
-    ) ||
-
+    !Number.isSafeInteger(link.version) ||
     link.version < 1
   ) {
     return null;
