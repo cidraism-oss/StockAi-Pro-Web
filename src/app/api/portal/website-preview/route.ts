@@ -1,10 +1,6 @@
-import {
-  randomBytes
-} from "node:crypto";
+import { randomBytes } from "node:crypto";
 
-import {
-  identity
-} from "@/lib/identity";
+import { identity } from "@/lib/identity";
 
 import {
   Blocked,
@@ -12,7 +8,7 @@ import {
 } from "@/lib/uploadShield";
 
 import {
-  access,
+  customerPreviewAccess,
   hash,
   previewDomain
 } from "@/lib/previewAccess.mjs";
@@ -30,10 +26,8 @@ const reply = (
     body,
     {
       status,
-
       headers: {
-        "Cache-Control":
-          "private, no-store"
+        "Cache-Control": "private, no-store"
       }
     }
   );
@@ -46,30 +40,24 @@ export async function POST(
   req: Request
 ) {
   try {
-    const user =
-      await identity(req);
+    /* Verify authenticated customer */
 
-    if (
-      user?.role !== "customer"
-    ) {
+    const user = await identity(req);
+
+    if (user?.role !== "customer") {
       return reply({}, 403);
     }
+
+    /* Validate incoming request */
 
     const {
       job,
       action
-    } = await readJson(
-      req,
-      4096
-    );
+    } = await readJson(req, 4096);
 
     if (
       typeof job !== "string" ||
-
-      ![
-        "status",
-        "open"
-      ].includes(action)
+      !["status", "open"].includes(action)
     ) {
       return reply({}, 400);
     }
@@ -79,11 +67,10 @@ export async function POST(
       uid
     } = user;
 
-    /* CREATE SINGLE-USE PREVIEW TICKET */
+    /* Create single-use preview ticket */
 
-    const ticket =
-      randomBytes(32)
-        .toString("hex");
+    const ticket = randomBytes(32)
+      .toString("hex");
 
     const id = hash(ticket)
       .slice(0, 40);
@@ -92,193 +79,178 @@ export async function POST(
        VERIFY CUSTOMER AND WEBSITE VERSION
        ====================================== */
 
-    const result =
-      await db.runTransaction(
-        async tx => {
-          const p = await access(
-            db,
-            tx,
-            job,
-            uid
+    const result = await db.runTransaction(
+      async (tx) => {
+        const p = await customerPreviewAccess(
+          db,
+          tx,
+          job,
+          uid
+        );
+
+        if (!p) {
+          return null;
+        }
+
+        const now = Date.now();
+
+        /* ==================================
+           REOPEN EXPIRED WEBSITE PREVIEW
+           ================================== */
+
+        if (
+          action === "open" &&
+          p.status === "expired"
+        ) {
+          const revisionId = p.row.get(
+            "revisionId"
           );
 
-          if (!p) {
-            return null;
-          }
+          const revised =
+            typeof revisionId === "string" &&
+            /^[a-f0-9]{64}$/.test(revisionId);
 
-          const now = Date.now();
-
-          /* ==================================
-             REOPEN EXPIRED WEBSITE PREVIEW
-             ================================== */
-
-          if (
-            action === "open" &&
-
-            p.status === "expired"
-          ) {
-            const revisionId =
-              p.row.get("revisionId");
-
-            const revised =
-              typeof revisionId ===
-                "string" &&
-
-              /^[a-f0-9]{64}$/.test(
-                revisionId
-              );
-
-            const state = revised
-              ? "verified"
-              : "queued";
-
-            tx.update(
-              p.row.ref,
-
-              {
-                status: state,
-
-                attempts: 0,
-
-                hostAttempts: 0,
-
-                created: now,
-
-                updated: now,
-
-                ...(revised
-                  ? {
-                      verifiedAt: now
-                    }
-                  : {}),
-
-                lease: null,
-
-                leaseUntil: null,
-
-                expires: null,
-
-                reason: null
-              }
-            );
-
-            return {
-              state: "queued"
-            };
-          }
-
-          /* ==================================
-             RETURN CURRENT HOSTING STATUS
-             ================================== */
-
-          if (!p.ready) {
-            return {
-              state:
-                p.status === "hosting"
-                  ? "waiting"
-                  : p.status
-            };
-          }
-
-          if (action === "status") {
-            return {
-              state: "ready",
-
-              expires: p.expires
-            };
-          }
-
-          /* ==================================
-             CREATE SECURE PREVIEW ADDRESS
-             ================================== */
-
-          const url =
-            "https://" +
-
-            id +
-
-            "." +
-
-            previewDomain() +
-
-            "/_open";
-
-          /* PREVENT RAPID TICKET GENERATION */
-
-          if (
-            p.row.get(
-              "lastTicketAt"
-            ) > now - 5000
-          ) {
-            return {
-              state: "retry"
-            };
-          }
+          const state = revised
+            ? "verified"
+            : "queued";
 
           tx.update(
             p.row.ref,
             {
-              lastTicketAt: now
-            }
-          );
+              status: state,
 
-          /* ==================================
-             REGISTER CUSTOMER SESSION
-             ================================== */
+              attempts: 0,
 
-          tx.create(
-            db.doc(
-              "corePreviewSessions/" +
-                id
-            ),
+              hostAttempts: 0,
 
-            {
-              job,
+              created: now,
 
-              owner: uid,
+              updated: now,
 
-              mode: p.mode,
+              ...(revised
+                ? {
+                    verifiedAt: now
+                  }
+                : {}),
 
-              receipt: p.receipt,
+              lease: null,
 
-              lease: p.lease,
+              leaseUntil: null,
 
-              ticketHash:
-                hash(ticket),
+              expires: null,
 
-              deadline: Math.min(
-                now + 60000,
-
-                p.expires
-              ),
-
-              expires: p.expires,
-
-              deleteAt:
-                new Date(p.expires)
+              reason: null
             }
           );
 
           return {
+            state: "queued"
+          };
+        }
+
+        /* ==================================
+           RETURN CURRENT HOSTING STATUS
+           ================================== */
+
+        if (!p.ready) {
+          return {
+            state:
+              p.status === "hosting"
+                ? "waiting"
+                : p.status
+          };
+        }
+
+        if (action === "status") {
+          return {
             state: "ready",
-
-            url,
-
-            ticket,
 
             expires: p.expires
           };
         }
-      );
+
+        /* ==================================
+           CREATE SECURE PREVIEW ADDRESS
+           ================================== */
+
+        const url =
+          "https://" +
+          id +
+          "." +
+          previewDomain() +
+          "/_open";
+
+        /* Prevent rapid ticket generation */
+
+        if (
+          p.row.get("lastTicketAt") >
+          now - 5000
+        ) {
+          return {
+            state: "retry"
+          };
+        }
+
+        tx.update(
+          p.row.ref,
+          {
+            lastTicketAt: now
+          }
+        );
+
+        /* ==================================
+           REGISTER CUSTOMER SESSION
+           ================================== */
+
+        tx.create(
+          db.doc(
+            "corePreviewSessions/" + id
+          ),
+          {
+            job,
+
+            owner: uid,
+
+            mode: p.mode,
+
+            receipt: p.receipt,
+
+            lease: p.lease,
+
+            ticketHash: hash(ticket),
+
+            deadline: Math.min(
+              now + 60000,
+              p.row.get("leaseUntil"),
+              p.expires
+            ),
+
+            expires: p.expires,
+
+            deleteAt: new Date(p.expires)
+          }
+        );
+
+        /* Return authorised preview details */
+
+        return {
+          state: "ready",
+
+          url,
+
+          ticket,
+
+          expires: p.expires
+        };
+      }
+    );
 
     return result
       ? reply(result)
       : reply({}, 404);
-
   } catch (e) {
     return reply(
       {},
-
       e instanceof Blocked
         ? e.status
         : 503
