@@ -1,29 +1,31 @@
 import {
-  access,
+  websiteRevisionAccess
+} from "../src/lib/websiteRevisionAccess.mjs";
+
+import {
   hash
 } from "../src/lib/previewAccess.mjs";
 
 /* ==========================================
-   WEBSITE REVISION DELIVERY IDENTITY
+   STOCKAI CORE
+   WEBSITE REVISION DELIVERY
    ========================================== */
 
-const key = value =>
+const key = (value) =>
   typeof value === "string" &&
-
   /^[\w-]{1,128}$/.test(value) &&
-
   !/^__.*__$/.test(value);
 
-const fingerprint = value =>
-  hash(
-    JSON.stringify(value)
-  );
+const fingerprint = (value) =>
+  hash(JSON.stringify(value));
+
+/* ==========================================
+   CREATE UNIQUE DELIVERY RECEIPT
+   ========================================== */
 
 export function deliveryReceipt(
   id,
-
   candidateId,
-
   digest
 ) {
   return (
@@ -31,11 +33,8 @@ export function deliveryReceipt(
 
     fingerprint([
       "revision-v1",
-
       id,
-
       candidateId,
-
       digest
     ])
   );
@@ -50,34 +49,27 @@ export function deliveryReceipt(
 
 export async function activateRevision(
   db,
-
   input,
-
   host,
-
   signal
 ) {
   const {
     id,
-
     candidateId,
-
     digest,
-
     mode,
-
     lease,
-
     expires
   } = input;
 
-  /* VALIDATE DELIVERY IDENTITY */
+  /* ========================================
+     VALIDATE DELIVERY IDENTITY
+     ======================================== */
 
   if (
     ![id, digest].every(
-      v =>
+      (v) =>
         typeof v === "string" &&
-
         /^[a-f0-9]{64}$/.test(v)
     ) ||
 
@@ -85,10 +77,7 @@ export async function activateRevision(
 
     !key(lease) ||
 
-    ![
-      "test",
-      "live"
-    ].includes(mode) ||
+    !["test", "live"].includes(mode) ||
 
     !Number.isSafeInteger(expires)
   ) {
@@ -97,29 +86,22 @@ export async function activateRevision(
     );
   }
 
-  /* CREATE UNIQUE DELIVERY RECEIPT */
-
   const receipt = deliveryReceipt(
     id,
-
     candidateId,
-
     digest
   );
 
   const revision = db.doc(
-    "coreWebsiteRevisions/" +
-    id
+    "coreWebsiteRevisions/" + id
   );
 
   const deployment = db.doc(
-    "coreDemoDeployments/" +
-    receipt
+    "coreDemoDeployments/" + receipt
   );
 
   const ledger = db.doc(
-    "coreWebsiteDeliveries/" +
-    id
+    "coreWebsiteDeliveries/" + id
   );
 
   /* ========================================
@@ -128,17 +110,14 @@ export async function activateRevision(
 
   const available = () =>
     !signal.aborted &&
-
     !host.closed &&
-
     expires > Date.now();
 
   if (!available()) {
     return "unavailable";
   }
 
-  const home =
-    await host.page("/");
+  const home = await host.page("/");
 
   if (
     !available() ||
@@ -157,12 +136,10 @@ export async function activateRevision(
      ======================================== */
 
   return db.runTransaction(
-    async tx => {
+    async (tx) => {
       const [
         row,
-
         slot,
-
         prior
       ] = await tx.getAll(
         revision,
@@ -201,13 +178,9 @@ export async function activateRevision(
 
         id !== fingerprint([
           mode,
-
           d.owner,
-
           d.project,
-
           d.job,
-
           d.sourceReceipt
         ])
       ) {
@@ -216,48 +189,50 @@ export async function activateRevision(
 
       const {
         owner,
-
         project,
-
         job,
-
         round,
-
         sourceReceipt
       } = d;
 
-      const same = s =>
+      const same = (s) =>
         s.get("owner") === owner &&
-
         s.get("job") === job &&
-
         s.get("project") === project &&
-
         s.get("mode") === mode;
 
       /* ====================================
          PREVENT DUPLICATE REVISION DEDUCTIONS
          ==================================== */
 
-      if (prior.exists) {
-        return (
-          same(prior) &&
+      const replay = prior.exists;
 
-          prior.get("receipt") ===
-            receipt &&
+      if (
+        replay &&
+        (
+          !same(prior) ||
 
-          prior.get("round") ===
-            round &&
+          prior.get("receipt") !== receipt ||
 
-          prior.get("sourceReceipt") ===
-            sourceReceipt &&
+          prior.get("round") !== round ||
 
-          d.status === "delivered"
+          prior.get("sourceReceipt") !==
+            sourceReceipt ||
+
+          prior.get("candidateId") !==
+            candidateId ||
+
+          prior.get("digest") !== digest ||
+
+          prior.get("qualityRun") !==
+            d.qualityRun ||
+
+          d.status !== "delivered" ||
+
+          d.deliveredReceipt !== receipt
         )
-
-          ? "already_delivered"
-
-          : "conflict";
+      ) {
+        return "conflict";
       }
 
       /* ====================================
@@ -265,7 +240,10 @@ export async function activateRevision(
          ==================================== */
 
       if (
-        d.status !== "quality_passed" ||
+        (
+          !replay &&
+          d.status !== "quality_passed"
+        ) ||
 
         !same(slot) ||
 
@@ -278,7 +256,14 @@ export async function activateRevision(
 
         slot.get("digest") !== digest ||
 
-        slot.get("status") !== "starting" ||
+        (
+          slot.get("status") !== "starting" &&
+
+          !(
+            replay &&
+            slot.get("status") === "hosting"
+          )
+        ) ||
 
         slot.get("lease") !== lease
       ) {
@@ -286,30 +271,18 @@ export async function activateRevision(
       }
 
       const build = db.doc(
-        "coreBuildJobs/" +
-        job
-      );
-
-      const purchase = db.doc(
-        "appBuilderPurchases/" +
-        project
+        "coreBuildJobs/" + job
       );
 
       /* ====================================
-         RETRIEVE ALL DELIVERY AUTHORITIES
+         RETRIEVE DELIVERY AUTHORITIES
          ==================================== */
 
       const [
         candidate,
-
         quality,
-
         review,
-
-        order,
-
         original,
-
         guard
       ] = await tx.getAll(
         revision
@@ -321,37 +294,28 @@ export async function activateRevision(
           .doc(d.qualityRun),
 
         db.doc(
-          "coreWebsiteReviews/" +
-          id
+          "coreWebsiteReviews/" + id
         ),
-
-        purchase,
 
         build,
 
-        db.doc(
-          "settings/buildGuard"
-        )
+        db.doc("settings/buildGuard")
       );
 
-      /* VERIFY EXISTING WEBSITE ACCESS */
+      /* Verify current website access */
 
-      const current = await access(
-        db,
-
-        tx,
-
-        job,
-
-        owner
-      );
+      const current =
+        await websiteRevisionAccess(
+          db,
+          tx,
+          job,
+          owner
+        );
 
       const active =
-        original.get(
-          "previewReceipt"
-        )
+        original.get("previewReceipt") ??
 
-        ?? original.get(
+        original.get(
           "workflow.receipts.packageDemo"
         );
 
@@ -366,9 +330,19 @@ export async function activateRevision(
 
         current.mode !== mode ||
 
-        current.receipt !== sourceReceipt ||
+        current.receipt !==
+          (
+            replay
+              ? receipt
+              : sourceReceipt
+          ) ||
 
-        active !== sourceReceipt ||
+        active !== current.receipt ||
+
+        (
+          current.unpaid &&
+          expires > current.account.get("expires")
+        ) ||
 
         !same(candidate) ||
 
@@ -409,8 +383,7 @@ export async function activateRevision(
          VERIFY ORIGINAL CUSTOMER REQUEST
          ==================================== */
 
-      const notes =
-        review.get("notes");
+      const notes = review.get("notes");
 
       if (
         !same(review) ||
@@ -422,6 +395,24 @@ export async function activateRevision(
           sourceReceipt ||
 
         typeof notes !== "string" ||
+
+        !notes.trim() ||
+
+        notes.length > 3000 ||
+
+        (
+          current.unpaid &&
+          (
+            review.get("previewDigest") !==
+              current.account.get("digest") ||
+
+            review.get("previewVersion") !==
+              current.account.get("version") ||
+
+            review.get("requestedRound") !==
+              round
+          )
+        ) ||
 
         hash(notes) !== d.notesHash
       ) {
@@ -445,7 +436,7 @@ export async function activateRevision(
         !Array.isArray(rules) ||
 
         rules.some(
-          r =>
+          (r) =>
             typeof r?.phrase !== "string" ||
 
             !r.phrase.trim() ||
@@ -458,7 +449,6 @@ export async function activateRevision(
 
         inspect(
           notes,
-
           rules
         ).action !== "allow" ||
 
@@ -467,13 +457,12 @@ export async function activateRevision(
         !d.changes.length ||
 
         d.changes.some(
-          x =>
+          (x) =>
             typeof x?.instruction !==
               "string" ||
 
             inspect(
               x.instruction,
-
               rules
             ).action !== "allow"
         )
@@ -485,28 +474,18 @@ export async function activateRevision(
          CUSTOMER REVISION ACCOUNTING
          ==================================== */
 
-      const used =
-        order.get(
-          "revisionsUsed"
-        ) ?? 0;
-
-      const limit =
-        order.get(
-          "revisionLimit"
-        ) ?? 4;
+      const {
+        used,
+        limit
+      } = current;
 
       if (
-        !Number.isSafeInteger(used) ||
-
-        used < 0 ||
-
-        used + 1 !== round ||
-
-        !Number.isSafeInteger(limit) ||
-
-        limit > 4 ||
-
-        used >= limit
+        replay
+          ? used !== round
+          : (
+              used >= limit ||
+              used + 1 !== round
+            )
       ) {
         return "allowance_changed";
       }
@@ -529,97 +508,96 @@ export async function activateRevision(
         return "unavailable";
       }
 
+      /* An existing delivery is never
+         deducted a second time. */
+
+      if (replay) {
+        return "already_delivered";
+      }
+
       /* ====================================
          CREATE PERMANENT DELIVERY RECORD
          ==================================== */
 
-      tx.create(
-        ledger,
-        {
-          owner,
+      tx.create(ledger, {
+        owner,
 
-          project,
+        project,
 
-          job,
+        job,
 
-          mode,
+        mode,
 
-          round,
+        round,
 
-          sourceReceipt,
+        sourceReceipt,
 
-          receipt,
+        receipt,
 
-          candidateId,
+        candidateId,
 
-          digest,
+        digest,
 
-          qualityRun:
-            d.qualityRun,
+        qualityRun: d.qualityRun,
 
-          deliveredAt:
-            now
-        }
-      );
+        deliveredAt: now
+      });
 
-      /* DEDUCT ONE INCLUDED REVISION ROUND */
+      /* ====================================
+         DEDUCT ONE INCLUDED REVISION ROUND
+
+         Unpaid previews use the preview permit.
+         Purchased websites use the existing
+         purchase record.
+         ==================================== */
 
       tx.update(
-        purchase,
+        current.account.ref,
+
         {
           revisionsUsed: round
         }
       );
 
-      /* SWITCH ACTIVE PREVIEW VERSION */
+      /* ====================================
+         SWITCH ACTIVE PREVIEW VERSION
+         ==================================== */
 
-      tx.update(
-        build,
-        {
-          previewReceipt: receipt
-        }
-      );
+      tx.update(build, {
+        previewReceipt: receipt
+      });
 
       /* ====================================
          ACTIVATE REVISED WEBSITE HOSTING
          ==================================== */
 
-      tx.update(
-        deployment,
-        {
-          status: "hosting",
+      tx.update(deployment, {
+        status: "hosting",
 
-          updated: now,
+        updated: now,
 
-          expires,
+        expires,
 
-          leaseUntil: Math.min(
-            expires + 30000,
+        leaseUntil: Math.min(
+          expires + 30000,
 
-            now + 90000
-          )
-        }
-      );
+          now + 90000
+        )
+      });
 
       /* ====================================
          COMPLETE REVISION DELIVERY
          ==================================== */
 
-      tx.update(
-        revision,
-        {
-          status: "delivered",
+      tx.update(revision, {
+        status: "delivered",
 
-          deliveredReceipt:
-            receipt,
+        deliveredReceipt: receipt,
 
-          deliveredAt:
-            now,
+        deliveredAt: now,
 
-          updated:
-            now
-        }
-      );
+        updated: now
+      });
 
       return "delivered";
     }
