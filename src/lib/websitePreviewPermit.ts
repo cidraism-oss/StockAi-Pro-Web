@@ -21,8 +21,39 @@ import {
 
 /* ==========================================
    STOCKAI-PRO
-   PRE-PAYMENT WEBSITE PREVIEW PERMISSIONS
+   PRE-PAYMENT WEBSITE DEVELOPMENT
    ========================================== */
+
+type PreviewQuote = {
+  id: string;
+
+  version: number;
+
+  digest: string;
+
+  engine: string;
+
+  mode: string;
+
+  currency: string;
+
+  scope: string;
+
+  pages: number;
+
+  domain: string;
+
+  price: number;
+
+  monthly: number;
+
+  finance: string[];
+
+  lines: {
+    label: string;
+    price: number;
+  }[];
+};
 
 /* UNPAID PREVIEW RESERVATION PERIOD */
 
@@ -86,7 +117,7 @@ export function previewSources(
 }
 
 /* ==========================================
-   RESERVE AUTHORISED WEBSITE PREVIEW
+   RESERVE AUTHORISED WEBSITE DEVELOPMENT
    ========================================== */
 
 export async function reservePreview(
@@ -100,10 +131,14 @@ export async function reservePreview(
 
   version: number,
 
-  digest: string,
+  terms: PreviewQuote,
 
   before: FirebaseFirestore.DocumentSnapshot[]
 ) {
+  const {
+    digest
+  } = terms;
+
   const sources = previewSources(
     db,
     uid,
@@ -123,7 +158,7 @@ export async function reservePreview(
     throw new AccessDenied();
   }
 
-  /* VERIFY ACTIVE CUSTOMER ACCOUNT */
+  /* VERIFY CUSTOMER ACCOUNT */
 
   await checkAccount(
     db,
@@ -131,7 +166,9 @@ export async function reservePreview(
     uid
   );
 
-  /* IDENTIFY PREVIEW RECORDS */
+  /* ========================================
+     IDENTIFY EXISTING PERMISSIONS
+     ======================================== */
 
   const permit = db.doc(
     "coreWebsitePreviewPermits/" +
@@ -178,7 +215,7 @@ export async function reservePreview(
   );
 
   /* ========================================
-     VERIFY PLATFORM AVAILABILITY
+     PLATFORM OPERATING STATUS
      ======================================== */
 
   if (
@@ -297,7 +334,7 @@ export async function reservePreview(
   }
 
   /* ========================================
-     PREVENT DUPLICATE COMMERCIAL AGREEMENTS
+     PREVENT DUPLICATE AGREEMENTS
      ======================================== */
 
   if (agreement.exists) {
@@ -309,7 +346,7 @@ export async function reservePreview(
 
   const now = Date.now();
 
-  /* MATCH EXISTING PROJECT IDENTIFIER RULES */
+  /* MATCH EXISTING PROJECT IDENTIFIER */
 
   const project =
     "project-" +
@@ -322,8 +359,151 @@ export async function reservePreview(
     );
 
   /* ========================================
-     RETURN EXISTING PREVIEW RESERVATION
+     VALIDATE SERVER-GENERATED TERMS
      ======================================== */
+
+  if (
+    terms.id !== id ||
+
+    terms.version !== version ||
+
+    terms.engine !== "website" ||
+
+    terms.mode !== "live" ||
+
+    terms.currency !== "ZAR" ||
+
+    typeof terms.scope !== "string" ||
+
+    !terms.scope.trim() ||
+
+    terms.scope !== brief.get("scope") ||
+
+    !Number.isSafeInteger(terms.pages) ||
+
+    terms.pages < 1 ||
+
+    ![
+      "existing",
+      "subdomain"
+    ].includes(terms.domain) ||
+
+    !Array.isArray(terms.finance) ||
+
+    !terms.finance.every(
+      f => typeof f === "string"
+    ) ||
+
+    !Array.isArray(terms.lines) ||
+
+    !terms.lines.length ||
+
+    terms.lines.some(
+      l =>
+        typeof l?.label !== "string"
+    )
+  ) {
+    throw new Blocked(
+      "Website quote requires review.",
+      409
+    );
+  }
+
+  /* ========================================
+     VERIFY COMMERCIAL AMOUNTS
+     ======================================== */
+
+  const prices = terms.lines.map(
+    l => l.price
+  );
+
+  const subtotal = prices.reduce(
+    (sum, n) => sum + n,
+
+    0
+  );
+
+  if (
+    ![
+      ...prices,
+
+      subtotal,
+
+      terms.price,
+
+      terms.monthly
+    ].every(
+      n =>
+        Number.isSafeInteger(n) &&
+        n >= 0
+    )
+  ) {
+    throw new Blocked(
+      "Invalid quote amounts.",
+      409
+    );
+  }
+
+  /* ========================================
+     PREPARE CONFIRMED DEVELOPMENT BRIEF
+     ======================================== */
+
+  const text =
+    terms.scope +
+
+    "\nConfirmed website: " +
+
+    terms.pages +
+
+    " pages, domain: " +
+
+    terms.domain;
+
+  if (text.length > 12000) {
+    throw new Blocked(
+      "Shorten the build brief.",
+      409
+    );
+  }
+
+  /* ========================================
+     IDENTIFY EXISTING DEVELOPMENT REQUEST
+     ======================================== */
+
+  const link = db.doc(
+    "coreDemoRequests/" + id
+  );
+
+  const [
+    request,
+
+    purchase
+  ] = await tx.getAll(
+    link,
+
+    db.doc(
+      "appBuilderPurchases/" +
+      project
+    )
+  );
+
+  /* PREVENT DUPLICATE PURCHASE RECORDS */
+
+  if (purchase.exists) {
+    throw new Blocked(
+      "This project already has a purchase record.",
+      409
+    );
+  }
+
+  /* ========================================
+     VERIFY EXISTING PREVIEW AUTHORISATION
+     ======================================== */
+
+  const expires =
+    prior.exists
+      ? prior.get("expires")
+      : now + lifetime;
 
   if (prior.exists) {
     if (
@@ -336,6 +516,15 @@ export async function reservePreview(
       prior.get("delivery") !==
         "demo" ||
 
+      prior.get("version") !== version ||
+
+      prior.get("fingerprint") !== hash ||
+
+      prior.get("engine") !==
+        "website" ||
+
+      prior.get("id") !== id ||
+
       ![
         "reserved",
         "queued",
@@ -344,47 +533,23 @@ export async function reservePreview(
         prior.get("state")
       ) ||
 
-      !Number.isSafeInteger(
-        prior.get("expires")
-      ) ||
+      !Number.isSafeInteger(expires) ||
 
-      prior.get("expires") <= now
+      expires <= now ||
+
+      active.get("owner") !== uid ||
+
+      active.get("id") !== id ||
+
+      active.get("expires") !== expires
     ) {
       throw new Blocked(
-        "This preview needs review before another build.",
+        "Preview reservation expired or changed.",
         409
       );
     }
 
-    return {
-      id,
-
-      project,
-
-      state:
-        prior.get("state"),
-
-      expires:
-        prior.get("expires")
-    };
-  }
-
-  /* ========================================
-     PREVENT DUPLICATE DEVELOPMENT JOBS
-     ======================================== */
-
-  if (job.exists) {
-    throw new Blocked(
-      "A build already exists for this brief.",
-      409
-    );
-  }
-
-  /* ========================================
-     CONTROL UNPAID PREVIEW USAGE
-     ======================================== */
-
-  if (
+  } else if (
     active.exists &&
 
     (
@@ -401,56 +566,264 @@ export async function reservePreview(
     );
   }
 
-  const expires =
-    now + lifetime;
-
   /* ========================================
-     CREATE PREVIEW AUTHORISATION
+     PREVENT DUPLICATE DEVELOPMENT JOBS
      ======================================== */
 
-  tx.create(
-    permit,
+  if (
+    job.exists ||
+    request.exists
+  ) {
+    if (
+      !prior.exists ||
 
-    {
+      !job.exists ||
+
+      !request.exists ||
+
+      job.get("engine") !== "website" ||
+
+      job.get("scope.owner") !== uid ||
+
+      job.get("scope.project") !== project ||
+
+      job.get("scope.quoteId") !== id ||
+
+      job.get("scope.delivery") !==
+        "demo" ||
+
+      job.get("scope.mode") !==
+        "live" ||
+
+      job.get("scope.brief") !== text ||
+
+      job.get("previewDigest") !==
+        digest ||
+
+      request.get("owner") !== uid ||
+
+      request.get("project") !==
+        project ||
+
+      request.get("mode") !== "live" ||
+
+      request.get("brief") !== text
+    ) {
+      throw new Blocked(
+        "Existing build requires review.",
+        409
+      );
+    }
+
+    return {
       id,
-
-      owner: uid,
 
       project,
 
-      digest,
+      state:
+        prior.get("state"),
 
-      version,
-
-      fingerprint: hash,
-
-      engine: "website",
-
-      delivery: "demo",
-
-      state: "reserved",
-
-      createdAt: now,
+      jobStatus:
+        job.get("status"),
 
       expires
-    }
-  );
+    };
+  }
 
-  /* REGISTER CUSTOMER PREVIEW ALLOCATION */
+  if (
+    prior.exists &&
 
-  tx.set(
-    slot,
+    prior.get("state") !== "reserved"
+  ) {
+    throw new Blocked(
+      "Preview job requires recovery.",
+      409
+    );
+  }
+
+  /* ========================================
+     CREATE DEMONSTRATION SCOPE
+     ======================================== */
+
+  const scope = {
+    owner: uid,
+
+    project,
+
+    mode: "live",
+
+    brief: text
+  };
+
+  /* ========================================
+     CREATE OR UPDATE PREVIEW PERMISSION
+     ======================================== */
+
+  if (!prior.exists) {
+    tx.create(
+      permit,
+
+      {
+        id,
+
+        owner: uid,
+
+        project,
+
+        digest,
+
+        version,
+
+        fingerprint: hash,
+
+        engine: "website",
+
+        delivery: "demo",
+
+        state: "reserved",
+
+        createdAt: now,
+
+        expires,
+
+        terms
+      }
+    );
+
+    tx.set(
+      slot,
+
+      {
+        owner: uid,
+
+        id,
+
+        expires
+      }
+    );
+
+  } else {
+    tx.update(
+      permit,
+
+      {
+        terms
+      }
+    );
+  }
+
+  /* ========================================
+     CREATE DEMONSTRATION REQUEST
+     ======================================== */
+
+  tx.create(
+    link,
 
     {
-      owner: uid,
+      ...scope,
 
-      id,
+      ...(
+        terms.finance.length
+          ? {
+              finance: {
+                version: 1,
 
-      expires
+                selected:
+                  terms.finance
+              }
+            }
+          : {}
+      )
     }
   );
 
-  /* RETURN PREVIEW RESERVATION */
+  /* ========================================
+     CREATE PRELIMINARY CORE BUILD JOB
+     ======================================== */
+
+  tx.create(
+    db.doc(
+      "coreBuildJobs/" + id
+    ),
+
+    {
+      engine: "website",
+
+      /*
+        The worker authorisation upgrade
+        will release eligible preview jobs.
+      */
+
+      status: "held",
+
+      progress: 0,
+
+      stage:
+        "Awaiting preview worker authorisation",
+
+      attempts: 0,
+
+      tokens: 0,
+
+      costCents: 0,
+
+      updated: now,
+
+      retryable: false,
+
+      previewDigest: digest,
+
+      previewExpires: expires,
+
+      /* CUSTOMER DEVELOPMENT SCOPE */
+
+      scope: {
+        ...scope,
+
+        quoteId: id,
+
+        delivery: "demo",
+
+        assistant: true,
+
+        voice: true
+      },
+
+      /* ORIGINAL APPROVED QUOTATION */
+
+      pricing: {
+        prices,
+
+        subtotal,
+
+        total:
+          terms.price,
+
+        adjustment:
+          terms.price - subtotal,
+
+        monthly:
+          terms.monthly,
+
+        currency:
+          "ZAR"
+      },
+
+      /*
+        Financial requirements remain
+        recorded in the preview request.
+
+        Live financial records must not
+        be provisioned by an unpaid preview.
+      */
+
+      finance: null
+    }
+  );
+
+  /* ========================================
+     RETURN PRELIMINARY BUILD INFORMATION
+     ======================================== */
 
   return {
     id,
@@ -458,6 +831,8 @@ export async function reservePreview(
     project,
 
     state: "reserved",
+
+    jobStatus: "held",
 
     expires
   };
