@@ -14,7 +14,6 @@ import {
 
 import {
   runNextTask,
-
   type Handlers
 } from "./coreTasks";
 
@@ -26,146 +25,117 @@ import {
   expired
 } from "./coreRecovery";
 
+import {
+  checkPreviewWorker,
+  isPreviewJob
+} from "./previewWorkerAccess";
+
+/* ==========================================
+   STOCKAI-PRO
+   WEBSITE ARCHITECTURE DESIGN WORKER
+   ========================================== */
+
 export function designHandler(
   db: Firestore,
-
   id: string,
-
   token: string
-): NonNullable<
-  Handlers["design"]
-> {
+): NonNullable<Handlers["design"]> {
   return async ({
     signal,
-
     operation,
-
     build,
-
     receipts,
-
     advice
   }) => {
-    const scope =
-      build.scope;
+    const scope = build.scope;
 
     if (
       !scope ||
-
       scope.quoteId !== id ||
-
-      operation !==
-        id + ":design" ||
-
+      operation !== id + ":design" ||
       !receipts.plan ||
-
       signal.aborted
     ) {
-      throw Error(
-        "Invalid design task"
-      );
+      throw Error("Invalid design task");
     }
 
     const {
       owner,
-
       project,
-
       mode
     } = scope;
 
-    const job = db.collection(
-      "coreBuildJobs"
-    ).doc(id);
+    const job = db
+      .collection("coreBuildJobs")
+      .doc(id);
 
-    const ref = job.collection(
-      "artifacts"
-    ).doc(
-      "architecture-v1"
-    );
+    const ref = job
+      .collection("artifacts")
+      .doc("architecture-v1");
 
     return db.runTransaction(
       async tx => {
         const [
           j,
-
           task,
-
           plan,
-
           q,
-
           agreement,
-
           purchase,
-
           flags,
-
           old
         ] = await tx.getAll(
           job,
 
-          job.collection(
-            "tasks"
-          ).doc("design"),
+          job.collection("tasks")
+            .doc("design"),
 
-          job.collection(
-            "tasks"
-          ).doc("plan"),
+          job.collection("tasks")
+            .doc("plan"),
 
-          db.collection(
-            "coreQuotes"
-          ).doc(id),
+          db.doc("coreQuotes/" + id),
 
-          db.collection(
-            "coreAgreements"
-          ).doc(id),
-
-          db.collection(
-            "appBuilderPurchases"
-          ).doc(project),
+          db.doc("coreAgreements/" + id),
 
           db.doc(
-            "settings/coreEngines"
+            "appBuilderPurchases/" + project
           ),
+
+          db.doc("settings/coreEngines"),
 
           ref
         );
 
+        /* ==================================
+           VERIFY ACTIVE DEVELOPMENT TASK
+           ================================== */
+
         if (
           signal.aborted ||
 
-          j.get("status") !==
-            "running" ||
+          j.get("status") !== "running" ||
 
-          j.get("token") !==
-            token ||
+          j.get("token") !== token ||
 
-          j.get("active.stage") !==
-            "design" ||
+          j.get("active.stage") !== "design" ||
 
           !task.get("lease") ||
 
           j.get("active.lease") !==
             task.get("lease") ||
 
-          task.get("status") !==
-            "running" ||
+          task.get("status") !== "running" ||
 
-          task.get("operation") !==
-            operation ||
+          task.get("operation") !== operation ||
 
           expired(
             j.get("updated"),
-
             j.get("active.deadline")
           ) ||
 
-          plan.get("status") !==
-            "completed" ||
+          plan.get("status") !== "completed" ||
 
-          plan.get("receipt") !==
-            receipts.plan ||
+          plan.get("receipt") !== receipts.plan ||
 
           j.get(
             "workflow.receipts.plan"
@@ -173,87 +143,96 @@ export function designHandler(
 
           !enabled(
             flags.data() ?? {},
-
             build.engine
           )
         ) {
-          throw Error(
-            "Expired design task"
-          );
+          throw Error("Expired design task");
         }
 
-        const terms =
-          agreement.get("terms");
+        /* ==================================
+           VERIFY PREVIEW AUTHORISATION
+           ================================== */
 
-        const payment =
-          agreement.get(
-            "paymentStatus"
-          );
+        const preview = isPreviewJob(j)
+          ? await checkPreviewWorker(
+              db,
+              tx,
+              j
+            )
+          : null;
 
-        const fingerprint =
-          agreement.get(
-            "fingerprint"
-          );
+        if (preview) {
+          if (
+            preview.owner !== owner ||
 
-        if (
-          agreement.get(
-            "owner"
-          ) !== owner ||
+            preview.project !== project ||
+
+            mode !== "live" ||
+
+            scope.delivery !== "demo" ||
+
+            build.finance
+          ) {
+            throw Error(
+              "Invalid preview scope"
+            );
+          }
+
+        } else if (
+          agreement.get("owner") !== owner ||
 
           agreement.get(
             "receipt.project"
           ) !== project ||
 
+          agreement.get("paymentStatus") !== (
+            mode === "test"
+              ? "test_only"
+              : "verified"
+          ) ||
+
+          purchase.get("ownerUid") !== owner ||
+
+          purchase.get("mode") !== mode ||
+
+          purchase.get("quoteId") !== id
+        ) {
+          throw Error("Agreement mismatch");
+        }
+
+        /* ==================================
+           RETRIEVE APPROVED DEVELOPMENT TERMS
+           ================================== */
+
+        const terms = preview
+          ? preview.terms
+          : agreement.get("terms");
+
+        const fingerprint = preview
+          ? preview.fingerprint
+          : agreement.get("fingerprint");
+
+        if (
           terms?.id !== id ||
 
           terms.mode !== mode ||
 
-          terms.engine !==
-            build.engine ||
+          terms.engine !== build.engine ||
 
-          (
-            mode === "test"
+          q.get("customer") !== owner ||
 
-              ? payment !== "test_only"
+          q.get("briefVersion") !==
+            terms.version ||
 
-              : payment !== "verified"
-          ) ||
+          q.get("briefFingerprint") !==
+            fingerprint ||
 
-          purchase.get(
-            "ownerUid"
-          ) !== owner ||
-
-          purchase.get(
-            "mode"
-          ) !== mode ||
-
-          purchase.get(
-            "quoteId"
-          ) !== id ||
-
-          q.get(
-            "customer"
-          ) !== owner ||
-
-          q.get(
-            "briefVersion"
-          ) !== terms.version ||
-
-          q.get(
-            "briefFingerprint"
-          ) !== fingerprint ||
-
-          q.get(
-            "engine"
-          ) !== build.engine ||
+          q.get("engine") !== build.engine ||
 
           ![
             "approved",
-
             "automatic"
-          ].includes(
-            q.get("status")
-          ) ||
+          ].includes(q.get("status")) ||
 
           terms.price !==
             j.get("pricing.total") ||
@@ -261,32 +240,21 @@ export function designHandler(
           terms.monthly !==
             j.get("pricing.monthly")
         ) {
-          throw Error(
-            "Agreement mismatch"
-          );
+          throw Error("Agreement mismatch");
         }
 
-        const source =
-          await tx.get(
-            db.collection(
-              "customers"
-            )
-              .doc(owner)
+        /* ==================================
+           RETRIEVE ORIGINAL CONFIRMED BRIEF
+           ================================== */
 
-              .collection(
-                "interviews"
-              )
-              .doc("scope")
-
-              .collection(
-                "versions"
-              )
-              .doc(
-                String(
-                  terms.version
-                )
-              )
-          );
+        const source = await tx.get(
+          db.collection("customers")
+            .doc(owner)
+            .collection("interviews")
+            .doc("scope")
+            .collection("versions")
+            .doc(String(terms.version))
+        );
 
         const rows =
           q.get("breakdown");
@@ -295,13 +263,9 @@ export function designHandler(
           terms.engine === "website"
 
             ? terms.scope +
-
               "\nConfirmed website: " +
-
               terms.pages +
-
               " pages, domain: " +
-
               terms.domain
 
             : terms.scope;
@@ -309,50 +273,37 @@ export function designHandler(
         if (
           scope.brief !== expected ||
 
-          j.get(
-            "scope.brief"
-          ) !== expected
+          j.get("scope.brief") !== expected
         ) {
-          throw Error(
-            "Brief changed"
-          );
+          throw Error("Brief changed");
         }
 
+        /* ==================================
+           VERIFY QUOTED DEVELOPMENT MODULES
+           ================================== */
+
         if (
-          source.get(
-            "owner"
-          ) !== owner ||
+          source.get("owner") !== owner ||
 
-          source.get(
-            "fingerprint"
-          ) !== fingerprint ||
+          source.get("fingerprint") !==
+            fingerprint ||
 
-          source.get(
-            "scope"
-          ) !== terms.scope ||
+          source.get("scope") !== terms.scope ||
 
-          source.get(
-            "version"
-          ) !== terms.version ||
+          source.get("version") !==
+            terms.version ||
 
           !Array.isArray(rows) ||
 
-          rows.length !==
-            terms.lines.length ||
+          rows.length !== terms.lines.length ||
 
           rows.some(
-            (
-              row,
-
-              i
-            ) =>
+            (row, i) =>
               row.label !==
                 terms.lines[i].label ||
 
               terms.lines[i].price !==
-                j.get(
-                  "pricing.prices"
-                )[i]
+                j.get("pricing.prices")[i]
           )
         ) {
           throw Error(
@@ -360,69 +311,70 @@ export function designHandler(
           );
         }
 
-        const design =
-          architecture({
-            brief:
-              source.data() as
-                Parameters<
-                  typeof architecture
-                >[0]["brief"],
+        /* ==================================
+           GENERATE WEBSITE ARCHITECTURE
+           ================================== */
 
-            quoted:
-              rows.map(
-                row => row.id
-              ),
+        const design = architecture({
+          brief:
+            source.data() as Parameters<
+              typeof architecture
+            >[0]["brief"],
 
-            pages:
-              terms.pages,
+          quoted:
+            rows.map(row => row.id),
 
-            domain:
-              terms.domain,
+          pages:
+            terms.pages,
 
-            finance:
-              build.finance?.selected ??
-              [],
+          domain:
+            terms.domain,
 
-            advice
-          });
+          finance:
+            build.finance?.selected ?? [],
+
+          advice
+        });
+
+        /* ==================================
+           CREATE ARCHITECTURE FINGERPRINT
+           ================================== */
 
         const payload = {
           owner,
-
           project,
-
           mode,
-
           quoteId: id,
-
           operation,
-
           design
         };
 
-        const digest =
-          createHash("sha256")
-            .update(
-              JSON.stringify(payload)
-            )
-            .digest("hex");
+        const digest = createHash("sha256")
+          .update(JSON.stringify(payload))
+          .digest("hex");
 
-        if (signal.aborted) {
-          throw Error(
-            "Cancelled"
-          );
+        if (
+          signal.aborted ||
+
+          (
+            preview &&
+            preview.expires <= Date.now()
+          )
+        ) {
+          throw Error("Cancelled");
         }
+
+        /* ==================================
+           PRESERVE EXISTING ARCHITECTURE
+           ================================== */
 
         if (old.exists) {
           if (
-            old.get(
-              "digest"
-            ) !== digest
+            old.get("digest") !== digest
           ) {
-            throw Error(
-              "Design changed"
-            );
+            throw Error("Design changed");
           }
+
         } else {
           tx.create(
             ref,
@@ -432,11 +384,14 @@ export function designHandler(
 
               digest,
 
-              created:
-                Date.now()
+              created: Date.now()
             }
           );
         }
+
+        /* ==================================
+           IDENTIFY REQUIRED MANUAL REVIEW
+           ================================== */
 
         if (design.needsReview) {
           return {
@@ -446,28 +401,30 @@ export function designHandler(
 
             reason:
               "Architecture review required. " +
-
               design.checks[0]
           };
         }
+
+        /* RETURN ARCHITECTURE RECEIPT */
 
         return {
           ok: true as const,
 
           receipt:
-            "architecture-v1-" +
-            digest
+            "architecture-v1-" + digest
         };
       }
     );
   };
 }
 
+/* ==========================================
+   TRUSTED DESIGN WORKER ENTRY POINT
+   ========================================== */
+
 export function runDesignStep(
   db: Firestore,
-
   id: string,
-
   token: string
 ) {
   return runNextTask(
@@ -480,9 +437,7 @@ export function runDesignStep(
     {
       design: designHandler(
         db,
-
         id,
-
         token
       )
     }
