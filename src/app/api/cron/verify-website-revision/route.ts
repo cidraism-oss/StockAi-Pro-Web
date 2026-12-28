@@ -11,25 +11,19 @@ import {
 } from "@/lib/buildGuard";
 
 import {
-  validId
-} from "@/lib/engineQueue";
-
-import {
-  safeId
-} from "@/lib/projectFinance";
-
-import {
-  access,
-  hash
-} from "@/lib/previewAccess.mjs";
-
-import {
-  readDemoPackage
-} from "@/lib/packageWorker";
+  revisionInput,
+  validRules,
+  readRevisionInput
+} from "@/lib/revisionInput";
 
 export const dynamic = "force-dynamic";
 
 export const runtime = "nodejs";
+
+/* ==========================================
+   STOCKAI CORE
+   WEBSITE REVISION VERIFICATION WORKER
+   ========================================== */
 
 function reply(
   state: string,
@@ -49,15 +43,10 @@ function reply(
   );
 }
 
-/* ==========================================
-   WEBSITE REVISION VERIFICATION WORKER
-   ========================================== */
-
 export async function GET(
   req: Request
 ) {
-  const secret =
-    process.env.CRON_SECRET;
+  const secret = process.env.CRON_SECRET;
 
   if (
     !secret ||
@@ -65,74 +54,50 @@ export async function GET(
     req.headers.get("authorization") !==
       "Bearer " + secret
   ) {
-    return reply(
-      "unauthorized",
-      401
-    );
+    return reply("unauthorized", 401);
   }
-
-  /* VERIFY OPERATING ENVIRONMENT */
 
   const mode = new URL(
     req.url
-  ).searchParams.get(
-    "mode"
-  );
+  ).searchParams.get("mode");
 
   if (
     mode !== "test" &&
     mode !== "live"
   ) {
-    return reply(
-      "invalid_mode",
-      400
-    );
+    return reply("invalid_mode", 400);
   }
 
   try {
     const db = database();
 
     const queue = db
-      .collection(
-        "coreWebsiteRevisions"
-      )
-      .where(
-        "mode",
-        "==",
-        mode
-      );
+      .collection("coreWebsiteRevisions")
+      .where("mode", "==", mode);
 
     const token = randomUUID();
 
-    /* ========================================
+    /* ======================================
        TRANSACTIONAL WORKER CONTROL
-       ======================================== */
+       ====================================== */
 
     async function step(
       id?: string,
       count?: number
     ) {
       return db.runTransaction(
-        async tx => {
+        async (tx) => {
           const [
             flags,
             platform,
             guard
           ] = await tx.getAll(
-            db.doc(
-              "settings/coreEngines"
-            ),
+            db.doc("settings/coreEngines"),
 
-            db.doc(
-              "settings/platform"
-            ),
+            db.doc("settings/platform"),
 
-            db.doc(
-              "settings/buildGuard"
-            )
+            db.doc("settings/buildGuard")
           );
-
-          /* PLATFORM OPERATIONAL CONTROLS */
 
           if (
             flags.get("core") !== true ||
@@ -154,56 +119,49 @@ export async function GET(
              ================================== */
 
           const row = id
-
             ? await tx.get(
                 db.doc(
-                  "coreWebsiteRevisions/" +
-                  id
+                  "coreWebsiteRevisions/" + id
                 )
               )
-
             : (
-                await tx.get(
-                  queue
-                    .where(
-                      "status",
-                      "==",
-                      "verifying"
-                    )
-                    .where(
-                      "leaseUntil",
-                      "<=",
-                      Date.now()
-                    )
-                    .orderBy(
-                      "leaseUntil"
-                    )
-                    .limit(1)
-                )
-              ).docs[0]
+                (
+                  await tx.get(
+                    queue
+                      .where(
+                        "status",
+                        "==",
+                        "verifying"
+                      )
+                      .where(
+                        "leaseUntil",
+                        "<=",
+                        Date.now()
+                      )
+                      .orderBy("leaseUntil")
+                      .limit(1)
+                  )
+                ).docs[0] ??
 
-              ?? (
-                await tx.get(
-                  queue
-                    .where(
-                      "status",
-                      "==",
-                      "queued"
-                    )
-                    .orderBy(
-                      "updated"
-                    )
-                    .limit(1)
-                )
-              ).docs[0];
+                (
+                  await tx.get(
+                    queue
+                      .where(
+                        "status",
+                        "==",
+                        "queued"
+                      )
+                      .orderBy("updated")
+                      .limit(1)
+                  )
+                ).docs[0]
+              );
 
           const data = row?.data();
 
           if (!data) {
             return {
-              state: id
-                ? "lost"
-                : "idle"
+              state: id ? "lost" : "idle"
             };
           }
 
@@ -212,17 +170,14 @@ export async function GET(
             owner,
             project,
             sourceReceipt,
-            attempts,
-            round,
-            notesHash
+            attempts
           } = data;
 
-          /* ==================================
-             VERIFY WORKER OWNERSHIP
-             ================================== */
+          /* Verify worker ownership */
 
           if (
-            id && (
+            id &&
+            (
               data.status !== "verifying" ||
 
               data.token !== token ||
@@ -247,65 +202,35 @@ export async function GET(
             state: string,
             reason: string
           ) {
-            tx.update(
-              row.ref,
-              {
-                status: state,
+            tx.update(row.ref, {
+              status: state,
 
-                reason,
+              reason,
 
-                token: null,
+              token: null,
 
-                leaseUntil: null,
+              leaseUntil: null,
 
-                updated: Date.now()
-              }
-            );
+              updated: Date.now()
+            });
 
             return {
               state
             };
           }
 
-          /* ==================================
-             VALIDATE REVISION RECORD
-             ================================== */
+          /* Verify revision record */
 
           if (
-            !validId(job) ||
-
-            !safeId(owner) ||
-
-            !safeId(project) ||
-
             data.mode !== mode ||
 
-            data.reviewId !== row.id ||
-
-            typeof sourceReceipt !== "string" ||
-
-            !/^package-v1-[a-f0-9]{64}$/.test(
-              sourceReceipt
-            ) ||
-
-            row.id !== hash(
-              JSON.stringify([
-                mode,
-                owner,
-                project,
-                job,
-                sourceReceipt
-              ])
-            ) ||
+            !/^[a-f0-9]{64}$/.test(row.id) ||
 
             !Number.isSafeInteger(attempts) ||
 
             attempts < 0 ||
 
-            (
-              !id &&
-              attempts >= 3
-            )
+            (!id && attempts >= 3)
           ) {
             return finish(
               "held",
@@ -314,146 +239,47 @@ export async function GET(
           }
 
           /* ==================================
-             RETRIEVE ORIGINAL CUSTOMER REVIEW
+             RETRIEVE CUSTOMER REVIEW
              ================================== */
 
-          const [
-            review,
-            purchase
-          ] = await tx.getAll(
+          const review = await tx.get(
             db.doc(
-              "coreWebsiteReviews/" +
-              row.id
-            ),
-
-            db.doc(
-              "appBuilderPurchases/" +
-              project
+              "coreWebsiteReviews/" + row.id
             )
           );
 
-          const notes =
-            review.get("notes");
-
-          /* VERIFY ORIGINAL INSTRUCTIONS */
-
-          if (
-            review.get("state") !==
-              "changes_requested" ||
-
-            review.get("job") !== job ||
-
-            review.get("owner") !== owner ||
-
-            review.get("project") !== project ||
-
-            review.get("mode") !== mode ||
-
-            review.get("receipt") !==
-              sourceReceipt ||
-
-            typeof notes !== "string" ||
-
-            !notes.trim() ||
-
-            notes.length > 3000 ||
-
-            hash(notes) !== notesHash
-          ) {
-            return finish(
-              "held",
-              "review_changed"
-            );
-          }
-
-          /* ==================================
-             VERIFY SOURCE WEBSITE ACCESS
-             ================================== */
-
-          const preview = await access(
+          const input = await revisionInput(
             db,
             tx,
-            job,
-            owner
+            review,
+            row
           );
 
-          if (
-            !preview ||
-
-            preview.project !== project ||
-
-            preview.mode !== mode ||
-
-            preview.receipt !== sourceReceipt
-          ) {
+          if (!input) {
             return finish(
               "held",
-              "source_unavailable"
+              "review_or_source_changed"
             );
           }
 
-          /* ==================================
-             VERIFY REVISION ENTITLEMENT
-             ================================== */
-
-          const used =
-            purchase.get(
-              "revisionsUsed"
-            ) ?? 0;
-
-          const limit =
-            purchase.get(
-              "revisionLimit"
-            ) ?? 4;
-
-          if (
-            !Number.isSafeInteger(used) ||
-
-            used < 0 ||
-
-            round !== used + 1 ||
-
-            !Number.isSafeInteger(limit) ||
-
-            limit < 0 ||
-
-            limit > 4
-          ) {
-            return finish(
-              "held",
-              "allowance_changed"
-            );
-          }
-
-          if (used >= limit) {
+          if (!input.allowed) {
             return finish(
               "limit_reached",
               "no_rounds"
             );
           }
 
+          const {
+            notes
+          } = input;
+
           /* ==================================
              RECHECK CURRENT RESTRICTIONS
              ================================== */
 
-          const rules =
-            guard.get("rules") ?? [];
+          const rules = guard.get("rules") ?? [];
 
-          if (
-            !Array.isArray(rules) ||
-
-            rules.some(
-              r =>
-                typeof r?.phrase !== "string" ||
-
-                !r.phrase.trim() ||
-
-                ![
-                  "review",
-                  "block"
-                ].includes(r.action)
-            )
-          ) {
+          if (!validRules(rules)) {
             return finish(
               "held",
               "invalid_rules"
@@ -470,8 +296,6 @@ export async function GET(
 
           const now = Date.now();
 
-          /* VERIFY CLAIM HAS NOT EXPIRED */
-
           if (
             id &&
             data.leaseUntil <= now
@@ -487,17 +311,15 @@ export async function GET(
 
           if (check.action !== "allow") {
             tx.create(
-              db.collection(
-                "coreGuardEvents"
-              ).doc(),
+              db.collection("coreGuardEvents")
+                .doc(),
 
               {
                 ...check,
 
                 uid: owner,
 
-                stage:
-                  "revision_verification",
+                stage: "revision_verification",
 
                 reviewId: row.id,
 
@@ -531,26 +353,23 @@ export async function GET(
               );
             }
 
-            tx.update(
-              row.ref,
-              {
-                status: "verified",
+            tx.update(row.ref, {
+              status: "verified",
 
-                sourceFileCount: count,
+              sourceFileCount: count,
 
-                verifiedAt: now,
+              verifiedAt: now,
 
-                guardVersion,
+              guardVersion,
 
-                token: null,
+              token: null,
 
-                leaseUntil: null,
+              leaseUntil: null,
 
-                updated: now,
+              updated: now,
 
-                reason: null
-              }
-            );
+              reason: null
+            });
 
             return {
               state: "verified"
@@ -561,24 +380,19 @@ export async function GET(
              CLAIM REVISION FOR PROCESSING
              ================================== */
 
-          tx.update(
-            row.ref,
-            {
-              status: "verifying",
+          tx.update(row.ref, {
+            status: "verifying",
 
-              token,
+            token,
 
-              leaseUntil:
-                now + 120000,
+            leaseUntil: now + 120000,
 
-              attempts:
-                attempts + 1,
+            attempts: attempts + 1,
 
-              updated: now,
+            updated: now,
 
-              reason: null
-            }
-          );
+            reason: null
+          });
 
           return {
             state: "claimed",
@@ -597,9 +411,9 @@ export async function GET(
       );
     }
 
-    /* ========================================
+    /* ======================================
        CLAIM NEXT AVAILABLE REVISION
-       ======================================== */
+       ====================================== */
 
     const claim = await step();
 
@@ -607,34 +421,29 @@ export async function GET(
       !("id" in claim) ||
       !claim.id
     ) {
-      return reply(
-        claim.state
-      );
+      return reply(claim.state);
     }
 
-    /* ========================================
-       READ AND VERIFY ORIGINAL WEBSITE PACKAGE
-       ======================================== */
+    /* ======================================
+       VERIFY CURRENT WEBSITE SOURCE
+       ====================================== */
 
     let count = 0;
 
     try {
-      const files =
-        await readDemoPackage(
-          db,
+      const files = await readRevisionInput(
+        db,
 
-          claim.job,
+        claim.job,
 
-          {
-            owner: claim.owner,
+        {
+          owner: claim.owner,
+          project: claim.project,
+          mode
+        },
 
-            project: claim.project,
-
-            mode
-          },
-
-          claim.sourceReceipt
-        );
+        claim.sourceReceipt
+      );
 
       count = files.size;
     } catch {
@@ -642,9 +451,9 @@ export async function GET(
       // never authorise AI regeneration.
     }
 
-    /* ========================================
+    /* ======================================
        SAVE FINAL VERIFICATION RESULT
-       ======================================== */
+       ====================================== */
 
     return reply(
       (
