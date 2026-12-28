@@ -1,18 +1,18 @@
 import "server-only";
 
 import {
-  delay,
-  expired,
-  monitor
-} from "./coreRecovery";
-
-import {
   randomUUID
 } from "node:crypto";
 
 import type {
   Firestore
 } from "firebase-admin/firestore";
+
+import {
+  delay,
+  expired,
+  monitor
+} from "./coreRecovery";
 
 import {
   buildScope,
@@ -36,10 +36,17 @@ import {
   remember
 } from "./developmentMemory";
 
+import {
+  checkPreviewWorker,
+  isPreviewJob
+} from "./previewWorkerAccess";
+
+/* ==========================================
+   STOCKAI-PRO CORE DEVELOPMENT TASKS
+   ========================================== */
+
 type Build = NonNullable<
-  Awaited<
-    ReturnType<typeof buildScope>
-  >
+  Awaited<ReturnType<typeof buildScope>>
 >;
 
 type Advice = Awaited<
@@ -93,6 +100,10 @@ export type Handlers = Partial<
   >
 >;
 
+/* ==========================================
+   DEVELOPMENT WORKFLOW STAGES
+   ========================================== */
+
 function stages(
   finance: boolean
 ): Stage[] {
@@ -116,21 +127,24 @@ function stages(
   ];
 }
 
-// Trusted handlers must honour cancellation
-// and use stable operation IDs.
+/* ==========================================
+   RUN NEXT AUTHORISED DEVELOPMENT TASK
+   ========================================== */
 
 export async function runNextTask(
   db: Firestore,
+
   id: string,
+
   token: string,
+
   handlers: Handlers
 ) {
-  const build =
-    await buildScope(
-      db,
-      id,
-      token
-    );
+  const build = await buildScope(
+    db,
+    id,
+    token
+  );
 
   if (!build?.scope) {
     throw Error(
@@ -138,7 +152,9 @@ export async function runNextTask(
     );
   }
 
-  const { engine } = build;
+  const {
+    engine
+  } = build;
 
   const {
     owner,
@@ -147,27 +163,28 @@ export async function runNextTask(
     brief
   } = build.scope;
 
-  const ref = db.collection(
-    "coreBuildJobs"
-  ).doc(id);
+  const ref = db
+    .collection("coreBuildJobs")
+    .doc(id);
 
-  const plan = ref.collection(
-    "tasks"
-  ).doc("plan");
+  const plan = ref
+    .collection("tasks")
+    .doc("plan");
 
   const order = stages(
     Boolean(build.finance)
   );
 
-  const lease =
-    randomUUID();
+  const lease = randomUUID();
+
+  /* ========================================
+     TRANSACTIONAL TASK MANAGEMENT
+     ======================================== */
 
   async function transition(
     end?: {
       stage: Stage;
-
       result: Result;
-
       advice?: Advice;
     }
   ) {
@@ -203,40 +220,55 @@ export async function runNextTask(
         );
 
         const q =
-          quote.data() as
-            | Quote
-            | undefined;
+          quote.data() as Quote | undefined;
 
         const s =
           job.get("scope");
 
+        /* ==================================
+           VERIFY WORKER AND PROJECT
+           ================================== */
+
         if (
           job.get("status") !== "running" ||
+
           job.get("token") !== token ||
+
           job.get("engine") !== engine ||
+
           !enabled(
             flags.data() ?? {},
             engine
           ) ||
+
           s?.quoteId !== id ||
+
           s.delivery !== "demo" ||
+
           s.owner !== owner ||
+
           s.project !== project ||
+
           s.mode !== mode ||
+
           s.brief !== brief ||
+
           s.assistant !== true ||
+
           s.voice !== true ||
-          purchase.get("ownerUid") !== owner ||
-          environment(
-            purchase.get("mode"),
-            purchase.get("status")
-          ) !== mode ||
+
           link.get("owner") !== owner ||
+
           link.get("project") !== project ||
+
           link.get("mode") !== mode ||
+
           link.get("brief") !== brief ||
+
           !q ||
+
           q.customer !== owner ||
+
           q.engine !== engine
         ) {
           throw Error(
@@ -244,8 +276,38 @@ export async function runNextTask(
           );
         }
 
+        /* ==================================
+           VERIFY PREVIEW OR PURCHASE ACCESS
+           ================================== */
+
+        if (isPreviewJob(job)) {
+          await checkPreviewWorker(
+            db,
+            tx,
+            job
+          );
+
+        } else if (
+          purchase.get("ownerUid") !== owner ||
+
+          environment(
+            purchase.get("mode"),
+
+            purchase.get("status")
+          ) !== mode
+        ) {
+          throw Error(
+            "Purchase ownership changed"
+          );
+        }
+
+        /* ==================================
+           VERIFY COMMERCIAL APPROVAL
+           ================================== */
+
         const automatic =
           q.status === "automatic" &&
+
           classify(
             q,
             q.threshold
@@ -253,7 +315,9 @@ export async function runNextTask(
 
         const approved =
           q.status === "approved" &&
+
           process.env.STOCKAI_OWNER_UID &&
+
           q.decision?.actor ===
             process.env.STOCKAI_OWNER_UID;
 
@@ -266,19 +330,24 @@ export async function runNextTask(
           );
         }
 
+        /* ==================================
+           IDENTIFY CURRENT DEVELOPMENT STAGE
+           ================================== */
+
         const index =
-          job.get(
-            "workflow.index"
-          ) ?? 0;
+          job.get("workflow.index") ?? 0;
 
         const stage =
           order[index];
 
         if (
           !Number.isInteger(index) ||
+
           !stage ||
+
           (
             job.get("workflow") &&
+
             job.get(
               "workflow.version"
             ) !== 1
@@ -289,10 +358,9 @@ export async function runNextTask(
           );
         }
 
-        const task =
-          ref.collection(
-            "tasks"
-          ).doc(stage);
+        const task = ref
+          .collection("tasks")
+          .doc(stage);
 
         const previous =
           await tx.get(task);
@@ -302,12 +370,15 @@ export async function runNextTask(
             "workflow.receipts"
           ) ?? {};
 
+        /* VERIFY PREVIOUS STAGE RECEIPTS */
+
         if (
           order
             .slice(0, index)
             .some(
               k => !receipts[k]
             ) ||
+
           receipts[stage]
         ) {
           throw Error(
@@ -315,8 +386,7 @@ export async function runNextTask(
           );
         }
 
-        const now =
-          Date.now();
+        const now = Date.now();
 
         const operation =
           id + ":" + stage;
@@ -326,10 +396,16 @@ export async function runNextTask(
             "advice"
           ) as Advice | undefined;
 
+        /* ==================================
+           CLAIM NEXT DEVELOPMENT TASK
+           ================================== */
+
         if (!end) {
           if (
             job.get("active") ||
+
             job.get("retryAt") ||
+
             (
               previous.get(
                 "attempts"
@@ -343,10 +419,12 @@ export async function runNextTask(
 
           if (
             previous.exists &&
+
             !(
               previous.get(
                 "status"
               ) === "failed" &&
+
               previous.get(
                 "retryable"
               ) === true
@@ -368,19 +446,22 @@ export async function runNextTask(
 
           if (
             stage !== "plan" &&
+
             typeof handlers[stage] !==
               "function"
           ) {
             return {
-              state:
-                "missing-handler",
+              state: "missing-handler",
 
               stage
             } as const;
           }
 
+          /* REGISTER TASK LEASE */
+
           tx.set(
             task,
+
             {
               operation,
 
@@ -399,8 +480,11 @@ export async function runNextTask(
             }
           );
 
+          /* UPDATE DEVELOPMENT PROGRESS */
+
           tx.update(
             ref,
+
             {
               active: {
                 stage,
@@ -443,10 +527,13 @@ export async function runNextTask(
           } as const;
         }
 
+        /* ==================================
+           VERIFY EXISTING TASK LEASE
+           ================================== */
+
         if (
-          job.get(
-            "active.lease"
-          ) !== lease ||
+          job.get("active.lease") !== lease ||
+
           expired(
             job.get("updated"),
 
@@ -462,20 +549,22 @@ export async function runNextTask(
 
         if (
           end.stage !== stage ||
-          previous.get(
-            "lease"
-          ) !== lease ||
-          previous.get(
-            "status"
-          ) !== "running"
+
+          previous.get("lease") !== lease ||
+
+          previous.get("status") !==
+            "running"
         ) {
           throw Error(
             "Stale result"
           );
         }
 
-        const result =
-          end.result;
+        /* ==================================
+           PROCESS COMPLETED TASK
+           ================================== */
+
+        const result = end.result;
 
         const next =
           index +
@@ -488,21 +577,26 @@ export async function runNextTask(
               ? "completed"
               : "running";
 
-        const progress =
-          Math.floor(
-            next * 100 /
-            order.length
-          );
+        const progress = Math.floor(
+          next * 100 /
+          order.length
+        );
+
+        /* AUTOMATIC RETRY MANAGEMENT */
 
         const wait =
           !result.ok &&
+
           result.retryable === true &&
+
           result.safeToRepeat === true
+
             ? delay(
                 previous.get(
                   "attempts"
                 )
               )
+
             : 0;
 
         const retryable =
@@ -510,11 +604,13 @@ export async function runNextTask(
 
         const label =
           !result.ok
+
             ? (
                 retryable
                   ? "Retry scheduled: "
                   : "Review required: "
               ) + stage
+
             : status === "completed"
               ? "Demo packaged"
               : "Next: " + order[next];
@@ -541,6 +637,10 @@ export async function runNextTask(
               }
             : receipts;
 
+        /* ==================================
+           PRESERVE CORE DEVELOPMENT MEMORY
+           ================================== */
+
         await remember(
           db,
 
@@ -560,9 +660,7 @@ export async function runNextTask(
             stage,
 
             attempt:
-              previous.get(
-                "attempts"
-              ),
+              previous.get("attempts"),
 
             at: now,
 
@@ -573,8 +671,13 @@ export async function runNextTask(
           }
         );
 
+        /* ==================================
+           SAVE DEVELOPMENT TASK RESULT
+           ================================== */
+
         tx.update(
           task,
+
           {
             status:
               result.ok
@@ -610,8 +713,13 @@ export async function runNextTask(
           }
         );
 
+        /* ==================================
+           UPDATE CENTRAL DEVELOPMENT JOB
+           ================================== */
+
         tx.update(
           ref,
+
           {
             ...summary,
 
@@ -645,13 +753,13 @@ export async function runNextTask(
           }
         );
 
-        if (
-          status !== "running"
-        ) {
+        /* RECORD COMPLETED WORKER ATTEMPT */
+
+        if (status !== "running") {
           tx.create(
-            ref.collection(
-              "attempts"
-            ).doc(token),
+            ref
+              .collection("attempts")
+              .doc(token),
 
             {
               ...summary,
@@ -681,18 +789,22 @@ export async function runNextTask(
     );
   }
 
+  /* ========================================
+     START DEVELOPMENT TASK
+     ======================================== */
+
   const start =
     await transition();
 
-  if (
-    start.state !== "claimed"
-  ) {
+  if (start.state !== "claimed") {
     return start;
   }
 
   const {
     stage,
+
     operation,
+
     receipts
   } = start;
 
@@ -707,6 +819,10 @@ export async function runNextTask(
     retryable: false
   };
 
+  /* ========================================
+     MONITOR ACTIVE DEVELOPMENT WORKER
+     ======================================== */
+
   await monitor(
     db,
 
@@ -718,23 +834,26 @@ export async function runNextTask(
 
     async signal => {
       try {
+        /* CORE AI DEVELOPMENT PLANNING */
+
         if (stage === "plan") {
-          advice =
-            await runCoreAI(
-              db,
+          advice = await runCoreAI(
+            db,
 
-              id,
+            id,
 
-              token,
+            token,
 
-              "plan",
+            "plan",
 
-              "demo-plan-v1"
-            );
+            "demo-plan-v1"
+          );
 
           result =
             advice.questions.length ||
+
             !advice.steps.length
+
               ? {
                   ok: false,
 
@@ -743,27 +862,32 @@ export async function runNextTask(
 
                   retryable: false
                 }
+
               : {
                   ok: true,
 
                   receipt:
                     "demo-plan-v1"
                 };
+
         } else {
-          result =
-            await handlers[stage]!({
-              signal,
+          /* RUN REGISTERED DEVELOPMENT HANDLER */
 
-              operation,
+          result = await handlers[stage]!({
+            signal,
 
-              build,
+            operation,
 
-              receipts,
+            build,
 
-              advice:
-                start.advice!
-            });
+            receipts,
+
+            advice:
+              start.advice!
+          });
         }
+
+        /* VALIDATE WORKER RESPONSE */
 
         const value =
           result.ok
@@ -771,16 +895,19 @@ export async function runNextTask(
             : result.reason;
 
         if (
-          typeof result.ok !==
-            "boolean" ||
+          typeof result.ok !== "boolean" ||
+
           typeof value !== "string" ||
+
           !value.trim() ||
+
           value.length > 500
         ) {
           throw Error(
             "Invalid result"
           );
         }
+
       } catch {
         result = {
           ok: false,
@@ -793,6 +920,8 @@ export async function runNextTask(
       }
     }
   );
+
+  /* COMPLETE AUTHORISED TASK TRANSITION */
 
   return transition({
     stage,
