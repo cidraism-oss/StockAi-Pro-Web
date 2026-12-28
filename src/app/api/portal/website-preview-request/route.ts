@@ -22,7 +22,7 @@ import {
 
 /* ==========================================
    STOCKAI-PRO
-   CUSTOMER WEBSITE PREVIEW REQUEST API
+   PRE-PAYMENT WEBSITE DEVELOPMENT API
    ========================================== */
 
 export const runtime = "nodejs";
@@ -36,18 +36,22 @@ function reply(
 
   status = 200
 ) {
-  return Response.json(data, {
-    status,
+  return Response.json(
+    data,
 
-    headers: {
-      "Cache-Control":
-        "private, no-store"
+    {
+      status,
+
+      headers: {
+        "Cache-Control":
+          "private, no-store"
+      }
     }
-  });
+  );
 }
 
 /* ==========================================
-   REQUEST WEBSITE PREVIEW BEFORE PAYMENT
+   REQUEST PRIVATE WEBSITE DEVELOPMENT
    ========================================== */
 
 export async function POST(
@@ -56,7 +60,8 @@ export async function POST(
   try {
     /* VERIFY CUSTOMER AUTHENTICATION */
 
-    const user = await identity(req);
+    const user =
+      await identity(req);
 
     if (
       user?.role !== "customer"
@@ -66,10 +71,13 @@ export async function POST(
 
     const {
       db,
+
       uid
     } = user;
 
-    /* READ CUSTOMER REQUEST */
+    /* ======================================
+       READ CUSTOMER PREVIEW REQUEST
+       ====================================== */
 
     const {
       id,
@@ -84,7 +92,7 @@ export async function POST(
       2048
     );
 
-    /* REQUIRE EXPLICIT CUSTOMER CONFIRMATION */
+    /* REQUIRE CUSTOMER CONFIRMATION */
 
     if (
       confirm !== true ||
@@ -101,7 +109,7 @@ export async function POST(
     }
 
     /* ======================================
-       IDENTIFY ORIGINAL BRIEF AND QUOTATION
+       IDENTIFY ORIGINAL SOURCE DOCUMENTS
        ====================================== */
 
     const refs = previewSources(
@@ -114,20 +122,23 @@ export async function POST(
       version
     );
 
-    const before = await db.getAll(
-      ...refs
-    );
+    const before =
+      await db.getAll(
+        ...refs
+      );
 
     /* VERIFY QUOTATION OWNERSHIP */
 
     if (
-      before[2].get("customer") !== uid
+      before[2].get(
+        "customer"
+      ) !== uid
     ) {
       throw new AccessDenied();
     }
 
     /* ======================================
-       REUSE EXISTING QUOTATION VALIDATION
+       VERIFY APPROVED COMMERCIAL QUOTATION
        ====================================== */
 
     const url = new URL(
@@ -143,26 +154,30 @@ export async function POST(
     );
 
     /*
-      GET retrieves the validated quote
-      without accepting the agreement.
+      Retrieve the verified quotation
+      using the existing quotation engine.
+
+      This operation does not accept the
+      agreement or initiate payment.
     */
 
-    const response = await reviewQuote(
-      new Request(
-        url,
+    const response =
+      await reviewQuote(
+        new Request(
+          url,
 
-        {
-          method: "GET",
+          {
+            method: "GET",
 
-          headers: {
-            Authorization:
-              req.headers.get(
-                "authorization"
-              ) ?? ""
+            headers: {
+              Authorization:
+                req.headers.get(
+                  "authorization"
+                ) ?? ""
+            }
           }
-        }
-      )
-    );
+        )
+      );
 
     if (!response.ok) {
       throw new Blocked(
@@ -176,7 +191,7 @@ export async function POST(
       await response.json();
 
     /* ======================================
-       VERIFY APPROVED WEBSITE QUOTATION
+       VERIFY QUOTATION AND CUSTOMER SCOPE
        ====================================== */
 
     if (
@@ -199,7 +214,7 @@ export async function POST(
     }
 
     /* ======================================
-       RESERVE PRIVATE WEBSITE PREVIEW
+       CREATE PREVIEW PERMISSION AND JOB
        ====================================== */
 
     const result =
@@ -216,7 +231,7 @@ export async function POST(
 
             version,
 
-            digest,
+            quote,
 
             before
           )
@@ -225,7 +240,7 @@ export async function POST(
     return reply(result);
 
   } catch (e) {
-    /* CONTROLLED PREVIEW VALIDATION ERROR */
+    /* CONTROLLED VALIDATION ERROR */
 
     if (e instanceof Blocked) {
       return reply(
