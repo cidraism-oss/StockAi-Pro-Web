@@ -1,17 +1,11 @@
-import {
-  createServer
-} from "node:http";
+import { createServer } from "node:http";
+
+import { randomBytes } from "node:crypto";
+
+import { pathToFileURL } from "node:url";
 
 import {
-  randomBytes
-} from "node:crypto";
-
-import {
-  pathToFileURL
-} from "node:url";
-
-import {
-  access,
+  customerPreviewAccess,
   matchesPreview,
   hash,
   previewDomain
@@ -61,14 +55,11 @@ import {
 } from "./previewConversations.mjs";
 
 /* ==========================================
-   STOCKAI CORE WEBSITE PREVIEW GATEWAY
+   STOCKAI CORE
+   WEBSITE PREVIEW GATEWAY
    ========================================== */
 
-export function gateway(
-  db,
-  mode,
-  domain
-) {
+export function gateway(db, mode, domain) {
   const attempts = new Map();
 
   return createServer(
@@ -78,13 +69,10 @@ export function gateway(
     },
 
     async (req, res) => {
-      const fail = code => {
-        res.writeHead(
-          code,
-          {
-            Connection: "close"
-          }
-        );
+      const fail = (code) => {
+        res.writeHead(code, {
+          Connection: "close"
+        });
 
         res.end();
       };
@@ -120,36 +108,24 @@ export function gateway(
 
       res.setHeader(
         "Content-Security-Policy",
-
         "default-src 'self'; " +
-
-        "script-src 'self' 'unsafe-inline'; " +
-
-        "style-src 'self' 'unsafe-inline'; " +
-
-        "img-src 'self' data:; " +
-
-        "frame-ancestors 'none'; " +
-
-        "object-src 'none'; " +
-
-        "base-uri 'none'; " +
-
-        "form-action 'none'; " +
-
-        "worker-src 'none'"
+          "script-src 'self' 'unsafe-inline'; " +
+          "style-src 'self' 'unsafe-inline'; " +
+          "img-src 'self' data:; " +
+          "frame-ancestors 'none'; " +
+          "object-src 'none'; " +
+          "base-uri 'none'; " +
+          "form-action 'none'; " +
+          "worker-src 'none'"
       );
 
       try {
-        const host =
-          req.headers.host ?? "";
+        const host = req.headers.host ?? "";
 
-        const id =
-          host.split(".")[0];
+        const id = host.split(".")[0];
 
         if (
           !/^[a-f0-9]{40}$/.test(id) ||
-
           host !== id + "." + domain
         ) {
           return fail(404);
@@ -181,9 +157,7 @@ export function gateway(
 
         if (
           (ask || lead || feedback) &&
-
-          req.headers.origin !==
-            "https://" + host
+          req.headers.origin !== "https://" + host
         ) {
           return fail(403);
         }
@@ -196,9 +170,8 @@ export function gateway(
 
         if (open) {
           if (
-            req.headers[
-              "content-type"
-            ]?.split(";")[0] !==
+            req.headers["content-type"]
+              ?.split(";")[0] !==
               "application/x-www-form-urlencoded"
           ) {
             return fail(415);
@@ -206,9 +179,7 @@ export function gateway(
 
           let body = "";
 
-          for await (
-            const part of req
-          ) {
+          for await (const part of req) {
             body += part.toString("ascii");
 
             if (body.length > 256) {
@@ -216,10 +187,8 @@ export function gateway(
             }
           }
 
-          secret = new URLSearchParams(
-            body
-          ).get("ticket");
-
+          secret = new URLSearchParams(body)
+            .get("ticket");
         } else {
           if (
             !ask &&
@@ -247,9 +216,7 @@ export function gateway(
            ================================== */
 
         if (feedback) {
-          const input = await readFeedback(
-            req
-          );
+          const input = await readFeedback(req);
 
           if (!input) {
             return fail(400);
@@ -269,23 +236,19 @@ export function gateway(
 
           const now = Date.now();
 
-          for (
-            const [key, value] of attempts
-          ) {
+          for (const [key, value] of attempts) {
             if (value.until <= now) {
               attempts.delete(key);
             }
           }
 
-          const window =
-            attempts.get(id) ?? {
-              hits: 0,
-              until: now + 60000
-            };
+          const window = attempts.get(id) ?? {
+            hits: 0,
+            until: now + 60000
+          };
 
           if (
             window.hits >= 30 ||
-
             (
               !attempts.has(id) &&
               attempts.size >= 2000
@@ -296,20 +259,13 @@ export function gateway(
 
           window.hits++;
 
-          attempts.set(
-            id,
-            window
-          );
+          attempts.set(id, window);
 
           const result = await submitFeedback(
             db,
-
             context.scope,
-
             context.session,
-
             input,
-
             feedbackAuthoriser(
               db,
               mode,
@@ -335,9 +291,7 @@ export function gateway(
           return res.end(
             JSON.stringify({
               saved: true,
-
-              duplicate:
-                result.duplicate === true
+              duplicate: result.duplicate === true
             })
           );
         }
@@ -375,7 +329,7 @@ export function gateway(
            ================================== */
 
         const result = await db.runTransaction(
-          async tx => {
+          async (tx) => {
             const s = (
               await tx.get(ref)
             ).data();
@@ -385,13 +339,14 @@ export function gateway(
 
               s.mode !== mode ||
 
+              !Number.isSafeInteger(s.expires) ||
+
               s.expires <= Date.now() ||
 
               (
                 open
                   ? (
                       s.ticketHash !== hash(secret) ||
-
                       !(s.deadline > Date.now())
                     )
                   : s.cookieHash !== hash(secret)
@@ -400,9 +355,10 @@ export function gateway(
               return null;
             }
 
-            /* RETRIEVE LATEST WEBSITE VERSION */
+            /* Retrieve the latest authorised
+               customer website version */
 
-            const p = await access(
+            const p = await customerPreviewAccess(
               db,
               tx,
               s.job,
@@ -413,7 +369,7 @@ export function gateway(
               s.receipt
             );
 
-            /* VERIFY CURRENT HOSTED REVISION */
+            /* Verify currently hosted revision */
 
             if (
               !matchesPreview(
@@ -421,7 +377,11 @@ export function gateway(
                 s,
                 local,
                 mode
-              )
+              ) ||
+
+              local.expires !== s.expires ||
+
+              s.expires <= Date.now()
             ) {
               return null;
             }
@@ -430,11 +390,7 @@ export function gateway(
                ASSISTANT PERMISSIONS
                ============================== */
 
-            if (
-              lead ||
-              ask ||
-              workspace
-            ) {
+            if (lead || ask || workspace) {
               const rules = await policy(
                 db,
                 tx,
@@ -461,7 +417,7 @@ export function gateway(
               }
             }
 
-            /* CAPTURE WEBSITE ENQUIRIES */
+            /* Capture website enquiries */
 
             if (lead) {
               return capture(
@@ -474,11 +430,12 @@ export function gateway(
               );
             }
 
-            /* RETRIEVE ASSISTANT DIRECTORY */
+            /* Retrieve assistant directory */
 
-            const info = ask || workspace
-              ? await directory(db, tx, s)
-              : null;
+            const info =
+              ask || workspace
+                ? await directory(db, tx, s)
+                : null;
 
             if (
               (ask || workspace) &&
@@ -487,14 +444,13 @@ export function gateway(
               return null;
             }
 
-            /* ASSISTANT RATE LIMITING */
+            /* Assistant rate limiting */
 
             if (ask) {
               const now = Date.now();
 
               const fresh =
                 !s.windowStart ||
-
                 now - s.windowStart >= 60000;
 
               const hits = fresh
@@ -507,29 +463,21 @@ export function gateway(
                 };
               }
 
-              tx.update(
-                ref,
-                {
-                  hits,
-
-                  windowStart: fresh
-                    ? now
-                    : s.windowStart
-                }
-              );
+              tx.update(ref, {
+                hits,
+                windowStart: fresh
+                  ? now
+                  : s.windowStart
+              });
             }
 
-            /* ACTIVATE SINGLE-USE TICKET */
+            /* Activate single-use ticket */
 
             if (open) {
-              tx.update(
-                ref,
-                {
-                  ticketHash: null,
-
-                  cookieHash: hash(cookie)
-                }
-              );
+              tx.update(ref, {
+                ticketHash: null,
+                cookieHash: hash(cookie)
+              });
             }
 
             return {
@@ -539,11 +487,8 @@ export function gateway(
 
               scope: {
                 owner: s.owner,
-
                 project: p.project,
-
                 job: s.job,
-
                 mode
               }
             };
@@ -591,14 +536,11 @@ export function gateway(
             return fail(403);
           }
 
-          res.writeHead(
-            303,
-            {
-              Location:
-                "https://www.stockai-pro.co.za/connected/" +
-                info.id
-            }
-          );
+          res.writeHead(303, {
+            Location:
+              "https://www.stockai-pro.co.za/connected/" +
+              info.id
+          });
 
           return res.end();
         }
@@ -632,18 +574,12 @@ export function gateway(
               ? rememberInteraction(
                   {
                     owner: active.owner,
-
                     project: active.project,
-
                     job: info.job,
-
                     mode
                   },
-
                   info.session,
-
                   text,
-
                   reply.reply
                 )
               : null;
@@ -651,31 +587,23 @@ export function gateway(
           res.end(
             JSON.stringify({
               ...reply,
-
               interaction
             })
           );
 
-          /* RETAIN AUTHORISED CONVERSATIONS */
+          /* Retain authorised conversations */
 
           if (
             reply.business === true &&
-
             req.headers["x-core-retention"]
           ) {
             void retain(
               db,
-
               result.scope,
-
               id,
-
               secret,
-
               req.headers["x-core-retention"],
-
               text,
-
               reply.reply
             ).catch(() =>
               console.warn(
@@ -692,35 +620,25 @@ export function gateway(
            ================================== */
 
         if (open) {
-          const ttl = Math.max(
-            0,
-
-            Math.floor(
-              (
-                active.expires -
-                Date.now()
-              ) / 1000
-            )
+          const ttl = Math.floor(
+            (active.expires - Date.now()) / 1000
           );
+
+          if (ttl < 1) {
+            return fail(403);
+          }
 
           res.setHeader(
             "Set-Cookie",
-
             "__Host-preview=" +
-
-            cookie +
-
-            "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
-
-            ttl
+              cookie +
+              "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
+              ttl
           );
 
-          res.writeHead(
-            303,
-            {
-              Location: "/"
-            }
-          );
+          res.writeHead(303, {
+            Location: "/"
+          });
 
           return res.end();
         }
@@ -777,7 +695,6 @@ export function gateway(
         }
 
         res.end(output);
-
       } catch {
         fail(503);
       }
@@ -791,10 +708,8 @@ export function gateway(
 
 if (
   process.argv[1] &&
-
-  pathToFileURL(
-    process.argv[1]
-  ).href === import.meta.url
+  pathToFileURL(process.argv[1]).href ===
+    import.meta.url
 ) {
   const [
     ,
@@ -813,47 +728,32 @@ if (
 
     Number(port) > 65535
   ) {
-    throw Error(
-      "Invalid gateway settings"
-    );
+    throw Error("Invalid gateway settings");
   }
 
   const stop = new AbortController();
 
   const server = gateway(
     (await hostingAPI()).database(),
-
     mode,
-
     previewDomain()
   );
 
-  /* GRACEFUL SERVICE SHUTDOWN */
+  /* Graceful service shutdown */
 
   const close = () => {
     server.close();
-
     stop.abort();
   };
 
-  process.once(
-    "SIGINT",
-    close
-  );
+  process.once("SIGINT", close);
 
-  process.once(
-    "SIGTERM",
-    close
-  );
+  process.once("SIGTERM", close);
 
-  server.on(
-    "error",
-    () => {
-      process.exitCode = 1;
-
-      close();
-    }
-  );
+  server.on("error", () => {
+    process.exitCode = 1;
+    close();
+  });
 
   server.listen(
     Number(port),
@@ -866,7 +766,6 @@ if (
       image,
       stop.signal
     );
-
   } finally {
     close();
   }
