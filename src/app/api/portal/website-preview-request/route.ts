@@ -1,4 +1,8 @@
 import {
+  activatePreview
+} from "@/lib/previewWorkerAccess";
+
+import {
   identity
 } from "@/lib/identity";
 
@@ -21,8 +25,8 @@ import {
 } from "../accept/route";
 
 /* ==========================================
-   STOCKAI-PRO
-   PRE-PAYMENT WEBSITE DEVELOPMENT API
+   STOCKAI CORE
+   AUTOMATIC WEBSITE PREVIEW REQUEST
    ========================================== */
 
 export const runtime = "nodejs";
@@ -33,75 +37,62 @@ export const runtime = "nodejs";
 
 function reply(
   data: object,
-
   status = 200
 ) {
   return Response.json(
     data,
-
     {
       status,
-
       headers: {
-        "Cache-Control":
-          "private, no-store"
+        "Cache-Control": "private, no-store"
       }
     }
   );
 }
 
 /* ==========================================
-   REQUEST PRIVATE WEBSITE DEVELOPMENT
+   CUSTOMER WEBSITE PREVIEW REQUEST
    ========================================== */
 
 export async function POST(
   req: Request
 ) {
   try {
-    /* VERIFY CUSTOMER AUTHENTICATION */
+    /* ======================================
+       VERIFY CUSTOMER IDENTITY
+       ====================================== */
 
-    const user =
-      await identity(req);
+    const user = await identity(req);
 
-    if (
-      user?.role !== "customer"
-    ) {
+    if (user?.role !== "customer") {
       throw new AccessDenied();
     }
 
     const {
       db,
-
       uid
     } = user;
 
     /* ======================================
-       READ CUSTOMER PREVIEW REQUEST
+       VALIDATE REQUEST INFORMATION
        ====================================== */
 
     const {
       id,
-
       version,
-
       digest,
-
       confirm
     } = await readJson(
       req,
       2048
     );
 
-    /* REQUIRE CUSTOMER CONFIRMATION */
-
     if (
       confirm !== true ||
 
       typeof digest !== "string" ||
 
-      !/^[a-f0-9]{64}$/.test(
-        digest
-      )
+      !/^[a-f0-9]{64}$/.test(digest)
     ) {
       throw new Blocked(
         "Confirm the current preview request."
@@ -109,89 +100,66 @@ export async function POST(
     }
 
     /* ======================================
-       IDENTIFY ORIGINAL SOURCE DOCUMENTS
+       RETRIEVE CURRENT BRIEF AND QUOTATION
        ====================================== */
 
     const refs = previewSources(
       db,
-
       uid,
-
       id,
-
       version
     );
 
-    const before =
-      await db.getAll(
-        ...refs
-      );
-
-    /* VERIFY QUOTATION OWNERSHIP */
+    const before = await db.getAll(
+      ...refs
+    );
 
     if (
-      before[2].get(
-        "customer"
-      ) !== uid
+      before[2].get("customer") !== uid
     ) {
       throw new AccessDenied();
     }
 
     /* ======================================
-       VERIFY APPROVED COMMERCIAL QUOTATION
+       REVALIDATE CURRENT QUOTATION
        ====================================== */
 
     const url = new URL(
       "/api/portal/accept",
-
       req.url
     );
 
     url.searchParams.set(
       "id",
-
       id
     );
 
-    /*
-      Retrieve the verified quotation
-      using the existing quotation engine.
+    const response = await reviewQuote(
+      new Request(
+        url,
+        {
+          method: "GET",
 
-      This operation does not accept the
-      agreement or initiate payment.
-    */
-
-    const response =
-      await reviewQuote(
-        new Request(
-          url,
-
-          {
-            method: "GET",
-
-            headers: {
-              Authorization:
-                req.headers.get(
-                  "authorization"
-                ) ?? ""
-            }
+          headers: {
+            Authorization:
+              req.headers.get("authorization") ??
+              ""
           }
-        )
-      );
+        }
+      )
+    );
 
     if (!response.ok) {
       throw new Blocked(
         "Review your quotation before requesting a preview.",
-
         response.status
       );
     }
 
-    const quote =
-      await response.json();
+    const quote = await response.json();
 
     /* ======================================
-       VERIFY QUOTATION AND CUSTOMER SCOPE
+       CONFIRM WEBSITE QUOTATION IDENTITY
        ====================================== */
 
     if (
@@ -214,45 +182,67 @@ export async function POST(
     }
 
     /* ======================================
-       CREATE PREVIEW PERMISSION AND JOB
+       PREVENT UNSUPPORTED FINANCIAL MODULES
+       FROM ENTERING UNPAID PREVIEWS
        ====================================== */
 
-    const result =
-      await db.runTransaction(
-        tx =>
-          reservePreview(
-            db,
-
-            tx,
-
-            uid,
-
-            id,
-
-            version,
-
-            quote,
-
-            before
-          )
+    if (
+      !Array.isArray(quote.finance) ||
+      quote.finance.length
+    ) {
+      throw new Blocked(
+        "Finance modules are unavailable in unpaid previews.",
+        409
       );
+    }
 
-    return reply(result);
+    /* ======================================
+       RESERVE CUSTOMER PREVIEW
+       ====================================== */
 
+    await db.runTransaction(
+      (tx) =>
+        reservePreview(
+          db,
+          tx,
+          uid,
+          id,
+          version,
+          quote,
+          before
+        )
+    );
+
+    /* ======================================
+       AUTOMATICALLY ACTIVATE BUILD QUEUE
+       ====================================== */
+
+    return reply(
+      await activatePreview(
+        db,
+        uid,
+        id,
+        version,
+        digest
+      )
+    );
   } catch (e) {
-    /* CONTROLLED VALIDATION ERROR */
+    /* ======================================
+       HANDLE REQUEST VALIDATION ERRORS
+       ====================================== */
 
     if (e instanceof Blocked) {
       return reply(
         {
           message: e.message
         },
-
         e.status
       );
     }
 
-    /* UNAUTHORISED CUSTOMER ACCESS */
+    /* ======================================
+       HANDLE UNAUTHORISED ACCESS
+       ====================================== */
 
     if (e instanceof AccessDenied) {
       return reply(
@@ -260,19 +250,19 @@ export async function POST(
           message:
             "Preview unavailable for this account."
         },
-
         403
       );
     }
 
-    /* UNEXPECTED PROCESSING ERROR */
+    /* ======================================
+       HANDLE TEMPORARY SERVICE FAILURE
+       ====================================== */
 
     return reply(
       {
         message:
           "Could not confirm the preview request. Retry the same brief."
       },
-
       503
     );
   }
