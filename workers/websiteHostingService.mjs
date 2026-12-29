@@ -1,6 +1,4 @@
-import {
-  execFileSync
-} from "node:child_process";
+import { execFileSync } from "node:child_process";
 
 import {
   setTimeout as sleep
@@ -23,10 +21,6 @@ import {
 } from "./startWebsite.mjs";
 
 import {
-  startDemo
-} from "./demoHost.mjs";
-
-import {
   connector
 } from "./productConnector.mjs";
 
@@ -35,23 +29,19 @@ import {
 } from "./websiteCredentials.mjs";
 
 import {
+  continuousHost,
   runPrivate
 } from "./websiteRuntime.mjs";
 
-/* ==========================================
-   STOCKAI-PRO
-   CONNECTED WEBSITE HOSTING SERVICE
-   ========================================== */
-
-const valid = (value) =>
-  typeof value === "string" &&
-  /^[a-f0-9]{64}$/.test(value);
+const valid = x =>
+  typeof x === "string" &&
+  /^[a-f0-9]{64}$/.test(x);
 
 const endpoint =
   "https://www.stockai-pro.co.za/api/connected/directory";
 
 /* ==========================================
-   VERIFY PRODUCTION DIRECTORY CONNECTION
+   CONNECTED DIRECTORY VERIFICATION
    ========================================== */
 
 async function verifyDirectory(
@@ -70,26 +60,20 @@ async function verifyDirectory(
           config.secret
       },
 
-      cache:
-        "no-store",
+      cache: "no-store",
 
-      redirect:
-        "error",
+      redirect: "error",
 
-      signal:
-        AbortSignal.any([
-          signal,
+      signal: AbortSignal.any([
+        signal,
 
-          AbortSignal.timeout(
-            5000
-          )
-        ])
+        AbortSignal.timeout(5000)
+      ])
     }
   );
 
   if (
     response.status !== 200 ||
-
     !response.body
   ) {
     await response.body?.cancel();
@@ -98,10 +82,6 @@ async function verifyDirectory(
       "Directory access unavailable"
     );
   }
-
-  /* ========================================
-     LIMIT DIRECTORY RESPONSE SIZE
-     ======================================== */
 
   let size = 0;
 
@@ -122,9 +102,7 @@ async function verifyDirectory(
   }
 
   const data = JSON.parse(
-    Buffer.concat(parts).toString(
-      "utf8"
-    )
+    Buffer.concat(parts).toString("utf8")
   );
 
   const pages = config.pages.map(
@@ -137,10 +115,6 @@ async function verifyDirectory(
     })
   );
 
-  /* ========================================
-     VERIFY CUSTOMER PRODUCT AND RELEASE
-     ======================================== */
-
   if (
     data.protocol !== 1 ||
 
@@ -148,10 +122,7 @@ async function verifyDirectory(
 
     data.release !== config.release ||
 
-    !equal(
-      data.pages,
-      pages
-    )
+    !equal(data.pages, pages)
   ) {
     throw Error(
       "Directory does not match release"
@@ -160,7 +131,7 @@ async function verifyDirectory(
 }
 
 /* ==========================================
-   START CONNECTED CUSTOMER WEBSITE
+   CONNECTED PRODUCTION WEBSITE HOSTING
    ========================================== */
 
 export async function hostConnected(
@@ -173,7 +144,6 @@ export async function hostConnected(
 ) {
   if (
     !valid(id) ||
-
     !valid(image)
   ) {
     throw Error(
@@ -186,11 +156,11 @@ export async function hostConnected(
   );
 
   /* ========================================
-     VERIFY CURRENT RUNTIME AVAILABILITY
+     HOSTING SESSION ELIGIBILITY
      ======================================== */
 
   const ready = await db.runTransaction(
-    async (tx) => {
+    async tx => {
       const row = await tx.get(ref);
 
       if (
@@ -204,16 +174,11 @@ export async function hostConnected(
         return false;
       }
 
-      const state =
-        row.get("state");
+      const state = row.get("state");
 
       if (state === "queued") {
         return true;
       }
-
-      /* ====================================
-         PREVENT DUPLICATE HOSTING SESSIONS
-         ==================================== */
 
       if (
         ![
@@ -231,24 +196,13 @@ export async function hostConnected(
         return false;
       }
 
-      /* ====================================
-         RECOVER EXPIRED HOSTING SESSION
-         ==================================== */
+      tx.update(ref, {
+        state: "queued",
 
-      tx.update(
-        ref,
+        leaseUntil: 0,
 
-        {
-          state:
-            "queued",
-
-          leaseUntil:
-            0,
-
-          token:
-            null
-        }
-      );
+        token: null
+      });
 
       return true;
     }
@@ -261,7 +215,7 @@ export async function hostConnected(
   signal.throwIfAborted();
 
   /* ========================================
-     PROVISION OR RECOVER WEBSITE CREDENTIAL
+     WEBSITE DIRECTORY AND AI CONNECTION
      ======================================== */
 
   const config =
@@ -270,36 +224,24 @@ export async function hostConnected(
       id
     );
 
-  /* ========================================
-     ESTABLISH PRIVATE ASSISTANT CONNECTION
-     ======================================== */
-
-  const ask =
-    connector(config);
+  const ask = connector(config);
 
   const link = db.doc(
     "coreProductLinks/" + config.id
   );
 
-  const keyHash =
-    hash(config.secret);
+  const keyHash = hash(
+    config.secret
+  );
 
   let detach;
 
   try {
-    /* ======================================
-       EXECUTE AUTHORISED WEBSITE RUNTIME
-       ====================================== */
-
     return await runPrivate(
       db,
-
       id,
-
       image,
-
       signal,
-
       api,
 
       async (
@@ -310,7 +252,7 @@ export async function hostConnected(
         let token;
 
         /* ==================================
-           CONTINUOUS HOSTING AUTHORISATION
+           CONTINUOUS HOST AUTHORISATION
            ================================== */
 
         async function guard() {
@@ -337,9 +279,7 @@ export async function hostConnected(
 
             (
               !token &&
-
-              row.get("state") !==
-                "starting"
+              row.get("state") !== "starting"
             ) ||
 
             ![
@@ -356,27 +296,21 @@ export async function hostConnected(
 
             row.get("public") !== false ||
 
-            row.get(
-              "plan.target.digest"
-            ) !== snapshot.digest ||
+            row.get("plan.target.digest") !==
+              snapshot.digest ||
 
-            row.get(
-              "plan.directory.product"
-            ) !== config.id ||
+            row.get("plan.directory.product") !==
+              config.id ||
 
-            row.get(
-              "plan.directory.release"
-            ) !== config.release ||
+            row.get("plan.directory.release") !==
+              config.release ||
 
-            row.get(
-              "credential.version"
-            ) !== product.get("version") ||
+            row.get("credential.version") !==
+              product.get("version") ||
 
-            product.get("paused") !==
-              false ||
+            product.get("paused") !== false ||
 
-            product.get("keyHash") !==
-              keyHash
+            product.get("keyHash") !== keyHash
           ) {
             throw Error(
               "Hosting authorisation changed"
@@ -388,15 +322,7 @@ export async function hostConnected(
           active.throwIfAborted();
         }
 
-        /* ==================================
-           VERIFY AUTHORISED HOSTING REQUEST
-           ================================== */
-
         await guard();
-
-        /* ==================================
-           VERIFY LIVE DIRECTORY CONNECTION
-           ================================== */
 
         await verifyDirectory(
           config,
@@ -404,17 +330,12 @@ export async function hostConnected(
         );
 
         /* ==================================
-           START ISOLATED WEBSITE CONTAINER
-
-           Customer website source receives
-           no private hosting credentials.
+           CONTINUOUS WEBSITE CONTAINER
            ================================== */
 
-        const host = await startDemo(
+        const host = await continuousHost(
           pinned,
-
           snapshot,
-
           active
         );
 
@@ -425,64 +346,36 @@ export async function hostConnected(
           await guard();
 
           /* ================================
-             PROVIDE PRIVATE HOSTING INTERFACE
-
-             The future routing gateway can
-             attach to these authorised
-             website and assistant functions.
+             ATTACH WEBSITE TO GATEWAY
              ================================ */
 
           detach = await attach({
             id,
 
-            signal:
-              active,
+            signal: active,
 
-            /* ==============================
-               AUTHORISED WEBSITE PAGE ACCESS
-               ============================== */
-
-            page: async (path) => {
+            page: async path => {
               await guard();
 
-              return host.page(
-                path
-              );
+              return host.page(path);
             },
 
-            /* ==============================
-               AUTHORISED ASSISTANT ACCESS
-               ============================== */
-
-            assistant: async (message) => {
+            assistant: async message => {
               await guard();
 
-              return ask(
-                message
-              );
+              return ask(message);
             }
           });
-
-          /* ================================
-             RETURN MONITORED WEBSITE HOST
-             ================================ */
 
           return {
             get closed() {
               return host.closed;
             },
 
-            close: () =>
-              host.close(),
+            close: () => host.close(),
 
             async page(path) {
-              /* ============================
-                 PERIODIC DIRECTORY CHECK
-                 ============================ */
-
-              if (
-                Date.now() >= next
-              ) {
+              if (Date.now() >= next) {
                 await guard();
 
                 await verifyDirectory(
@@ -494,16 +387,10 @@ export async function hostConnected(
                   Date.now() + 60000;
               }
 
-              return host.page(
-                path
-              );
+              return host.page(path);
             }
           };
         } catch (error) {
-          /* ================================
-             REMOVE FAILED WEBSITE HOST
-             ================================ */
-
           host.close();
 
           throw error;
@@ -511,10 +398,6 @@ export async function hostConnected(
       }
     );
   } finally {
-    /* ======================================
-       REMOVE PRIVATE ROUTING CONNECTION
-       ====================================== */
-
     if (
       typeof detach === "function"
     ) {
@@ -524,7 +407,7 @@ export async function hostConnected(
 }
 
 /* ==========================================
-   DIRECT CONNECTED HOSTING WORKER STARTUP
+   DIRECT CONNECTED HOSTING EXECUTION
    ========================================== */
 
 if (
@@ -546,23 +429,17 @@ if (
 
   process.once(
     "SIGINT",
-
     () => stop.abort()
   );
 
   process.once(
     "SIGTERM",
-
     () => stop.abort()
   );
 
   let db;
 
   try {
-    /* ======================================
-       VERIFY PRODUCTION HOSTING ENVIRONMENT
-       ====================================== */
-
     if (
       !valid(image) ||
 
@@ -577,6 +454,10 @@ if (
       );
     }
 
+    /* ======================================
+       VERIFY PODMAN HOST
+       ====================================== */
+
     const inspect = (...args) =>
       execFileSync(
         "/usr/bin/podman",
@@ -584,18 +465,14 @@ if (
         args,
 
         {
-          encoding:
-            "utf8",
+          encoding: "utf8",
 
-          timeout:
-            15000,
+          timeout: 15000,
 
           env: {
-            PATH:
-              "/usr/bin:/bin",
+            PATH: "/usr/bin:/bin",
 
-            HOME:
-              process.env.HOME,
+            HOME: process.env.HOME,
 
             XDG_RUNTIME_DIR:
               process.env.XDG_RUNTIME_DIR
@@ -603,28 +480,18 @@ if (
         }
       ).trim();
 
-    /* ======================================
-       VERIFY CONTAINER ISOLATION
-       ====================================== */
-
     if (
       inspect(
         "info",
-
         "--format",
-
         "{{.Host.Security.Rootless}}"
       ) !== "true" ||
 
       inspect(
         "image",
-
         "inspect",
-
         "--format",
-
         "{{.Id}}",
-
         image
       ).replace(
         /^sha256:/,
@@ -637,7 +504,7 @@ if (
     }
 
     /* ======================================
-       LOAD STOCKAI ENGINE SERVICES
+       LOAD WEBSITE SERVICES
        ====================================== */
 
     const {
@@ -654,10 +521,6 @@ if (
       "../src/lib/store.ts"
     );
 
-    /* ======================================
-       VERIFY HOSTING INFRASTRUCTURE
-       ====================================== */
-
     await preflight(
       image,
       stop.signal
@@ -666,7 +529,7 @@ if (
     db = database();
 
     /* ======================================
-       CONTROLLED CONNECTED HOSTING CYCLE
+       CONTINUOUS HOSTING PROCESS
        ====================================== */
 
     while (
@@ -674,13 +537,9 @@ if (
 
       await hostConnected(
         db,
-
         id,
-
         image,
-
         stop.signal,
-
         api
       )
     ) {
@@ -690,8 +549,7 @@ if (
         undefined,
 
         {
-          signal:
-            stop.signal
+          signal: stop.signal
         }
       );
     }
