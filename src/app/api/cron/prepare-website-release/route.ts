@@ -1,4 +1,8 @@
 import {
+  prepareWebsiteDeployment
+} from "@/lib/prepareWebsiteDeployment";
+
+import {
   stageWebsiteConversion
 } from "@/lib/stageWebsiteConversion";
 
@@ -24,17 +28,17 @@ import {
 
 /* ==========================================
    STOCKAI-PRO
-   AUTOMATED WEBSITE PURCHASE ACTIVATION,
-   RELEASE PREPARATION, CONVERSION PLANNING
-   AND PRODUCTION CANDIDATE REGISTRATION
+   AUTOMATED WEBSITE PRODUCTION AND
+   DEPLOYMENT PREPARATION SERVICE
    ========================================== */
 
-export const dynamic = "force-dynamic";
+export const dynamic =
+  "force-dynamic";
 
 export const maxDuration = 60;
 
 /* ==========================================
-   SCHEDULED PRODUCTION PREPARATION SERVICE
+   SCHEDULED WEBSITE PRODUCTION SERVICE
    ========================================== */
 
 export async function GET(req: Request) {
@@ -48,8 +52,9 @@ export async function GET(req: Request) {
   if (
     !secret ||
 
-    req.headers.get("authorization") !==
-      "Bearer " + secret
+    req.headers.get(
+      "authorization"
+    ) !== "Bearer " + secret
   ) {
     return new Response(
       null,
@@ -63,7 +68,7 @@ export async function GET(req: Request) {
     const db = database();
 
     /* ======================================
-       RETRIEVE EXISTING PROCESSING POSITION
+       RETRIEVE PROCESSING POSITION
        ====================================== */
 
     const cursor = db.doc(
@@ -102,14 +107,14 @@ export async function GET(req: Request) {
       query = query.startAfter(after);
     }
 
-    /* RETRIEVE CONTROLLED PROCESSING BATCH */
+    /* CONTROLLED PROCESSING BATCH */
 
     const page = await query
       .limit(5)
       .get();
 
     /* ======================================
-       WEBSITE PURCHASE ACTIVATION STATISTICS
+       PURCHASE ACTIVATION STATISTICS
        ====================================== */
 
     const purchases = {
@@ -123,7 +128,7 @@ export async function GET(req: Request) {
     };
 
     /* ======================================
-       PRODUCTION CANDIDATE STATISTICS
+       PRODUCTION SOURCE CONVERSION STATISTICS
        ====================================== */
 
     const staging = {
@@ -139,7 +144,21 @@ export async function GET(req: Request) {
     };
 
     /* ======================================
-       EXISTING RELEASE PREPARATION STATISTICS
+       HOSTING PREPARATION STATISTICS
+       ====================================== */
+
+    const deployment = {
+      prepared: 0,
+
+      existing: 0,
+
+      waiting: 0,
+
+      blocked: 0
+    };
+
+    /* ======================================
+       WEBSITE RELEASE STATISTICS
        ====================================== */
 
     const counts = {
@@ -155,7 +174,7 @@ export async function GET(req: Request) {
     };
 
     /* ======================================
-       PRODUCTION CONVERSION STATISTICS
+       PRODUCTION PLANNING STATISTICS
        ====================================== */
 
     const conversion = {
@@ -175,9 +194,6 @@ export async function GET(req: Request) {
         /* ==================================
            STEP 1
            VERIFY PAYMENT AND ACTIVATE PURCHASE
-
-           Existing purchased websites retain
-           their original production workflow.
            ================================== */
 
         const purchase =
@@ -188,10 +204,7 @@ export async function GET(req: Request) {
 
         purchases[purchase]++;
 
-        /* ==================================
-           PREVENT UNPAID OR INVALID WEBSITE
-           PROJECTS FROM ENTERING PRODUCTION
-           ================================== */
+        /* PREVENT UNPAID PRODUCTION BUILDS */
 
         if (
           purchase === "blocked" ||
@@ -205,10 +218,7 @@ export async function GET(req: Request) {
 
         /* ==================================
            STEP 2
-           PREPARE APPROVED WEBSITE SNAPSHOT
-
-           Preserve the approved customer
-           website and its revision history.
+           PRESERVE APPROVED WEBSITE SOURCE
            ================================== */
 
         const result =
@@ -239,11 +249,7 @@ export async function GET(req: Request) {
 
           /* ================================
              STEP 4
-             PREPARE PRODUCTION CONVERSION
-
-             Confirm completed quality testing,
-             original source integrity and
-             database registration.
+             EXECUTE PRODUCTION CONVERSION
              ================================ */
 
           if (state !== "blocked") {
@@ -254,14 +260,37 @@ export async function GET(req: Request) {
               );
 
             staging[result]++;
+
+            /* ==============================
+               STEP 5
+               PREPARE VERIFIED WEBSITE HOSTING
+
+               Deployment preparation proceeds
+               after the converted production
+               quality worker records a pass.
+               ============================== */
+
+            if (
+              result === "existing" ||
+
+              result === "staged"
+            ) {
+              const next =
+                await prepareWebsiteDeployment(
+                  db,
+                  row.id
+                );
+
+              deployment[next]++;
+            }
           }
         }
       } catch {
         /* ==================================
-           ISOLATE INDIVIDUAL BUILD FAILURES
+           ISOLATE INDIVIDUAL WEBSITE FAILURES
 
-           A failed website must not prevent
-           the remaining batch from processing.
+           Continue processing the remaining
+           customer websites in this batch.
            ================================== */
 
         counts.errors++;
@@ -288,7 +317,7 @@ export async function GET(req: Request) {
     });
 
     /* ======================================
-       RETURN PRODUCTION PREPARATION RESULTS
+       RETURN WEBSITE PROCESSING RESULTS
        ====================================== */
 
     return Response.json(
@@ -299,7 +328,9 @@ export async function GET(req: Request) {
 
         conversion,
 
-        staging
+        staging,
+
+        deployment
       },
       {
         status:
