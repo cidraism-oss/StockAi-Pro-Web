@@ -1,4 +1,8 @@
 import {
+  stageWebsiteConversion
+} from "@/lib/stageWebsiteConversion";
+
+import {
   activateWebsitePurchase
 } from "@/lib/activateWebsitePurchase";
 
@@ -21,7 +25,8 @@ import {
 /* ==========================================
    STOCKAI-PRO
    AUTOMATED WEBSITE PURCHASE ACTIVATION,
-   RELEASE PREPARATION AND CONVERSION PLANNING
+   RELEASE PREPARATION, CONVERSION PLANNING
+   AND PRODUCTION CANDIDATE REGISTRATION
    ========================================== */
 
 export const dynamic = "force-dynamic";
@@ -118,6 +123,22 @@ export async function GET(req: Request) {
     };
 
     /* ======================================
+       PRODUCTION CANDIDATE STATISTICS
+       ====================================== */
+
+    const staging = {
+      staged: 0,
+
+      existing: 0,
+
+      waiting: 0,
+
+      requirements: 0,
+
+      blocked: 0
+    };
+
+    /* ======================================
        EXISTING RELEASE PREPARATION STATISTICS
        ====================================== */
 
@@ -186,8 +207,8 @@ export async function GET(req: Request) {
            STEP 2
            PREPARE APPROVED WEBSITE SNAPSHOT
 
-           Existing source validation and
-           website quality checks remain active.
+           Preserve the approved customer
+           website and its revision history.
            ================================== */
 
         const result =
@@ -215,6 +236,25 @@ export async function GET(req: Request) {
             );
 
           conversion[state]++;
+
+          /* ================================
+             STEP 4
+             PREPARE PRODUCTION CONVERSION
+
+             Confirm completed quality testing,
+             original source integrity and
+             database registration.
+             ================================ */
+
+          if (state !== "blocked") {
+            const result =
+              await stageWebsiteConversion(
+                db,
+                row.id
+              );
+
+            staging[result]++;
+          }
         }
       } catch {
         /* ==================================
@@ -257,7 +297,9 @@ export async function GET(req: Request) {
 
         purchases,
 
-        conversion
+        conversion,
+
+        staging
       },
       {
         status:
