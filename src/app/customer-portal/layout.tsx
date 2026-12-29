@@ -1,4 +1,12 @@
+import type {
+  Metadata
+} from "next";
+
+import Link from "next/link";
+
 import WebsiteFeatures from "./WebsiteFeatures";
+
+import InstallDashboard from "./InstallDashboard";
 
 import RevisionUpdates from "@/components/RevisionUpdates";
 
@@ -8,9 +16,25 @@ import CreditWallet from "@/components/CreditWallet";
 
 import PackageControls from "@/components/PackageControls";
 
-import Link from "next/link";
-
 import ServiceDesk from "../../components/ServiceDesk";
+
+/* ==========================================
+   CUSTOMER PORTAL INSTALLATION METADATA
+   ========================================== */
+
+export const metadata: Metadata = {
+  manifest: "/portal.webmanifest",
+
+  icons: {
+    apple: "/portal-icon?size=180"
+  },
+
+  appleWebApp: {
+    capable: true,
+
+    title: "StockAI-Pro"
+  }
+};
 
 /* ==========================================
    STOCKAI-PRO CUSTOMER PORTAL
@@ -40,7 +64,6 @@ export default function CustomerLayout({
       >
         <Link
           href="/business-profile"
-
           className="underline"
         >
           Business knowledge →
@@ -48,7 +71,6 @@ export default function CustomerLayout({
 
         <Link
           href="/interview"
-
           className="underline"
         >
           Start or resume a brief →
@@ -56,7 +78,6 @@ export default function CustomerLayout({
 
         <Link
           href="/financeai"
-
           className="underline"
         >
           FinanceAI workspace →
@@ -64,7 +85,6 @@ export default function CustomerLayout({
 
         <Link
           href="/project-memory"
-
           className="underline"
         >
           Project memory →
@@ -72,7 +92,6 @@ export default function CustomerLayout({
 
         <Link
           href="/business-profile/intelligence"
-
           className="underline"
         >
           Business intelligence →
@@ -80,12 +99,15 @@ export default function CustomerLayout({
 
         <Link
           href="/customer-portal/staff"
-
           className="underline"
         >
           Staff access →
         </Link>
       </nav>
+
+      {/* CUSTOMER DASHBOARD INSTALLATION */}
+
+      <InstallDashboard />
 
       {/* WEBSITE AND OPTIONAL FEATURE MANAGEMENT */}
 
