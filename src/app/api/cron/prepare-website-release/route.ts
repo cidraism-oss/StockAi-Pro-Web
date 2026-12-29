@@ -1,4 +1,8 @@
 import {
+  activateWebsitePurchase
+} from "@/lib/activateWebsitePurchase";
+
+import {
   FieldPath
 } from "firebase-admin/firestore";
 
@@ -15,13 +19,12 @@ import {
 } from "@/lib/planWebsiteConversion";
 
 /* ==========================================
-   STOCKAI CORE
-   AUTOMATED WEBSITE RELEASE PREPARATION
-   AND PRODUCTION CONVERSION PLANNING
+   STOCKAI-PRO
+   AUTOMATED WEBSITE PURCHASE ACTIVATION,
+   RELEASE PREPARATION AND CONVERSION PLANNING
    ========================================== */
 
-export const dynamic =
-  "force-dynamic";
+export const dynamic = "force-dynamic";
 
 export const maxDuration = 60;
 
@@ -29,24 +32,22 @@ export const maxDuration = 60;
    SCHEDULED PRODUCTION PREPARATION SERVICE
    ========================================== */
 
-export async function GET(
-  req: Request
-) {
+export async function GET(req: Request) {
   const secret =
     process.env.CRON_SECRET;
 
-  /* VERIFY SCHEDULED SERVICE AUTHORITY */
+  /* ========================================
+     VERIFY SCHEDULED SERVICE AUTHORITY
+     ======================================== */
 
   if (
     !secret ||
 
-    req.headers.get(
-      "authorization"
-    ) !== "Bearer " + secret
+    req.headers.get("authorization") !==
+      "Bearer " + secret
   ) {
     return new Response(
       null,
-
       {
         status: 401
       }
@@ -57,7 +58,7 @@ export async function GET(
     const db = database();
 
     /* ======================================
-       RETRIEVE PROCESSING POSITION
+       RETRIEVE EXISTING PROCESSING POSITION
        ====================================== */
 
     const cursor = db.doc(
@@ -73,49 +74,51 @@ export async function GET(
        ====================================== */
 
     let query = db
-
       .collection(
         "coreWebsiteReviews"
       )
-
       .where(
         "state",
-
         "==",
-
         "approved"
       )
-
       .where(
         "mode",
-
         "==",
-
         "live"
       )
-
       .orderBy(
         FieldPath.documentId()
       );
 
-    /* CONTINUE PROCESSING PREVIOUS QUEUE */
+    /* CONTINUE PREVIOUS PROCESSING QUEUE */
 
     if (after) {
-      query = query.startAfter(
-        after
-      );
+      query = query.startAfter(after);
     }
 
     /* RETRIEVE CONTROLLED PROCESSING BATCH */
 
     const page = await query
-
       .limit(5)
-
       .get();
 
     /* ======================================
-       RELEASE PREPARATION STATISTICS
+       WEBSITE PURCHASE ACTIVATION STATISTICS
+       ====================================== */
+
+    const purchases = {
+      activated: 0,
+
+      existing: 0,
+
+      waiting: 0,
+
+      blocked: 0
+    };
+
+    /* ======================================
+       EXISTING RELEASE PREPARATION STATISTICS
        ====================================== */
 
     const counts = {
@@ -130,7 +133,9 @@ export async function GET(
       errors: 0
     };
 
-    /* PRODUCTION CONVERSION STATISTICS */
+    /* ======================================
+       PRODUCTION CONVERSION STATISTICS
+       ====================================== */
 
     const conversion = {
       planned: 0,
@@ -146,18 +151,55 @@ export async function GET(
 
     for (const row of page.docs) {
       try {
-        /* PREPARE APPROVED WEBSITE SNAPSHOT */
+        /* ==================================
+           STEP 1
+           VERIFY PAYMENT AND ACTIVATE PURCHASE
+
+           Existing purchased websites retain
+           their original production workflow.
+           ================================== */
+
+        const purchase =
+          await activateWebsitePurchase(
+            db,
+            row.id
+          );
+
+        purchases[purchase]++;
+
+        /* ==================================
+           PREVENT UNPAID OR INVALID WEBSITE
+           PROJECTS FROM ENTERING PRODUCTION
+           ================================== */
+
+        if (
+          purchase === "blocked" ||
+
+          purchase === "waiting"
+        ) {
+          counts.blocked++;
+
+          continue;
+        }
+
+        /* ==================================
+           STEP 2
+           PREPARE APPROVED WEBSITE SNAPSHOT
+
+           Existing source validation and
+           website quality checks remain active.
+           ================================== */
 
         const result =
           await prepareWebsiteRelease(
             db,
-
             row.id
           );
 
         counts[result]++;
 
         /* ==================================
+           STEP 3
            GENERATE PRODUCTION CONVERSION PLAN
            ================================== */
 
@@ -169,19 +211,23 @@ export async function GET(
           const state =
             await planWebsiteConversion(
               db,
-
               row.id
             );
 
           conversion[state]++;
         }
-
       } catch {
+        /* ==================================
+           ISOLATE INDIVIDUAL BUILD FAILURES
+
+           A failed website must not prevent
+           the remaining batch from processing.
+           ================================== */
+
         counts.errors++;
 
         console.error(
           "Website preparation or conversion planning failed",
-
           row.id
         );
       }
@@ -209,9 +255,10 @@ export async function GET(
       {
         ...counts,
 
+        purchases,
+
         conversion
       },
-
       {
         status:
           counts.errors
@@ -219,14 +266,12 @@ export async function GET(
             : 200
       }
     );
-
   } catch {
     return Response.json(
       {
         error:
           "Release queue unavailable"
       },
-
       {
         status: 503
       }
