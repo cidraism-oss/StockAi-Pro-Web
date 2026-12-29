@@ -1,6 +1,22 @@
-import { createHash } from "node:crypto";
+import {
+  websiteRevisionAccess
+} from "@/lib/websiteRevisionAccess.mjs";
 
-import { identity } from "@/lib/identity";
+import {
+  checkPreviewWorker
+} from "@/lib/previewWorkerAccess";
+
+import {
+  AccessDenied
+} from "@/lib/productionAccess";
+
+import {
+  createHash
+} from "node:crypto";
+
+import {
+  identity
+} from "@/lib/identity";
 
 import {
   cents,
@@ -18,7 +34,14 @@ import {
   quotedFinance
 } from "@/lib/featurePlan";
 
-import { enabled } from "@/lib/engineQueue";
+import {
+  enabled
+} from "@/lib/engineQueue";
+
+/* ==========================================
+   STOCKAI CORE
+   CUSTOMER QUOTATION ACCEPTANCE
+   ========================================== */
 
 const hash = (v: unknown) =>
   createHash("sha256")
@@ -28,23 +51,26 @@ const hash = (v: unknown) =>
 const send = (
   data: object,
   status = 200
-) => Response.json(data, {
-  status,
+) =>
+  Response.json(data, {
+    status,
 
-  headers: {
-    "Cache-Control":
-      "private, no-store"
-  }
-});
+    headers: {
+      "Cache-Control":
+        "private, no-store"
+    }
+  });
 
 const fail = (
   error: string,
   status = 409
 ) => send({ error }, status);
 
-async function handle(
-  req: Request
-) {
+/* ==========================================
+   QUOTATION AND AGREEMENT HANDLER
+   ========================================== */
+
+async function handle(req: Request) {
   try {
     const u = await identity(req);
 
@@ -57,8 +83,7 @@ async function handle(
 
     const { db, uid } = u;
 
-    const post =
-      req.method === "POST";
+    const post = req.method === "POST";
 
     const body = post
       ? await req.json().catch(() => null)
@@ -71,7 +96,6 @@ async function handle(
 
     if (
       typeof id !== "string" ||
-
       !/^brief-[a-f0-9]{64}$/.test(id)
     ) {
       return fail(
@@ -79,6 +103,10 @@ async function handle(
         400
       );
     }
+
+    /* ======================================
+       FIREBASE DOCUMENT REFERENCES
+       ====================================== */
 
     const customer = db
       .collection("customers")
@@ -97,7 +125,7 @@ async function handle(
       .doc(id);
 
     return await db.runTransaction(
-      async tx => {
+      async (tx) => {
         const [
           profile,
           account,
@@ -111,17 +139,18 @@ async function handle(
         ] = await tx.getAll(
           customer,
 
-          db.collection("users").doc(uid),
+          db.collection("users")
+            .doc(uid),
 
           head,
 
-          db.collection("coreQuotes").doc(id),
+          db.collection("coreQuotes")
+            .doc(id),
 
           agreement,
 
-          db.collection(
-            "corePricingRequests"
-          ).doc(id),
+          db.collection("corePricingRequests")
+            .doc(id),
 
           db.doc("settings/coreEngines"),
 
@@ -130,12 +159,13 @@ async function handle(
           rights
         );
 
+        /* ====================================
+           VERIFY CUSTOMER OWNERSHIP
+           ==================================== */
+
         if (
           !profile.exists ||
-
-          account.get("role") !==
-            "customer" ||
-
+          account.get("role") !== "customer" ||
           saved.get("customer") !== uid
         ) {
           return fail(
@@ -144,14 +174,16 @@ async function handle(
           );
         }
 
+        /* ====================================
+           EXISTING AGREEMENT PROTECTION
+           ==================================== */
+
         if (prior.exists) {
           if (
             prior.get("owner") !== uid ||
-
             (
               post &&
-              prior.get("digest") !==
-                body.digest
+              prior.get("digest") !== body.digest
             )
           ) {
             return fail(
@@ -160,44 +192,35 @@ async function handle(
           }
 
           return send({
-            receipt:
-              prior.get("receipt")
+            receipt: prior.get("receipt")
           });
         }
 
-        const version =
-          latest.get("latest");
+        /* ====================================
+           VERIFY CURRENT CONFIRMED BRIEF
+           ==================================== */
+
+        const version = latest.get("latest");
 
         const fingerprint =
           latest.get("fingerprint");
 
         if (
           !Number.isSafeInteger(version) ||
-
           !fingerprint ||
-
           id !==
             "brief-" +
-            hash([
-              uid,
-              version,
-              fingerprint
-            ]) ||
-
-          saved.get("briefVersion") !==
-            version ||
-
-          saved.get(
-            "briefFingerprint"
-          ) !== fingerprint ||
-
-          ticket.get("status") !==
-            "priced" ||
-
+              hash([
+                uid,
+                version,
+                fingerprint
+              ]) ||
+          saved.get("briefVersion") !== version ||
+          saved.get("briefFingerprint") !==
+            fingerprint ||
+          ticket.get("status") !== "priced" ||
           ticket.get("quoteId") !== id ||
-
           ticket.get("customer") !== uid ||
-
           ticket.get("fingerprint") !==
             fingerprint
         ) {
@@ -211,64 +234,50 @@ async function handle(
             .doc(String(version))
         );
 
-        const q =
-          saved.data() as Omit<
-            Quote,
-            "id"
-          >;
+        const q = saved.data() as Omit<
+          Quote,
+          "id"
+        >;
 
-        const scope =
-          brief.get("scope");
+        const scope = brief.get("scope");
 
         const assessment =
           ticket.get("assessment");
 
+        /* ====================================
+           VERIFY SCOPE AND DOMAIN
+           ==================================== */
+
         if (
           brief.get("owner") !== uid ||
-
           brief.get("fingerprint") !==
             fingerprint ||
-
           brief.get("status") !==
             "Customer confirmed" ||
-
           brief.get("pending")?.length !== 0 ||
-
           brief.get("answers.engine") !==
             q.engine ||
-
           typeof scope !== "string" ||
-
           !scope.trim() ||
-
           scope.length > 12000 ||
-
           saved.get("currency") !== "ZAR" ||
-
           assessment?.verified !== true ||
-
           assessment.fingerprint !==
             fingerprint ||
-
           assessment.domain === "new" ||
-
           ticket.get("features")?.includes(
             "domain"
           ) ||
-
           (
             q.engine === "website" &&
-
             (
               ![
                 "existing",
                 "subdomain"
               ].includes(assessment.domain) ||
-
               !Number.isSafeInteger(
                 assessment.pages
               ) ||
-
               assessment.pages < 1
             )
           )
@@ -278,32 +287,22 @@ async function handle(
           );
         }
 
-        // Verify the quotation breakdown
-        // before accepting financial scope.
+        /* ====================================
+           VERIFY QUOTATION BREAKDOWN
+           ==================================== */
 
-        const rows =
-          saved.get("breakdown");
+        const rows = saved.get("breakdown");
 
         if (
           !Array.isArray(rows) ||
-
           rows.length !== q.lines.length ||
-
           rows.some(
             (row, i) =>
               !row ||
-
               typeof row.id !== "string" ||
-
-              row.label !==
-                q.lines[i].label ||
-
-              row.price !==
-                q.lines[i].price ||
-
-              row.cost !==
-                q.lines[i].cost ||
-
+              row.label !== q.lines[i].label ||
+              row.price !== q.lines[i].price ||
+              row.cost !== q.lines[i].cost ||
               row.id === "domain"
           )
         ) {
@@ -312,12 +311,16 @@ async function handle(
           );
         }
 
+        /* ====================================
+           FINANCIAL MODULE REQUIREMENTS
+           ==================================== */
+
         let selected:
           ReturnType<typeof quotedFinance>;
 
         try {
           const ids = rows.map(
-            row => row.id
+            (row) => row.id
           );
 
           selected = quotedFinance(ids);
@@ -327,14 +330,13 @@ async function handle(
               typeof featurePlan
             >[0]
           ).items.map(
-            item => item.id
+            (item) => item.id
           );
 
           if (
             expected.some(
-              key => !ids.includes(key)
+              (key) => !ids.includes(key)
             ) ||
-
             JSON.stringify(
               quotedFinance(expected)
             ) !== JSON.stringify(selected)
@@ -349,6 +351,10 @@ async function handle(
           );
         }
 
+        /* ====================================
+           VERIFY QUOTATION APPROVAL
+           ==================================== */
+
         const d = q.decision;
 
         if (
@@ -356,14 +362,10 @@ async function handle(
             q.status === "automatic" &&
             !d
           ) &&
-
           !(
             q.status === "approved" &&
-
             d &&
-
             process.env.STOCKAI_OWNER_UID &&
-
             d.actor ===
               process.env.STOCKAI_OWNER_UID
           )
@@ -373,12 +375,15 @@ async function handle(
           );
         }
 
+        /* ====================================
+           VERIFY COMMERCIAL AMOUNTS
+           ==================================== */
+
         const prices = d
           ? d.prices
-          : q.lines.map(l => l.price);
+          : q.lines.map((l) => l.price);
 
-        const subtotal =
-          total(prices);
+        const subtotal = total(prices);
 
         const price = d
           ? d.total
@@ -390,12 +395,8 @@ async function handle(
 
         if (
           !cents(price) ||
-
           !cents(monthly) ||
-
-          prices.length !==
-            q.lines.length ||
-
+          prices.length !== q.lines.length ||
           !prices.length
         ) {
           return fail(
@@ -403,8 +404,10 @@ async function handle(
           );
         }
 
-        // Customer intellectual property
-        // and learning declaration.
+        /* ====================================
+           INTELLECTUAL PROPERTY AND
+           LEARNING DECLARATION
+           ==================================== */
 
         if (!declaration.exists) {
           if (!post) {
@@ -423,22 +426,15 @@ async function handle(
 
           if (
             body.action !== "declare" ||
-
             body.version !== version ||
-
             body.confirm !== true ||
-
             ![
               "standard",
               "restricted",
               "exclusive"
             ].includes(kind) ||
-
-            typeof body.share !==
-              "boolean" ||
-
+            typeof body.share !== "boolean" ||
             detail.length > 800 ||
-
             (
               kind !== "standard" &&
               (!detail || body.share)
@@ -480,8 +476,7 @@ async function handle(
 
             at: Date.now(),
 
-            quoteTime:
-              saved.updateTime!
+            quoteTime: saved.updateTime!
           };
 
           tx.create(
@@ -492,26 +487,26 @@ async function handle(
           tx.create(
             rights.collection("events")
               .doc("declaration"),
-
             record
           );
 
-          return send({ state });
+          return send({
+            state
+          });
         }
+
+        /* ====================================
+           VERIFY EXISTING DECLARATION
+           ==================================== */
 
         const r = declaration.data()!;
 
         if (
           r.owner !== uid ||
-
           r.version !== version ||
-
           r.fingerprint !== fingerprint ||
-
           r.monthly !== monthly ||
-
           !cents(r.base) ||
-
           !cents(r.fee)
         ) {
           return fail(
@@ -526,10 +521,8 @@ async function handle(
           return send(
             {
               state: r.state,
-
               reason: r.reason ?? ""
             },
-
             post ? 409 : 200
           );
         }
@@ -539,29 +532,21 @@ async function handle(
 
         if (
           standard
-
             ? (
                 r.state !== "cleared" ||
                 r.fee !== 0
               )
-
             : (
                 ![
                   "exclusive",
                   "restricted"
                 ].includes(r.kind) ||
-
                 r.state !== "approved" ||
-
                 !process.env.STOCKAI_OWNER_UID ||
-
                 r.actor !==
                   process.env.STOCKAI_OWNER_UID ||
-
                 r.share !== false ||
-
                 !d ||
-
                 d.at !== r.decidedAt
               )
         ) {
@@ -580,6 +565,10 @@ async function handle(
             "Price changed. Contact support."
           );
         }
+
+        /* ====================================
+           CUSTOMER OWNERSHIP TERMS
+           ==================================== */
 
         const rightsTerms = {
           kind: r.kind,
@@ -600,6 +589,10 @@ async function handle(
             r.decidedAt ?? null
         };
 
+        /* ====================================
+           IDENTIFY TEST OR LIVE CUSTOMER
+           ==================================== */
+
         const test =
           process.env.CORE_TEST_CUSTOMER_UID ===
           uid;
@@ -615,8 +608,9 @@ async function handle(
             mode
           ]);
 
-        // Financial requirements are included
-        // in the customer agreement digest.
+        /* ====================================
+           GENERATE CUSTOMER AGREEMENT TERMS
+           ==================================== */
 
         const terms = {
           id,
@@ -636,7 +630,6 @@ async function handle(
           lines: q.lines.map(
             (l, i) => ({
               label: l.label,
-
               price: prices[i]
             })
           ),
@@ -658,21 +651,20 @@ async function handle(
 
           websiteTerms:
             q.engine === "website"
-
               ? "4 initial revisions included. R25 per page after launch."
-
               : ""
         };
 
         const digest = hash([
           terms,
-
           fingerprint,
-
           q.status,
-
           d?.at ?? null
         ]);
+
+        /* ====================================
+           RETURN QUOTATION FOR CUSTOMER REVIEW
+           ==================================== */
 
         if (!post) {
           return send({
@@ -681,11 +673,13 @@ async function handle(
           });
         }
 
+        /* ====================================
+           VERIFY CUSTOMER ACCEPTANCE
+           ==================================== */
+
         if (
           body.action !== "accept" ||
-
           body.confirm !== true ||
-
           body.digest !== digest
         ) {
           return fail(
@@ -694,14 +688,144 @@ async function handle(
         }
 
         if (
-          platform.get("maintenance") ===
-          true
+          platform.get("maintenance") === true
         ) {
           return fail(
             "Maintenance in progress.",
             503
           );
         }
+
+        /* ====================================
+           FINAL WEBSITE APPROVAL VERIFICATION
+
+           Applicable to live website agreements.
+
+           The customer must have approved the
+           exact current website preview before
+           an agreement can be created.
+           ==================================== */
+
+        let approval;
+
+        if (
+          !test &&
+          q.engine === "website"
+        ) {
+          const p =
+            await websiteRevisionAccess(
+              db,
+              tx,
+              id,
+              uid
+            );
+
+          /* Verify current preview authority
+             and quotation identity. */
+
+          if (
+            !p?.unpaid ||
+            p.mode !== "live" ||
+            p.project !== project ||
+            p.account.get("digest") !== digest ||
+            p.account.get("version") !== version ||
+            body.round !== p.used ||
+            selected.length
+          ) {
+            return fail(
+              "Review and approve the current website before accepting."
+            );
+          }
+
+          /* Retrieve the exact website build
+             and corresponding approval record. */
+
+          const [
+            build,
+            review
+          ] = await tx.getAll(
+            db.doc(
+              "coreBuildJobs/" + id
+            ),
+
+            db.doc(
+              "coreWebsiteReviews/" +
+              p.reviewId
+            )
+          );
+
+          /* Revalidate the original preview
+             permissions, quote and ownership. */
+
+          const access =
+            await checkPreviewWorker(
+              db,
+              tx,
+              build
+            );
+
+          const source =
+            build.get("previewReceipt") ??
+            build.get(
+              "workflow.receipts.packageDemo"
+            );
+
+          const a = review.data();
+
+          /* Prevent outdated, substituted or
+             unapproved website versions from
+             entering the agreement process. */
+
+          if (
+            access.owner !== uid ||
+            access.project !== project ||
+            build.get("previewDigest") !==
+              digest ||
+            build.get("status") !==
+              "completed" ||
+            source !== p.receipt ||
+            !a ||
+            a.state !== "approved" ||
+            a.owner !== uid ||
+            a.job !== id ||
+            a.mode !== mode ||
+            a.project !== project ||
+            a.receipt !== source ||
+            a.previewDigest !== digest ||
+            a.previewVersion !== version ||
+            a.approvedRound !== p.used ||
+            !Number.isSafeInteger(
+              a.createdAt
+            ) ||
+            a.createdAt <= 0 ||
+            a.createdAt > Date.now()
+          ) {
+            return fail(
+              "Final approval for this website is required."
+            );
+          }
+
+          /* Preserve the approved website
+             reference in the agreement. */
+
+          approval = {
+            reviewId: p.reviewId,
+
+            receipt: source,
+
+            round: p.used,
+
+            approvedAt: a.createdAt,
+
+            digest,
+
+            version
+          };
+        }
+
+        /* ====================================
+           CUSTOMER AGREEMENT RECEIPT
+           ==================================== */
 
         const receipt = {
           id,
@@ -727,11 +851,14 @@ async function handle(
             : "Awaiting verified payment"
         };
 
+        /* ====================================
+           EXISTING TEST CUSTOMER DEMO FLOW
+           ==================================== */
+
         if (test) {
           if (
             platform.get("demosPaused") ===
               true ||
-
             !enabled(
               flags.data() ?? {},
               q.engine
@@ -744,13 +871,11 @@ async function handle(
 
           const buildBrief =
             q.engine === "website"
-
               ? scope +
                 "\nConfirmed website: " +
                 terms.pages +
                 " pages, domain: " +
                 terms.domain
-
               : scope;
 
           if (buildBrief.length > 12000) {
@@ -770,15 +895,12 @@ async function handle(
 
             ...(
               selected.length
-
                 ? {
                     finance: {
                       version: 1,
-
                       selected
                     }
                   }
-
                 : {}
             )
           };
@@ -786,15 +908,10 @@ async function handle(
           const dispatch =
             await prepareDemo(
               db,
-
               tx,
-
               id,
-
               q,
-
               link,
-
               true
             );
 
@@ -809,9 +926,15 @@ async function handle(
           dispatch();
         }
 
+        /* ====================================
+           SAVE VERIFIED CUSTOMER AGREEMENT
+
+           Live payments remain unverified
+           until independently confirmed.
+           ==================================== */
+
         tx.create(
           agreement,
-
           {
             owner: uid,
 
@@ -822,6 +945,12 @@ async function handle(
             digest,
 
             fingerprint,
+
+            ...(
+              approval
+                ? { approval }
+                : {}
+            ),
 
             paymentStatus: test
               ? "test_only"
@@ -834,7 +963,13 @@ async function handle(
         });
       }
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof AccessDenied) {
+      return fail(
+        "Refresh your quote and preview."
+      );
+    }
+
     return fail(
       "Unable to confirm. Reload to check your agreement.",
       503
