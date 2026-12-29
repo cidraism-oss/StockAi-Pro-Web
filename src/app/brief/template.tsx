@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
+  useRef,
   useState
 } from "react";
 
@@ -17,8 +19,8 @@ import {
 } from "@/lib/clientAuth";
 
 /* ==========================================
-   STOCKAI CORE
-   WEBSITE BRIEF AND QUOTATION MANAGEMENT
+   STOCKAI-PRO
+   WEBSITE BRIEF AND COMMERCIAL AGREEMENT
    ========================================== */
 
 type Line = {
@@ -64,6 +66,7 @@ type Review = Partial<Amounts> & {
   digest?: string;
 
   receipt?: Amounts & {
+    mode: string;
     project: string;
     status: string;
     acceptedAt: number;
@@ -79,18 +82,14 @@ type Review = Partial<Amounts> & {
 };
 
 /* ==========================================
-   PRICING AND INTERFACE SETTINGS
+   SOUTH AFRICAN CURRENCY FORMATTING
    ========================================== */
 
 const zar = (n: number) =>
-  (n / 100).toLocaleString(
-    "en-ZA",
-
-    {
-      style: "currency",
-      currency: "ZAR"
-    }
-  );
+  (n / 100).toLocaleString("en-ZA", {
+    style: "currency",
+    currency: "ZAR"
+  });
 
 const field =
   "block w-full rounded bg-slate-800 p-3";
@@ -109,7 +108,6 @@ async function call(
 ) {
   const res = await fetch(
     "/api/portal/" + path,
-
     {
       method: body ? "POST" : "GET",
 
@@ -133,7 +131,8 @@ async function call(
   const data = await res.json();
 
   if (
-    clientAuth()?.currentUser?.uid !== user.uid
+    clientAuth()?.currentUser?.uid !==
+    user.uid
   ) {
     throw Error("Sign in again.");
   }
@@ -150,7 +149,7 @@ async function call(
 }
 
 /* ==========================================
-   CUSTOMER OWNERSHIP TERMS
+   INTELLECTUAL PROPERTY TERMS
    ========================================== */
 
 function Terms({
@@ -186,32 +185,357 @@ function Terms({
       )}
 
       <p>
-        Once-off rights fee · {zar(rights.fee)}
+        Once-off rights fee ·{" "}
+        {zar(rights.fee)}
       </p>
     </div>
   );
 }
 
 /* ==========================================
-   QUOTATION AND OWNERSHIP REVIEW
+   APPROVED WEBSITE COMMERCIAL OFFER
+   ========================================== */
+
+function WebsiteOffer({
+  user,
+  id,
+  version,
+  digest,
+  price,
+  monthly,
+  accept
+}: Amounts & {
+  user: User;
+  id: string;
+  digest: string;
+  accept: (round: number) => void;
+}) {
+  const [round, setRound] =
+    useState<number>();
+
+  const [consent, agree] =
+    useState(false);
+
+  /*
+   * Observe the existing preview status
+   * without replacing its generation,
+   * revision or secure viewing workflow.
+   */
+
+  const observe = useCallback(
+    async (
+      customer: User,
+      path: string,
+      body?: object
+    ) => {
+      const result = await call(
+        customer,
+        path,
+        body
+      );
+
+      if (
+        path.startsWith(
+          "website-preview-status?"
+        )
+      ) {
+        const approved =
+          result.stage === "approved" &&
+          Number.isSafeInteger(result.used) &&
+          result.used >= 0 &&
+          result.used <= 4;
+
+        setRound(
+          approved
+            ? result.used
+            : undefined
+        );
+
+        if (!approved) {
+          agree(false);
+        }
+      }
+
+      return result;
+    },
+    []
+  );
+
+  return (
+    <>
+      <Preview
+        call={observe}
+        user={user}
+        id={id}
+        version={version}
+        digest={digest}
+      />
+
+      {round !== undefined && (
+        <section className="space-y-3 rounded-xl border border-cyan-800 bg-slate-950/90 p-5">
+          <h3 className="text-xl font-semibold text-cyan-200">
+            Accept your quotation
+          </h3>
+
+          <p>
+            Brief v{version} ·{" "}
+            {round
+              ? "Revision " + round
+              : "Original preview"}
+          </p>
+
+          <p>
+            Once-off website build ·{" "}
+            {zar(price)}
+          </p>
+
+          <p>
+            Monthly service ·{" "}
+            {zar(monthly)}
+          </p>
+
+          <p>
+            Acceptance records your agreement
+            and closes preview access.
+            Payment follows separately.
+          </p>
+
+          <label className="block">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) =>
+                agree(e.target.checked)
+              }
+            />{" "}
+
+            I accept the approved website,
+            scope, ownership declaration and
+            both charges above.
+          </label>
+
+          <button
+            type="button"
+            className={button}
+            disabled={!consent}
+            onClick={() => accept(round)}
+          >
+            Accept quotation and continue
+          </button>
+        </section>
+      )}
+    </>
+  );
+}
+
+/* ==========================================
+   WEBSITE PAYMENT CONTINUATION
+   ========================================== */
+
+function Checkout({
+  user,
+  id,
+  price
+}: {
+  user: User;
+  id: string;
+  price: number;
+}) {
+  const [busy, lock] =
+    useState(false);
+
+  const [verified, paid] =
+    useState(false);
+
+  const [message, say] =
+    useState("");
+
+  const active = useRef(false);
+
+  const mounted = useRef(false);
+
+  useEffect(() => {
+    mounted.current = true;
+
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  /* ========================================
+     INITIATE OR VERIFY WEBSITE PAYMENT
+     ======================================== */
+
+  async function run(
+    action: "start" | "verify"
+  ) {
+    if (
+      active.current ||
+      verified ||
+      clientAuth()?.currentUser?.uid !==
+        user.uid
+    ) {
+      return;
+    }
+
+    active.current = true;
+
+    lock(true);
+
+    say("");
+
+    try {
+      const result = await call(
+        user,
+        "website-payment",
+        {
+          id,
+
+          action,
+
+          confirm:
+            action === "start"
+        }
+      );
+
+      if (!mounted.current) return;
+
+      if (result.mode !== "live") {
+        throw Error(
+          "Payment mode mismatch. Contact support."
+        );
+      }
+
+      /* PAYMENT ALREADY VERIFIED */
+
+      if (result.verified === true) {
+        paid(true);
+        return;
+      }
+
+      /* VALIDATE CHECKOUT RESPONSE */
+
+      if (
+        action !== "start" ||
+        typeof result.url !== "string"
+      ) {
+        throw Error(
+          "Check payment status."
+        );
+      }
+
+      const url = new URL(result.url);
+
+      /* ONLY ALLOW THE EXPECTED PAYSTACK HOST */
+
+      if (
+        url.origin !==
+          "https://checkout.paystack.com" ||
+        url.username ||
+        url.password ||
+        url.pathname === "/"
+      ) {
+        throw Error(
+          "Invalid checkout address. Contact support."
+        );
+      }
+
+      window.location.assign(url.href);
+    } catch (e) {
+      say(
+        e instanceof Error
+          ? e.message
+          : "Check payment status before trying again."
+      );
+    } finally {
+      active.current = false;
+
+      lock(false);
+    }
+  }
+
+  /* ========================================
+     VERIFIED PAYMENT DISPLAY
+     ======================================== */
+
+  if (verified) {
+    return (
+      <p role="status">
+        Payment verified. Awaiting development.
+      </p>
+    );
+  }
+
+  return (
+    <section className="space-y-3 rounded-xl border border-cyan-800 bg-slate-950/90 p-5">
+      <h3 className="text-xl font-semibold text-cyan-200">
+        Website payment
+      </h3>
+
+      <p>
+        Paystack collects the once-off build
+        fee only. Monthly billing is separate.
+      </p>
+
+      <p>
+        Already paid? Check payment status
+        before opening checkout again.
+      </p>
+
+      <button
+        type="button"
+        disabled={busy}
+        className={button}
+        onClick={() => void run("start")}
+      >
+        Continue to Paystack · {zar(price)}
+      </button>
+
+      <button
+        type="button"
+        disabled={busy}
+        className="block text-cyan-200 underline"
+        onClick={() => void run("verify")}
+      >
+        Check payment status
+      </button>
+
+      <p role="status">
+        {busy
+          ? "Checking payment…"
+          : message}
+      </p>
+    </section>
+  );
+}
+
+/* ==========================================
+   CUSTOMER QUOTATION ACCEPTANCE
    ========================================== */
 
 function Acceptance({
   user,
-  id
+  id,
+  website
 }: {
   user: User;
   id: string;
+  website: boolean;
 }) {
-  const [data, set] = useState<Review>();
+  const [data, set] =
+    useState<Review>();
 
-  const [kind, choose] = useState("");
+  const [kind, choose] =
+    useState("");
 
-  const [checked, check] = useState(false);
+  const [checked, check] =
+    useState(false);
 
-  const [busy, lock] = useState(false);
+  const [busy, lock] =
+    useState(false);
 
-  const [error, say] = useState("");
+  const [error, say] =
+    useState("");
 
   async function review(body?: object) {
     if (busy) return;
@@ -261,21 +585,29 @@ function Acceptance({
     }
   }
 
-  const receipt = data?.receipt;
-
   /* ========================================
-     EXISTING AGREEMENT RECEIPT
+     CUSTOMER AGREEMENT RECEIPT
      ======================================== */
+
+  const receipt = data?.receipt;
 
   if (receipt) {
     return (
       <div className="space-y-2 break-words">
-        <h3>
-          {receipt.status}
-        </h3>
+        {!(
+          website &&
+          receipt.mode === "live" &&
+          receipt.status ===
+            "Awaiting verified payment"
+        ) && (
+          <h3>
+            {receipt.status}
+          </h3>
+        )}
 
         <p>
-          Project reference · {receipt.project}
+          Project reference ·{" "}
+          {receipt.project}
         </p>
 
         <p>
@@ -294,10 +626,21 @@ function Acceptance({
 
         <Terms rights={receipt.rights} />
 
-        <p>
-          No payment has been collected
-          through this form.
-        </p>
+        {website &&
+        receipt.mode === "live" &&
+        receipt.status ===
+          "Awaiting verified payment" ? (
+          <Checkout
+            user={user}
+            id={id}
+            price={receipt.price}
+          />
+        ) : (
+          <p>
+            No payment has been collected
+            through this form.
+          </p>
+        )}
       </div>
     );
   }
@@ -305,23 +648,21 @@ function Acceptance({
   return (
     <fieldset
       disabled={busy}
-
       className="space-y-4 border-t border-cyan-900 pt-4"
     >
       <button
         className="text-cyan-200 underline"
-
         onClick={() => review()}
       >
-        Review IP requirements, final quote or receipt
+        Review IP requirements, final quote
+        or receipt
       </button>
 
-      {/* Customer ownership declaration */}
+      {/* CUSTOMER OWNERSHIP DECLARATION */}
 
       {data?.declare && (
         <form
           className="space-y-3"
-
           onSubmit={(e) => {
             e.preventDefault();
 
@@ -345,7 +686,9 @@ function Acceptance({
         >
           <h3>
             Confidentiality and ownership
+
             {" · "}
+
             Brief v{data.version}
           </h3>
 
@@ -358,13 +701,9 @@ function Acceptance({
 
           <select
             className={field}
-
             required
-
             aria-label="Rights classification"
-
             value={kind}
-
             onChange={(e) =>
               choose(e.target.value)
             }
@@ -393,10 +732,10 @@ function Acceptance({
                 name="share"
               />{" "}
 
-              Allow aggregate technical check and
-              repair statistics to improve similar
-              builds. Optional. This does not share
-              my code or notes.
+              Allow aggregate technical check
+              and repair statistics to improve
+              similar builds. Optional. This does
+              not share my code or notes.
             </label>
           ) : (
             kind && (
@@ -405,19 +744,16 @@ function Acceptance({
                   Owner review is required.
                   Shared learning is excluded.
                   Approval covers pricing and
-                  scope only. Confirm any separate
-                  ownership terms before accepting.
+                  scope only. Confirm any
+                  separate ownership terms
+                  before accepting.
                 </p>
 
                 <textarea
                   className={field}
-
                   name="detail"
-
                   required
-
                   maxLength={800}
-
                   placeholder="Which parts require protection or exclusivity?"
                 />
               </>
@@ -434,9 +770,7 @@ function Acceptance({
           <label className="block">
             <input
               type="checkbox"
-
               required
-
               key={kind}
             />{" "}
 
@@ -449,7 +783,7 @@ function Acceptance({
         </form>
       )}
 
-      {/* Pending owner approval */}
+      {/* SUPER ADMIN REVIEW STATUS */}
 
       {data?.state === "pending" && (
         <p>
@@ -458,8 +792,6 @@ function Acceptance({
         </p>
       )}
 
-      {/* Rejected quotation */}
-
       {data?.state === "rejected" && (
         <p className="break-words">
           Declined · {data.reason} Submit a
@@ -467,7 +799,7 @@ function Acceptance({
         </p>
       )}
 
-      {/* Final quotation */}
+      {/* FINAL COMMERCIAL QUOTATION */}
 
       {data?.digest &&
         data.price !== undefined &&
@@ -528,24 +860,29 @@ function Acceptance({
               {zar(data.monthly)} monthly
             </strong>
 
-            {/* Live website preview workflow */}
+            {/* LIVE WEBSITE PREVIEW AND APPROVAL */}
 
             {data.mode === "live" &&
             data.engine === "website" ? (
               data.version &&
               Array.isArray(data.finance) &&
               !data.finance.length ? (
-                <Preview
-                  call={call}
+                <WebsiteOffer
+                  price={data.price}
+                  monthly={data.monthly}
+
+                  accept={(round) =>
+                    void review({
+                      action: "accept",
+                      digest: data.digest,
+                      round
+                    })
+                  }
 
                   key={data.digest}
-
                   user={user}
-
                   id={id}
-
                   version={data.version}
-
                   digest={data.digest}
                 />
               ) : (
@@ -557,6 +894,8 @@ function Acceptance({
               )
             ) : (
               <>
+                {/* EXISTING TEST AND OTHER ENGINE FLOW */}
+
                 <p>
                   {data.mode === "test"
                     ? "Test only. Confirming queues a demo without payment."
@@ -566,9 +905,7 @@ function Acceptance({
                 <label className="block">
                   <input
                     type="checkbox"
-
                     checked={checked}
-
                     onChange={(e) =>
                       check(e.target.checked)
                     }
@@ -580,13 +917,10 @@ function Acceptance({
 
                 <button
                   disabled={!checked}
-
                   className={button}
-
                   onClick={() =>
                     review({
                       action: "accept",
-
                       digest: data.digest
                     })
                   }
@@ -610,7 +944,7 @@ function Acceptance({
 }
 
 /* ==========================================
-   CUSTOMER QUOTATION AND PACKAGE PRICING
+   CUSTOMER PRICING AND PACKAGE SELECTION
    ========================================== */
 
 function Pricing({
@@ -618,22 +952,30 @@ function Pricing({
 }: {
   user: User;
 }) {
-  const [data, set] = useState<Estimate>();
+  const [data, set] =
+    useState<Estimate>();
 
-  const [busy, lock] = useState(false);
+  const [busy, lock] =
+    useState(false);
 
-  const [error, say] = useState("");
+  const [error, say] =
+    useState("");
 
-  const [pages, count] = useState("");
+  const [pages, count] =
+    useState("");
 
-  const [domain, select] = useState("");
+  const [domain, select] =
+    useState("");
 
-  const [confirmed, agree] = useState(false);
+  const [confirmed, agree] =
+    useState(false);
 
   const website =
     data?.engine === "website";
 
-  async function load(standard?: boolean) {
+  async function load(
+    standard?: boolean
+  ) {
     if (busy) return;
 
     lock(true);
@@ -651,7 +993,6 @@ function Pricing({
 
           standard === undefined
             ? undefined
-
             : {
                 id: data?.id,
 
@@ -686,7 +1027,6 @@ function Pricing({
 
   const adjustment =
     (data?.price ?? 0) -
-
     (data?.lines ?? []).reduce(
       (n, l) => n + l.price,
       0
@@ -702,14 +1042,13 @@ function Pricing({
         Refresh after saving your brief.
         Requesting a quote starts no build
         or payment. Declare any confidential
-        or exclusive requirements before accepting.
+        or exclusive requirements before
+        accepting.
       </p>
 
       <button
         disabled={busy}
-
         className="text-cyan-200 underline"
-
         onClick={() => load()}
       >
         Check latest version and pricing
@@ -722,19 +1061,19 @@ function Pricing({
       {data && (
         <fieldset
           disabled={busy}
-
           className="space-y-4 rounded-xl bg-slate-900 p-5"
         >
           <h3>
             Brief version {data.version}
           </h3>
 
+          {/* NEW QUOTATION REQUEST */}
+
           {data.status === "new" && (
             <>
               {data.summary && (
                 <form
                   className="space-y-4"
-
                   onSubmit={(e) => {
                     e.preventDefault();
 
@@ -759,20 +1098,13 @@ function Pricing({
 
                         <input
                           type="number"
-
                           min={1}
-
                           max={data.maxPages}
-
                           required
-
                           value={pages}
-
                           className={field}
-
                           onChange={(e) => {
                             count(e.target.value);
-
                             agree(false);
                           }}
                         />
@@ -780,16 +1112,11 @@ function Pricing({
 
                       <select
                         required
-
                         aria-label="Domain"
-
                         value={domain}
-
                         className={field}
-
                         onChange={(e) => {
                           select(e.target.value);
-
                           agree(false);
                         }}
                       >
@@ -811,11 +1138,8 @@ function Pricing({
                   <label className="block">
                     <input
                       type="checkbox"
-
                       required
-
                       checked={confirmed}
-
                       onChange={(e) =>
                         agree(e.target.checked)
                       }
@@ -829,7 +1153,6 @@ function Pricing({
 
                   <button
                     disabled={!confirmed}
-
                     className={button}
                   >
                     Request standard pricing
@@ -838,20 +1161,21 @@ function Pricing({
               )}
 
               <p>
-                For additional requirements or
-                uncertain costs, request an
-                individual assessment.
+                For additional requirements
+                or uncertain costs, request
+                an individual assessment.
               </p>
 
               <button
                 className="text-cyan-200 underline"
-
                 onClick={() => load(false)}
               >
                 Request individual assessment
               </button>
             </>
           )}
+
+          {/* QUOTATION PROCESSING STATUS */}
 
           {data.status === "checking" && (
             <p>
@@ -868,10 +1192,12 @@ function Pricing({
 
           {data.status === "rejected" && (
             <p>
-              Quote declined.
-              Contact support to discuss changes.
+              Quote declined. Contact support
+              to discuss changes.
             </p>
           )}
+
+          {/* APPROVED QUOTATION BREAKDOWN */}
 
           {data.lines &&
             data.price !== undefined &&
@@ -897,8 +1223,8 @@ function Pricing({
 
                 {!!adjustment && (
                   <p>
-                    Adjustments including approved
-                    rights fees
+                    Adjustments including
+                    approved rights fees
 
                     {" · "}
 
@@ -920,17 +1246,17 @@ function Pricing({
 
                 {website && (
                   <p>
-                    Four initial revisions included.
-                    Post-launch changes cost{" "}
-                    {zar(2500)} per page.
+                    Four initial revisions
+                    included. Post-launch
+                    changes cost {zar(2500)}
+                    {" "}per page.
                   </p>
                 )}
 
                 <Acceptance
+                  website={website}
                   key={data.id}
-
                   user={user}
-
                   id={data.id}
                 />
               </>
@@ -946,7 +1272,7 @@ function Pricing({
 }
 
 /* ==========================================
-   MAIN CUSTOMER BRIEF TEMPLATE
+   AUTHENTICATED BRIEF TEMPLATE
    ========================================== */
 
 export default function BriefTemplate({
@@ -975,7 +1301,6 @@ export default function BriefTemplate({
       {user && (
         <Pricing
           key={user.uid}
-
           user={user}
         />
       )}
