@@ -1,4 +1,8 @@
 import {
+  queueWebsiteRouting
+} from "@/lib/queueWebsiteRouting";
+
+import {
   websiteDomain
 } from "@/lib/websiteDomain";
 
@@ -32,31 +36,25 @@ import {
 
 /* ==========================================
    STOCKAI-PRO
-   AUTOMATED WEBSITE PRODUCTION,
-   HOSTING AND DOMAIN PREPARATION
+   AUTOMATED WEBSITE RELEASE PROCESSING
    ========================================== */
 
-export const dynamic =
-  "force-dynamic";
+export const dynamic = "force-dynamic";
 
 export const maxDuration = 60;
 
-/* ==========================================
-   SCHEDULED WEBSITE PRODUCTION SERVICE
-   ========================================== */
-
 export async function GET(req: Request) {
+  /* ========================================
+     VERIFY SCHEDULED SERVICE ACCESS
+     ======================================== */
+
   const secret =
     process.env.CRON_SECRET;
 
-  /* VERIFY SCHEDULED SERVICE AUTHORITY */
-
   if (
     !secret ||
-
-    req.headers.get(
-      "authorization"
-    ) !== "Bearer " + secret
+    req.headers.get("authorization") !==
+      "Bearer " + secret
   ) {
     return new Response(
       null,
@@ -70,7 +68,7 @@ export async function GET(req: Request) {
     const db = database();
 
     /* ======================================
-       RETRIEVE EXISTING PROCESSING POSITION
+       LOAD CURRENT PROCESSING POSITION
        ====================================== */
 
     const cursor = db.doc(
@@ -82,7 +80,7 @@ export async function GET(req: Request) {
     ).get("after");
 
     /* ======================================
-       IDENTIFY CUSTOMER-APPROVED WEBSITES
+       FIND APPROVED PRODUCTION WEBSITES
        ====================================== */
 
     let query = db
@@ -107,93 +105,65 @@ export async function GET(req: Request) {
       query = query.startAfter(after);
     }
 
-    /* CONTROLLED PROCESSING BATCH */
-
     const page = await query
       .limit(5)
       .get();
 
     /* ======================================
-       PURCHASE ACTIVATION STATISTICS
+       PROCESSING STATISTICS
        ====================================== */
+
+    const routing = {
+      queued: 0,
+      existing: 0,
+      waiting: 0,
+      blocked: 0
+    };
 
     const purchases = {
       activated: 0,
-
       existing: 0,
-
       waiting: 0,
-
       blocked: 0
     };
-
-    /* ======================================
-       SOURCE CONVERSION STATISTICS
-       ====================================== */
 
     const staging = {
       staged: 0,
-
       existing: 0,
-
       waiting: 0,
-
       requirements: 0,
-
       blocked: 0
     };
-
-    /* ======================================
-       HOSTING PREPARATION STATISTICS
-       ====================================== */
 
     const deployment = {
       prepared: 0,
-
       existing: 0,
-
       waiting: 0,
-
       blocked: 0
     };
-
-    /* ======================================
-       WEBSITE RELEASE STATISTICS
-       ====================================== */
 
     const counts = {
       prepared: 0,
-
       existing: 0,
-
       blocked: 0,
-
       skipped: 0,
-
       errors: 0
     };
 
-    /* ======================================
-       PRODUCTION PLANNING STATISTICS
-       ====================================== */
-
     const conversion = {
       planned: 0,
-
       unchanged: 0,
-
       blocked: 0
     };
 
     /* ======================================
-       PROCESS INDIVIDUAL CUSTOMER WEBSITES
+       PROCESS APPROVED CUSTOMER WEBSITES
        ====================================== */
 
     for (const row of page.docs) {
       try {
         /* ==================================
-           STEP 1
-           VERIFY PAYMENT AND ACTIVATE PURCHASE
+           ACTIVATE VERIFIED PURCHASE
            ================================== */
 
         const purchase =
@@ -206,17 +176,14 @@ export async function GET(req: Request) {
 
         if (
           purchase === "blocked" ||
-
           purchase === "waiting"
         ) {
           counts.blocked++;
-
           continue;
         }
 
         /* ==================================
-           STEP 2
-           PRESERVE APPROVED WEBSITE SOURCE
+           PREPARE PRODUCTION RELEASE
            ================================== */
 
         const result =
@@ -229,12 +196,10 @@ export async function GET(req: Request) {
 
         if (
           result === "prepared" ||
-
           result === "existing"
         ) {
           /* ================================
-             STEP 3
-             GENERATE PRODUCTION PLAN
+             PLAN WEBSITE CONVERSION
              ================================ */
 
           const state =
@@ -247,8 +212,7 @@ export async function GET(req: Request) {
 
           if (state !== "blocked") {
             /* ==============================
-               STEP 4
-               EXECUTE PRODUCTION CONVERSION
+               STAGE PRODUCTION SOURCE
                ============================== */
 
             const result =
@@ -261,12 +225,10 @@ export async function GET(req: Request) {
 
             if (
               result === "existing" ||
-
               result === "staged"
             ) {
               /* ============================
-                 STEP 5
-                 PREPARE WEBSITE HOSTING
+                 PREPARE WEBSITE DEPLOYMENT
                  ============================ */
 
               const next =
@@ -277,34 +239,42 @@ export async function GET(req: Request) {
 
               deployment[next]++;
 
-              /* ============================
-                 STEP 6
-                 PREPARE CUSTOMER DOMAIN
-
-                 Automatically allocate
-                 StockAI-Pro subdomains.
-
-                 Retrieve customer-owned
-                 hostname submissions and
-                 prepare DNS verification.
-                 ============================ */
-
               if (
                 next === "prepared" ||
-
                 next === "existing"
               ) {
-                await websiteDomain(
-                  db,
+                /* ==========================
+                   VERIFY WEBSITE DOMAIN
+                   ========================== */
 
-                  row.get("job"),
+                const domain =
+                  await websiteDomain(
+                    db,
+                    row.get("job"),
+                    row.get("owner"),
+                    undefined,
+                    row.id
+                  );
 
-                  row.get("owner"),
+                /* ==========================
+                   PREPARE PERMANENT ROUTING
+                   ========================== */
 
-                  undefined,
+                if (
+                  domain.state === "verified"
+                ) {
+                  const routeState =
+                    await queueWebsiteRouting(
+                      db,
+                      row.id,
+                      row.get("job"),
+                      row.get("owner")
+                    );
 
-                  row.id
-                );
+                  routing[routeState]++;
+                } else {
+                  routing.waiting++;
+                }
               }
             }
           }
@@ -351,7 +321,9 @@ export async function GET(req: Request) {
 
         staging,
 
-        deployment
+        deployment,
+
+        routing
       },
       {
         status:
