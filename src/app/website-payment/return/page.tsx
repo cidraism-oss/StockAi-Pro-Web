@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useRef,
   useState
 } from "react";
 
@@ -15,46 +16,158 @@ import {
 
 /* ==========================================
    STOCKAI-PRO
-   WEBSITE PAYMENT AND DOMAIN CONFIRMATION
+   CUSTOMER WEBSITE PAYMENT AND BUILD STATUS
    ========================================== */
 
-type Result = {
-  state:
-    | "checking"
-    | "signin"
-    | "error"
-    | "live"
-    | "test";
-
-  message?: string;
-
-  id?: string;
-
-  uid?: string;
+type Customer = {
+  id: string;
+  uid: string;
 };
 
+type Payment =
+  | {
+      state: "checking" | "signin" | "error";
+      message?: string;
+    }
+  | (
+      Customer & {
+        state: "live" | "test";
+      }
+    );
+
 type Domain = {
-  kind:
-    | "existing"
-    | "subdomain";
-
+  kind: "existing" | "subdomain";
   state: string;
-
   host?: string;
-
   txt?: string;
 };
 
+type Build = {
+  state: string;
+  stage: string;
+  progress: number;
+  message: string;
+  etaSeconds: number | null;
+  pagesTotal: number | null;
+  pagesChecked: number | null;
+  checkedAt: number;
+  validUntil: number | null;
+  pollAfterMs: number;
+  url: string | null;
+};
+
 /* ==========================================
-   CUSTOMER WEBSITE DOMAIN SETUP
+   SHARED INTERFACE STYLING
+   ========================================== */
+
+const button =
+  "inline-block rounded-xl bg-cyan-300 px-5 py-3 font-semibold text-slate-950";
+
+const link =
+  "text-cyan-200 underline underline-offset-4";
+
+/* ==========================================
+   AUTHENTICATED CUSTOMER API CONNECTION
+   ========================================== */
+
+async function portal(
+  path: string,
+  uid: string,
+  signal: AbortSignal,
+  body?: object
+) {
+  const user =
+    clientAuth()?.currentUser;
+
+  if (
+    !user ||
+    user.uid !== uid
+  ) {
+    throw Error(
+      "Sign in again with the purchasing account."
+    );
+  }
+
+  const token =
+    await user.getIdToken();
+
+  signal.throwIfAborted();
+
+  if (
+    clientAuth()?.currentUser?.uid !== uid
+  ) {
+    throw Error(
+      "Account changed."
+    );
+  }
+
+  const response = await fetch(
+    "/api/portal/" + path,
+
+    {
+      method:
+        body ? "POST" : "GET",
+
+      cache:
+        "no-store",
+
+      signal:
+        AbortSignal.any([
+          signal,
+          AbortSignal.timeout(20000)
+        ]),
+
+      headers: {
+        Authorization:
+          "Bearer " + token,
+
+        "Content-Type":
+          "application/json"
+      },
+
+      body:
+        body
+          ? JSON.stringify(body)
+          : undefined
+    }
+  );
+
+  const data =
+    await response.json();
+
+  signal.throwIfAborted();
+
+  if (
+    clientAuth()?.currentUser?.uid !== uid
+  ) {
+    throw Error(
+      "Account changed."
+    );
+  }
+
+  if (!response.ok) {
+    throw Error(
+      data.error ||
+      data.message ||
+      "Please try again."
+    );
+  }
+
+  return data;
+}
+
+/* ==========================================
+   CUSTOMER DOMAIN MANAGEMENT
    ========================================== */
 
 function DomainSetup({
   id,
-  uid
-}: {
-  id: string;
-  uid: string;
+  uid,
+  verified,
+  refresh
+}: Customer & {
+  verified: boolean;
+  refresh: () => void;
 }) {
   const [info, setInfo] =
     useState<Domain>();
@@ -71,137 +184,83 @@ function DomainSetup({
     }>({});
 
   /* ========================================
-     RETRIEVE OR UPDATE CUSTOMER DOMAIN
+     RETRIEVE OR SAVE CUSTOMER DOMAIN
      ======================================== */
 
   useEffect(() => {
-    const controller =
+    const c =
       new AbortController();
 
-    async function run() {
-      lock(true);
+    lock(true);
+    warn("");
 
-      warn("");
-
-      try {
-        const user =
-          clientAuth()?.currentUser;
-
-        if (
-          !user ||
-          user.uid !== uid
-        ) {
-          throw Error(
-            "Sign in again."
-          );
-        }
-
-        const token =
-          await user.getIdToken();
-
-        if (
-          controller.signal.aborted ||
-
-          clientAuth()?.currentUser?.uid !==
-            uid
-        ) {
-          return;
-        }
-
-        /* ====================================
-           SUBMIT AUTHENTICATED DOMAIN REQUEST
-           ==================================== */
-
-        const response = await fetch(
-          "/api/portal/website-domain",
-
-          {
-            method: "POST",
-
-            cache: "no-store",
-
-            signal:
-              controller.signal,
-
-            headers: {
-              Authorization:
-                "Bearer " + token,
-
-              "Content-Type":
-                "application/json"
-            },
-
-            body: JSON.stringify(
-              request.host === undefined
-                ? {
-                    id,
-
-                    action:
-                      "status"
-                  }
-                : {
-                    id,
-
-                    action:
-                      "save",
-
-                    host:
-                      request.host,
-
-                    confirm:
-                      true
-                  }
-            )
+    const body =
+      request.host === undefined
+        ? {
+            id,
+            action: "status"
           }
-        );
+        : {
+            id,
+            action: "save",
+            host: request.host,
+            confirm: true
+          };
 
-        const data =
-          await response.json();
+    portal(
+      "website-domain",
+      uid,
+      c.signal,
+      body
+    )
+      .then((data) => {
+        if (!c.signal.aborted) {
+          setInfo(data);
 
-        if (
-          controller.signal.aborted ||
-
-          clientAuth()?.currentUser?.uid !==
-            uid
-        ) {
-          return;
+          if (request.host !== undefined) {
+            refresh();
+          }
         }
-
-        if (!response.ok) {
-          throw Error(
-            data.error ||
-            "Check domain setup."
-          );
-        }
-
-        setInfo(data);
-      } catch (e) {
-        if (!controller.signal.aborted) {
+      })
+      .catch((e) => {
+        if (!c.signal.aborted) {
           warn(
-            e instanceof Error
-              ? e.message
-              : "Please retry."
+            e.message ||
+            "Check your address and try again."
           );
         }
-      } finally {
-        if (!controller.signal.aborted) {
+      })
+      .finally(() => {
+        if (!c.signal.aborted) {
           lock(false);
         }
-      }
-    }
+      });
 
-    void run();
+    return () => c.abort();
+  }, [
+    id,
+    uid,
+    request,
+    refresh
+  ]);
 
-    return () => controller.abort();
-  }, [id, uid, request]);
+  const locked =
+    verified ||
+    (
+      info &&
+      ![
+        "needs_hostname",
+        "pending_dns"
+      ].includes(info.state)
+    );
 
   /* ========================================
-     DOMAIN MANAGEMENT INTERFACE
+     DOMAIN SETUP INTERFACE
      ======================================== */
 
   return (
-    <section className="space-y-3 border-t border-cyan-800 pt-5">
-      <h2 className="text-xl font-semibold text-cyan-200">
+    <section className="space-y-3 border-t border-cyan-900 pt-5">
+      <h2 className="text-xl font-semibold text-cyan-100">
         Your website address
       </h2>
 
@@ -217,137 +276,115 @@ function DomainSetup({
         </p>
       )}
 
-      {/* AUTOMATIC STOCKAI-PRO SUBDOMAIN */}
+      {locked ? (
+        <p>
+          Domain selection locked.
+        </p>
+      ) : (
+        <>
+          {/* AUTOMATIC STOCKAI-PRO SUBDOMAIN */}
 
-      {info?.kind === "subdomain" &&
-        info.state === "pending_dns" && (
-          <p>
-            Address reserved. We’ll handle
-            DNS setup before publication.
-          </p>
-        )}
+          {info?.kind === "subdomain" &&
+            info.state === "pending_dns" && (
+              <p>
+                Address reserved. We’ll handle DNS
+                setup before publication.
+              </p>
+            )}
 
-      {/* CUSTOMER-OWNED WEBSITE DOMAIN */}
+          {/* CUSTOMER-OWNED DOMAIN */}
 
-      {info?.kind === "existing" &&
-        [
-          "needs_hostname",
-          "pending_dns"
-        ].includes(info.state) && (
-          <form
-            key={info.host ?? "new"}
+          {info?.kind === "existing" && (
+            <form
+              key={info.host ?? "new"}
+              className="space-y-3"
+              onSubmit={(e) => {
+                e.preventDefault();
 
-            className="space-y-3"
-
-            onSubmit={(e) => {
-              e.preventDefault();
-
-              const host = String(
-                new FormData(
-                  e.currentTarget
-                ).get("host") ?? ""
-              );
-
-              send({
-                host
-              });
-            }}
-          >
-            <label className="block">
-              Enter the exact address you
-              want customers to visit
-
-              <input
-                className="mt-2 block w-full rounded bg-slate-800 p-3"
-
-                required
-
-                name="host"
-
-                autoCapitalize="none"
-
-                spellCheck={false}
-
-                maxLength={240}
-
-                disabled={busy}
-
-                placeholder="www.yourcompany.co.za"
-
-                defaultValue={info.host}
-              />
-            </label>
-
-            <label className="block">
-              <input
-                type="checkbox"
-                required
-                disabled={busy}
-              />{" "}
-
-              I control the DNS settings
-              for this address.
-            </label>
-
-            <button
-              disabled={busy}
-              className="rounded bg-cyan-300 px-4 py-2 text-black"
+                send({
+                  host: String(
+                    new FormData(
+                      e.currentTarget
+                    ).get("host") ?? ""
+                  ).trim()
+                });
+              }}
             >
-              Save website address
-            </button>
-          </form>
-        )}
+              <label className="block">
+                Enter the exact address you want
+                customers to visit
 
-      {/* DOMAIN OWNERSHIP VERIFICATION */}
+                <input
+                  className="mt-2 block w-full rounded-lg bg-slate-800 p-3"
+                  required
+                  name="host"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={240}
+                  disabled={busy}
+                  placeholder="www.yourcompany.co.za"
+                  defaultValue={info.host}
+                />
+              </label>
 
-      {info?.txt && (
-        <div className="space-y-2 break-all rounded bg-slate-900 p-4">
-          <p>
-            To prove ownership, add this TXT
-            record with your DNS provider.
-          </p>
+              <label className="block">
+                <input
+                  type="checkbox"
+                  required
+                  disabled={busy}
+                />{" "}
+                I control the DNS settings for this
+                address.
+              </label>
 
-          <p>
-            Full record name
-          </p>
+              <button
+                disabled={busy}
+                className={button}
+              >
+                Save website address
+              </button>
+            </form>
+          )}
 
-          <code>
-            _stockai.{info.host}
-          </code>
+          {/* DNS OWNERSHIP VERIFICATION */}
 
-          <p>
-            Value
-          </p>
+          {info?.txt && (
+            <div className="space-y-2 break-all rounded-xl bg-slate-900 p-4">
+              <p>
+                To prove ownership, add this TXT
+                record with your DNS provider.
+              </p>
 
-          <code>
-            {info.txt}
-          </code>
+              <p>Full record name</p>
 
-          <p>
-            Leave existing website records
-            in place. Verification is pending.
-          </p>
-        </div>
+              <code>
+                _stockai.{info.host}
+              </code>
+
+              <p>Value</p>
+
+              <code>
+                {info.txt}
+              </code>
+
+              <p>
+                Leave existing website records in
+                place. Verification is pending.
+              </p>
+            </div>
+          )}
+        </>
       )}
 
-      {/* LOCKED DOMAIN PROTECTION */}
-
-      {info &&
-        ![
-          "needs_hostname",
-          "pending_dns"
-        ].includes(info.state) && (
-          <p>
-            Domain selection locked.
-          </p>
-        )}
-
-      {/* REFRESH DOMAIN STATUS */}
+      {/* MANUAL DOMAIN STATUS REFRESH */}
 
       <button
         disabled={busy}
-        className="text-cyan-200 underline"
-        onClick={() => send({})}
+        className={link}
+        onClick={() => {
+          send({});
+          refresh();
+        }}
       >
         Refresh address
       </button>
@@ -356,19 +393,518 @@ function DomainSetup({
 }
 
 /* ==========================================
+   LIVE WEBSITE BUILD PROGRESS PANEL
+   ========================================== */
+
+function BuildPanel({
+  id,
+  uid
+}: Customer) {
+  const [build, update] =
+    useState<Build>();
+
+  const [error, warn] =
+    useState(false);
+
+  const [attempt, retry] =
+    useState(0);
+
+  const [now, tick] =
+    useState(Date.now);
+
+  const [refresh] =
+    useState(
+      () => () =>
+        retry((n) => n + 1)
+    );
+
+  const dialog =
+    useRef<HTMLDialogElement>(null);
+
+  const shown =
+    useRef(false);
+
+  /* ========================================
+     COUNTDOWN CLOCK AND DEVICE RESUME
+     ======================================== */
+
+  useEffect(() => {
+    const timer =
+      window.setInterval(
+        () => tick(Date.now()),
+        1000
+      );
+
+    const resume = () => {
+      if (!document.hidden) {
+        tick(Date.now());
+        refresh();
+      }
+    };
+
+    document.addEventListener(
+      "visibilitychange",
+      resume
+    );
+
+    return () => {
+      clearInterval(timer);
+
+      document.removeEventListener(
+        "visibilitychange",
+        resume
+      );
+    };
+  }, [refresh]);
+
+  /* ========================================
+     AUTOMATIC ENGINE PROGRESS UPDATES
+     ======================================== */
+
+  useEffect(() => {
+    const c =
+      new AbortController();
+
+    let timer: number;
+
+    async function poll() {
+      let delay = 15000;
+
+      try {
+        const start =
+          Date.now();
+
+        const data: Build =
+          await portal(
+            "website-build-status?id=" +
+              encodeURIComponent(id),
+
+            uid,
+
+            c.signal
+          );
+
+        if (c.signal.aborted) {
+          return;
+        }
+
+        /* VERIFY BUILD PROGRESS RESPONSE */
+
+        if (
+          !Number.isInteger(data.progress) ||
+
+          data.progress < 0 ||
+
+          data.progress > 100 ||
+
+          !Number.isFinite(data.checkedAt) ||
+
+          typeof data.message !== "string" ||
+
+          (data.progress === 100) !==
+            (data.state === "live")
+        ) {
+          throw Error();
+        }
+
+        delay = Math.max(
+          5000,
+
+          Math.min(
+            30000,
+
+            Number(data.pollAfterMs) ||
+              10000
+          )
+        );
+
+        let expiry = null;
+
+        /* VERIFY SUCCESSFUL WEBSITE LAUNCH */
+
+        if (data.state === "live") {
+          if (
+            !data.url ||
+
+            !/^https:\/\/[a-z0-9.-]+\/$/.test(
+              data.url
+            ) ||
+
+            !data.validUntil ||
+
+            !Number.isSafeInteger(
+              data.validUntil
+            )
+          ) {
+            throw Error();
+          }
+
+          /* ACCOUNT FOR DEVICE CLOCK DIFFERENCES */
+
+          expiry =
+            start +
+            data.validUntil -
+            data.checkedAt;
+
+          if (expiry <= Date.now()) {
+            throw Error();
+          }
+
+          delay = Math.max(
+            1000,
+
+            Math.min(
+              delay,
+
+              expiry -
+                Date.now() -
+                2000
+            )
+          );
+        }
+
+        tick(Date.now());
+
+        update({
+          ...data,
+
+          checkedAt:
+            start,
+
+          validUntil:
+            expiry
+        });
+
+        warn(false);
+      } catch {
+        if (!c.signal.aborted) {
+          update(undefined);
+          warn(true);
+        }
+      } finally {
+        if (!c.signal.aborted) {
+          timer =
+            window.setTimeout(
+              poll,
+              delay
+            );
+        }
+      }
+    }
+
+    void poll();
+
+    return () => {
+      c.abort();
+      clearTimeout(timer);
+    };
+  }, [
+    id,
+    uid,
+    attempt
+  ]);
+
+  /* ========================================
+     DETERMINE VERIFIED LIVE WEBSITE URL
+     ======================================== */
+
+  const url =
+    build?.state === "live" &&
+
+    build.validUntil &&
+
+    build.validUntil > now
+
+      ? build.url
+
+      : null;
+
+  const pending =
+    !build ||
+    (
+      build.state === "live" &&
+      !url
+    );
+
+  /* ========================================
+     ESTIMATED TIME REMAINING
+     ======================================== */
+
+  const seconds =
+    build?.etaSeconds &&
+
+    build.state === "building"
+
+      ? Math.ceil(
+          build.etaSeconds -
+          (
+            now -
+            build.checkedAt
+          ) / 1000
+        )
+
+      : 0;
+
+  const time =
+    seconds > 0
+
+      ? Math.floor(seconds / 60) +
+        ":" +
+        String(
+          seconds % 60
+        ).padStart(2, "0")
+
+      : build?.state === "building"
+
+        ? "Calculating…"
+
+        : "Waiting";
+
+  /* ========================================
+     DETERMINE DOMAIN VERIFICATION STATUS
+     ======================================== */
+
+  const verified =
+    !!build &&
+
+    [
+      "runtime",
+      "runtime_review",
+      "https",
+      "routing",
+      "availability",
+      "live"
+    ].includes(build.stage);
+
+  /* ========================================
+     AUTOMATIC WEBSITE COMPLETION POPUP
+     ======================================== */
+
+  useEffect(() => {
+    if (
+      url &&
+      !shown.current &&
+      dialog.current
+    ) {
+      dialog.current.showModal();
+
+      shown.current = true;
+    }
+
+    if (!url) {
+      dialog.current?.close();
+    }
+  }, [url]);
+
+  /* ========================================
+     SUCCESSFUL WEBSITE HANDOVER
+     ======================================== */
+
+  const handover = url && (
+    <div className="space-y-4 text-center">
+      <p className="text-sm font-semibold uppercase tracking-widest text-cyan-300">
+        100% complete
+      </p>
+
+      <h2 className="text-3xl font-semibold">
+        Congratulations! Your website is now live.
+      </h2>
+
+      <p className="break-all text-slate-300">
+        {url}
+      </p>
+
+      <a
+        className={button}
+        href={url}
+        rel="noreferrer"
+        onClick={(e) => {
+          if (
+            !build?.validUntil ||
+
+            Date.now() >=
+              build.validUntil ||
+
+            clientAuth()?.currentUser?.uid !==
+              uid
+          ) {
+            e.preventDefault();
+
+            tick(Date.now());
+
+            refresh();
+          }
+        }}
+      >
+        Take me to my website
+      </a>
+    </div>
+  );
+
+  /* ========================================
+     CUSTOMER BUILD PROGRESS INTERFACE
+     ======================================== */
+
+  return (
+    <>
+      <div className="rounded-2xl border border-cyan-400/30 bg-slate-900/80 p-5">
+        {handover || (
+          pending ? (
+            <p role="status">
+              {error
+                ? "We couldn’t refresh your build. We’ll try again automatically."
+                : "Checking your website’s progress…"}
+            </p>
+          ) : (
+            build && (
+              <>
+                {/* CURRENT BUILD HEADING */}
+
+                <h2 className="text-xl font-semibold">
+                  {build.state === "paused"
+                    ? "Website processing is paused"
+                    : build.state === "held"
+                      ? "Your build needs attention"
+                      : build.stage === "payment"
+                        ? "Preparing your website"
+                        : "Your website build has started"}
+                </h2>
+
+                {/* BUILD PERCENTAGE AND CLOCK */}
+
+                <div className="my-5 flex flex-wrap items-end justify-between gap-4">
+                  <strong className="text-5xl tabular-nums text-cyan-200">
+                    {build.progress}%
+                  </strong>
+
+                  <div className="text-right text-sm text-slate-300">
+                    Estimated time left
+
+                    <div className="mt-1 flex items-center justify-end gap-2 text-lg tabular-nums text-white">
+                      <svg
+                        aria-hidden="true"
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                      >
+                        <circle
+                          cx="12"
+                          cy="12"
+                          r="9"
+                        />
+
+                        <path d="M12 6v6l4 2" />
+                      </svg>
+
+                      {time}
+                    </div>
+                  </div>
+                </div>
+
+                {/* ANIMATED BUILD PROGRESS BAR */}
+
+                <div
+                  role="progressbar"
+                  aria-label="Website build"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={build.progress}
+                  className="h-3 overflow-hidden rounded-full bg-slate-700"
+                >
+                  <div
+                    style={{
+                      width:
+                        build.progress + "%"
+                    }}
+                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-cyan-200 transition-all duration-700 motion-reduce:transition-none"
+                  />
+                </div>
+
+                {/* CURRENT ENGINE ACTIVITY */}
+
+                <p
+                  className="mt-4 text-cyan-100"
+                  role="status"
+                >
+                  {build.message}
+                </p>
+
+                {/* WEBSITE PAGE TESTING RESULTS */}
+
+                {build.pagesTotal !== null &&
+                  build.pagesChecked !== null && (
+                    <p className="mt-2 text-sm text-slate-300">
+                      Pages checked ·{" "}
+                      {build.pagesChecked} of{" "}
+                      {build.pagesTotal}
+                    </p>
+                  )}
+              </>
+            )
+          )
+        )}
+
+        {/* CUSTOMER MANUAL PROGRESS REFRESH */}
+
+        {!url && (
+          <button
+            className={link + " mt-4"}
+            onClick={refresh}
+          >
+            Refresh progress
+          </button>
+        )}
+      </div>
+
+      {/* WEBSITE COMPLETION DIALOG */}
+
+      <dialog
+        ref={dialog}
+        aria-label="Website launch"
+        className="m-auto w-11/12 max-w-md rounded-2xl border border-cyan-400/50 bg-slate-950 p-7 text-white backdrop:bg-black/80"
+      >
+        {handover}
+
+        <button
+          className={link + " mt-5 w-full"}
+          onClick={() =>
+            dialog.current?.close()
+          }
+        >
+          Close
+        </button>
+      </dialog>
+
+      {/* EXISTING CUSTOMER DOMAIN MANAGEMENT */}
+
+      <DomainSetup
+        id={id}
+        uid={uid}
+        verified={verified}
+        refresh={refresh}
+      />
+    </>
+  );
+}
+
+/* ==========================================
    AUTOMATED PAYSTACK RETURN PAGE
    ========================================== */
 
 export default function PaymentReturn() {
-  const [result, set] = useState<Result>({
-    state: "checking"
-  });
+  const [result, set] =
+    useState<Payment>({
+      state: "checking"
+    });
 
   const [attempt, retry] =
     useState(0);
 
   /* ========================================
-     IDENTIFY RETURNING PAYMENT TRANSACTION
+     VERIFY RETURNING PAYMENT TRANSACTION
      ======================================== */
 
   useEffect(() => {
@@ -380,7 +916,8 @@ export default function PaymentReturn() {
     const refs =
       params.getAll("reference");
 
-    const reference = refs[0];
+    const reference =
+      refs[0];
 
     /* PREVENT CONFLICTING PAYMENT REFERENCES */
 
@@ -389,9 +926,12 @@ export default function PaymentReturn() {
 
       !reference ||
 
-      params.getAll("trxref").some(
-        (v) => v !== reference
-      )
+      params
+        .getAll("trxref")
+        .some(
+          (value) =>
+            value !== reference
+        )
     ) {
       set({
         state: "error",
@@ -407,7 +947,8 @@ export default function PaymentReturn() {
        RESTORE CUSTOMER AUTHENTICATION
        ====================================== */
 
-    const auth = clientAuth();
+    const auth =
+      clientAuth();
 
     if (!auth) {
       set({
@@ -437,68 +978,44 @@ export default function PaymentReturn() {
           return;
         }
 
-        const controller =
+        const c =
           new AbortController();
 
-        current = controller;
-
-        const active = () =>
-          !controller.signal.aborted &&
-
-          auth.currentUser?.uid ===
-            user.uid;
+        current = c;
 
         set({
           state: "checking"
         });
 
         try {
-          /* RETRIEVE CUSTOMER TOKEN */
+          /* =================================
+             VERIFY PAYMENT WITH SERVER
+             ================================= */
 
-          const token =
-            await user.getIdToken();
+          const data = await portal(
+            "website-payment/return",
 
-          if (!active()) return;
+            user.uid,
 
-          /* ==================================
-             AUTOMATED PAYMENT VERIFICATION
-             ================================== */
-
-          const response = await fetch(
-            "/api/portal/website-payment/return",
+            c.signal,
 
             {
-              method: "POST",
-
-              cache: "no-store",
-
-              signal:
-                controller.signal,
-
-              headers: {
-                Authorization:
-                  "Bearer " + token,
-
-                "Content-Type":
-                  "application/json"
-              },
-
-              body: JSON.stringify({
-                reference
-              })
+              reference
             }
           );
 
-          const data =
-            await response.json();
+          if (
+            c.signal.aborted ||
 
-          if (!active()) return;
+            auth.currentUser?.uid !==
+              user.uid
+          ) {
+            return;
+          }
 
-          /* VERIFY SERVER PAYMENT RESPONSE */
+          /* VALIDATE PAYMENT RESPONSE */
 
           if (
-            !response.ok ||
-
             data.verified !== true ||
 
             ![
@@ -516,8 +1033,6 @@ export default function PaymentReturn() {
             );
           }
 
-          /* STORE VERIFIED CUSTOMER IDENTITY */
-
           set({
             state:
               data.mode,
@@ -529,7 +1044,12 @@ export default function PaymentReturn() {
               user.uid
           });
         } catch (e) {
-          if (active()) {
+          if (
+            !c.signal.aborted &&
+
+            auth.currentUser?.uid ===
+              user.uid
+          ) {
             set({
               state: "error",
 
@@ -543,26 +1063,27 @@ export default function PaymentReturn() {
       }
     );
 
-    /* CLEAN UP VERIFICATION REQUESTS */
-
     return () => {
       current?.abort();
-
       stop();
     };
   }, [attempt]);
 
   /* ========================================
-     CUSTOMER PAYMENT CONFIRMATION INTERFACE
+     PAYMENT CONFIRMATION INTERFACE
      ======================================== */
 
   return (
-    <section className="mx-auto my-16 max-w-xl space-y-5 rounded-2xl border border-cyan-800 bg-slate-950/90 p-8 text-white">
+    <section className="mx-auto my-12 w-full max-w-2xl space-y-6 rounded-3xl border border-cyan-800 bg-slate-950/90 p-5 text-white shadow-2xl backdrop-blur-md sm:p-8">
       <div
         role="status"
         className="space-y-3"
       >
-        <h1 className="text-2xl font-semibold text-cyan-200">
+        <p className="text-xs font-semibold uppercase tracking-widest text-cyan-300">
+          StockAI-Pro · Website
+        </p>
+
+        <h1 className="text-3xl font-semibold">
           {result.state === "live"
             ? "Thank you for your purchase!"
             : result.state === "test"
@@ -574,16 +1095,7 @@ export default function PaymentReturn() {
                   : "Checking your payment…"}
         </h1>
 
-        {/* SUCCESSFUL LIVE PAYMENT */}
-
-        {result.state === "live" && (
-          <p>
-            Payment verified. Your website
-            is awaiting development.
-          </p>
-        )}
-
-        {/* SUCCESSFUL TEST PAYMENT */}
+        {/* TEST PAYMENT PROTECTION */}
 
         {result.state === "test" && (
           <p>
@@ -592,36 +1104,24 @@ export default function PaymentReturn() {
           </p>
         )}
 
-        {/* ORIGINAL CUSTOMER BRIEF REFERENCE */}
-
-        {result.id && (
-          <p className="break-all text-sm">
-            Brief reference · {result.id}
-          </p>
-        )}
-
         {/* CUSTOMER SIGN-IN RECOVERY */}
 
         {result.state === "signin" && (
           <p>
             <a
-              className="text-cyan-200 underline"
-
+              className={link}
               href="/signin"
-
               target="_blank"
-
               rel="noopener noreferrer"
             >
               Sign in in a new tab
             </a>{" "}
-
             with the purchasing account,
             then return here.
           </p>
         )}
 
-        {/* PAYMENT VERIFICATION FAILURE */}
+        {/* PAYMENT CONFIRMATION ERROR */}
 
         {result.state === "error" && (
           <p>
@@ -631,47 +1131,51 @@ export default function PaymentReturn() {
         )}
       </div>
 
+      {/* AUTOMATIC CUSTOMER BUILD TRACKING */}
+
+      {result.state === "live" && (
+        <BuildPanel
+          key={result.id + result.uid}
+          id={result.id}
+          uid={result.uid}
+        />
+      )}
+
       {/* PAYMENT VERIFICATION RETRY */}
 
       {(
         result.state === "error" ||
-
         result.state === "signin"
       ) && (
         <button
-          className="rounded bg-cyan-300 px-4 py-2 text-black"
-
+          className={button}
           onClick={() => {
             set({
               state: "checking"
             });
 
-            retry((n) => n + 1);
+            retry(
+              (n) => n + 1
+            );
           }}
         >
           Check again
         </button>
       )}
 
-      {/* VERIFIED LIVE CUSTOMER DOMAIN SETUP */}
+      {/* ORIGINAL CUSTOMER BRIEF REFERENCE */}
 
-      {result.state === "live" &&
-        result.id &&
-        result.uid && (
-          <DomainSetup
-            key={result.id + result.uid}
-
-            id={result.id}
-
-            uid={result.uid}
-          />
-        )}
+      {"id" in result && (
+        <p className="break-all text-xs text-slate-400">
+          Brief reference · {result.id}
+        </p>
+      )}
 
       {/* RETURN TO ORIGINAL CUSTOMER BRIEF */}
 
       <a
         href="/brief"
-        className="block text-cyan-200 underline"
+        className={link + " block"}
       >
         Return to my brief
       </a>
