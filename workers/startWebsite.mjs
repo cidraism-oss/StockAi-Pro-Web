@@ -11,42 +11,52 @@ import {
   pathToFileURL
 } from "node:url";
 
+/* ==========================================
+   STOCKAI-PRO
+   WEBSITE WORKER SERVICE LOADER
+   ========================================== */
+
 const roots = [
   "./",
 
   "../src/lib/"
 ].map(
-  path =>
+  (path) =>
     new URL(
       path,
-
       import.meta.url
     ).href
 );
 
-const local = url =>
+const local = (url) =>
   roots.some(
-    root =>
+    (root) =>
       url?.startsWith(root)
   );
 
-export async function loadService() {
+/* ==========================================
+   LOAD WEBSITE ENGINE SERVICES
+   ========================================== */
+
+export async function loadService({
+  conversion = false
+} = {}) {
   const hooks = registerHooks({
+    /* ======================================
+       RESOLVE LOCAL WEBSITE ENGINE MODULES
+       ====================================== */
+
     resolve(
       name,
-
       context,
-
       next
     ) {
       if (
-        local(
-          context.parentURL
-        )
+        local(context.parentURL)
       ) {
-        if (
-          name === "server-only"
-        ) {
+        /* SERVER-ONLY MODULE COMPATIBILITY */
+
+        if (name === "server-only") {
           return {
             shortCircuit: true,
 
@@ -55,14 +65,22 @@ export async function loadService() {
           };
         }
 
+        /* ==================================
+           RESOLVE EXTENSIONLESS TYPESCRIPT
+
+           Preserve existing JavaScript
+           module file extensions.
+           ================================== */
+
         if (
           name.startsWith(".") &&
 
-          !name.endsWith(".ts")
+          !name.endsWith(".ts") &&
+
+          !name.endsWith(".mjs")
         ) {
           const url = new URL(
             name + ".ts",
-
             context.parentURL
           ).href;
 
@@ -78,16 +96,17 @@ export async function loadService() {
 
       return next(
         name,
-
         context
       );
     },
 
+    /* ======================================
+       LOAD LOCAL TYPESCRIPT SOURCE
+       ====================================== */
+
     load(
       url,
-
       context,
-
       next
     ) {
       if (
@@ -97,7 +116,6 @@ export async function loadService() {
       ) {
         return next(
           url,
-
           context
         );
       }
@@ -106,7 +124,6 @@ export async function loadService() {
         stripTypeScriptTypes(
           readFileSync(
             new URL(url),
-
             "utf8"
           )
         );
@@ -122,21 +139,52 @@ export async function loadService() {
   });
 
   try {
+    /* ======================================
+       EXISTING BUSINESS REPLY SERVICE
+       ====================================== */
+
     await import(
       "./businessReply.ts"
     );
+
+    /* ======================================
+       EXISTING ASSISTANT LEARNING SERVICE
+       ====================================== */
 
     await import(
       "../src/lib/assistantLearning.ts"
     );
 
+    /* ======================================
+       OPTIONAL PRODUCTION CONVERSION SERVICE
+
+       Load while the local TypeScript hooks
+       remain available.
+       ====================================== */
+
+    if (conversion) {
+      await import(
+        "../src/lib/convertWebsiteSource.ts"
+      );
+    }
+
+    /* ======================================
+       EXISTING WEBSITE EXECUTION SERVICE
+       ====================================== */
+
     return await import(
       "./websiteService.ts"
     );
   } finally {
+    /* REMOVE TEMPORARY MODULE HOOKS */
+
     hooks.deregister();
   }
 }
+
+/* ==========================================
+   DIRECT WEBSITE WORKER STARTUP
+   ========================================== */
 
 if (
   process.argv[1] &&
@@ -151,26 +199,29 @@ if (
   const drain = () =>
     stop.abort();
 
+  /* ENABLE GRACEFUL WORKER SHUTDOWN */
+
   process.on(
     "SIGINT",
-
     drain
   );
 
   process.on(
     "SIGTERM",
-
     drain
   );
 
   try {
+    /* LOAD EXISTING WEBSITE ENGINE */
+
     const {
       start
     } = await loadService();
 
+    /* START WEBSITE PROCESSING */
+
     await start(
       process.argv.slice(2),
-
       stop.signal
     );
   } catch {
@@ -182,13 +233,11 @@ if (
   } finally {
     process.off(
       "SIGINT",
-
       drain
     );
 
     process.off(
       "SIGTERM",
-
       drain
     );
   }
