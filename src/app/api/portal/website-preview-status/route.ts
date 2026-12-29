@@ -1,4 +1,8 @@
 import {
+  hash
+} from "@/lib/previewAccess.mjs";
+
+import {
   identity
 } from "@/lib/identity";
 
@@ -11,26 +15,29 @@ import {
 } from "@/lib/previewWorkerAccess";
 
 import {
-  customerPreviewAccess
-} from "@/lib/previewAccess.mjs";
+  websiteRevisionAccess
+} from "@/lib/websiteRevisionAccess.mjs";
 
 /* ==========================================
    STOCKAI CORE
-   CUSTOMER WEBSITE PREVIEW STATUS
+   WEBSITE PREVIEW AND REVISION STATUS
    ========================================== */
 
 const reply = (
   state: string,
   progress = 0,
-  code = 200
+  code = 200,
+  extra: object = {}
 ) =>
   Response.json(
     {
       state,
-      progress
+      progress,
+      ...extra
     },
     {
       status: code,
+
       headers: {
         "Cache-Control": "private, no-store"
       }
@@ -38,15 +45,11 @@ const reply = (
   );
 
 /* ==========================================
-   RETRIEVE CURRENT PREVIEW STATUS
+   RETRIEVE WEBSITE PREVIEW STATUS
    ========================================== */
 
-export async function GET(
-  req: Request
-) {
+export async function GET(req: Request) {
   try {
-    /* Verify customer identity */
-
     const user = await identity(req);
 
     if (user?.role !== "customer") {
@@ -62,9 +65,8 @@ export async function GET(
       uid
     } = user;
 
-    const id = new URL(
-      req.url
-    ).searchParams.get("id");
+    const id = new URL(req.url)
+      .searchParams.get("id");
 
     if (
       !id ||
@@ -76,10 +78,6 @@ export async function GET(
         400
       );
     }
-
-    /* ======================================
-       READ CURRENT WEBSITE BUILD
-       ====================================== */
 
     return await db.runTransaction(
       async (tx) => {
@@ -93,7 +91,9 @@ export async function GET(
           return reply("new");
         }
 
-        /* Verify customer ownership */
+        /* ====================================
+           VERIFY CUSTOMER OWNERSHIP
+           ==================================== */
 
         if (
           job.get("scope.owner") !== uid ||
@@ -113,8 +113,6 @@ export async function GET(
           throw new AccessDenied();
         }
 
-        /* Check overall preview entitlement */
-
         if (
           job.get("previewExpires") <= Date.now()
         ) {
@@ -129,6 +127,7 @@ export async function GET(
 
         if (
           status === "held" &&
+
           job.get("stage") ===
             "Awaiting preview worker authorisation"
         ) {
@@ -159,12 +158,14 @@ export async function GET(
         if (status === "completed") {
           const receipt =
             job.get("previewReceipt") ??
+
             job.get(
               "workflow.receipts.packageDemo"
             );
 
           if (
             typeof receipt !== "string" ||
+
             !/^package-v1-[a-f0-9]{64}$/.test(
               receipt
             )
@@ -177,9 +178,6 @@ export async function GET(
               "coreDemoDeployments/" + receipt
             )
           );
-
-          /* Generation has completed.
-             Hosting registration is pending. */
 
           if (!deployment.exists) {
             await checkPreviewWorker(
@@ -194,50 +192,231 @@ export async function GET(
             );
           }
 
-          /* Verify active preview access */
+          /* ==================================
+             VERIFY ACTIVE PREVIEW PERMISSIONS
+             ================================== */
 
-          const p = await customerPreviewAccess(
+          const p = await websiteRevisionAccess(
             db,
             tx,
             id,
             uid
           );
 
-          if (!p) {
+          if (!p?.unpaid) {
             throw new AccessDenied();
           }
 
-          /* Website is available to view */
+          const review = await tx.get(
+            db.doc(
+              "coreWebsiteReviews/" + p.reviewId
+            )
+          );
 
-          if (p.ready) {
-            return reply(
-              "ready",
-              100
-            );
+          let stage = "pending";
+
+          /* ==================================
+             RETRIEVE CUSTOMER REVIEW STATUS
+             ================================== */
+
+          if (review.exists) {
+            if (
+              review.get("job") !== id ||
+
+              review.get("owner") !== uid ||
+
+              review.get("project") !==
+                p.project ||
+
+              review.get("mode") !== p.mode ||
+
+              review.get("receipt") !== receipt ||
+
+              review.get("previewDigest") !==
+                p.account.get("digest") ||
+
+              review.get("previewVersion") !==
+                p.account.get("version")
+            ) {
+              throw new AccessDenied();
+            }
+
+            if (
+              review.get("state") ===
+                "changes_requested"
+            ) {
+              if (
+                review.get("requestedRound") !==
+                  p.used + 1
+              ) {
+                throw new AccessDenied();
+              }
+
+              /* ==============================
+                 RETRIEVE REVISION WORKER STATE
+                 ============================== */
+
+              const work = await tx.get(
+                db.doc(
+                  "coreWebsiteRevisions/" +
+                    p.reviewId
+                )
+              );
+
+              if (
+                work.exists &&
+                (
+                  work.get("reviewId") !==
+                    p.reviewId ||
+
+                  work.get("job") !== id ||
+
+                  work.get("owner") !== uid ||
+
+                  work.get("mode") !== p.mode ||
+
+                  work.get("project") !==
+                    p.project ||
+
+                  work.get("sourceReceipt") !==
+                    receipt ||
+
+                  work.get("round") !==
+                    p.used + 1
+                )
+              ) {
+                throw new AccessDenied();
+              }
+
+              const status = work.get("status");
+
+              stage = !work.exists
+                ? "submitted"
+
+                : [
+                    "queued",
+                    "verifying",
+                    "verified",
+                    "planning",
+                    "planned",
+                    "generating",
+                    "generated",
+                    "assembled",
+                    "checking",
+                    "quality_passed",
+                    "blocked",
+                    "limit_reached"
+                  ].includes(status)
+
+                  ? status
+
+                  : "held";
+
+              /* Identify automatic repair */
+
+              if (
+                stage === "checking" &&
+                work.get("repairPending")
+              ) {
+                stage = "repairing";
+              }
+
+              /* ==============================
+                 VERIFY REVISED WEBSITE HOSTING
+                 ============================== */
+
+              if (stage === "quality_passed") {
+                const candidate = work.get(
+                  "candidateId"
+                );
+
+                const digest = work.get(
+                  "checkedDigest"
+                );
+
+                if (
+                  !candidate ||
+
+                  !digest ||
+
+                  digest !== work.get(
+                    "candidateDigest"
+                  )
+                ) {
+                  throw new AccessDenied();
+                }
+
+                const key = hash(
+                  JSON.stringify([
+                    "revision-v1",
+                    p.reviewId,
+                    candidate,
+                    digest
+                  ])
+                );
+
+                const slot = await tx.get(
+                  db.doc(
+                    "coreDemoDeployments/package-v1-" +
+                      key
+                  )
+                );
+
+                if (
+                  slot.get("status") ===
+                    "hosting_failed"
+                ) {
+                  stage = "held";
+                }
+              }
+            } else {
+              stage =
+                review.get("state") === "approved"
+                  ? "approved"
+                  : "held";
+            }
           }
 
-          /* Hosting session expired */
+          /* ==================================
+             RETURN CURRENT CUSTOMER STATUS
+             ================================== */
 
-          if (p.status === "expired") {
-            return reply(
-              "expired",
-              100
-            );
-          }
+          const state = p.ready
+            ? "ready"
 
-          /* Hosting is being prepared */
+            : p.status === "expired"
+              ? "expired"
+
+              : [
+                  "queued",
+                  "verifying",
+                  "verified",
+                  "starting",
+                  "hosting"
+                ].includes(p.status)
+
+                ? "preparing"
+
+                : "review";
 
           return reply(
-            [
-              "queued",
-              "verifying",
-              "verified",
-              "starting",
-              "hosting"
-            ].includes(p.status)
-              ? "preparing"
-              : "review",
-            100
+            state,
+
+            100,
+
+            200,
+
+            {
+              stage,
+
+              used: p.used,
+
+              limit: p.limit,
+
+              expires: p.ready
+                ? p.expires
+                : null
+            }
           );
         }
 
@@ -276,11 +455,15 @@ export async function GET(
 
         return reply(
           status === "failed" &&
+
           Number.isSafeInteger(
             job.get("retryAt")
           )
+
             ? "retrying"
+
             : "review",
+
           progress
         );
       }
