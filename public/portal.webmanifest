@@ -1,0 +1,22 @@
+{
+  "id": "/customer-portal",
+  "name": "StockAI-Pro Customer Portal",
+  "short_name": "StockAI-Pro",
+  "start_url": "/customer-portal",
+  "scope": "/customer-portal",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "icons": [
+    {
+      "src": "/portal-icon?size=192",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/portal-icon?size=512",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
