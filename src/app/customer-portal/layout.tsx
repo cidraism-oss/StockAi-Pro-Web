@@ -8,6 +8,8 @@ import WebsiteFeatures from "./WebsiteFeatures";
 
 import InstallDashboard from "./InstallDashboard";
 
+import MyWebsites from "./MyWebsites";
+
 import RevisionUpdates from "@/components/RevisionUpdates";
 
 import WebsitePreviews from "@/components/WebsitePreviews";
@@ -108,6 +110,10 @@ export default function CustomerLayout({
       {/* CUSTOMER DASHBOARD INSTALLATION */}
 
       <InstallDashboard />
+
+      {/* CUSTOMER LIVE WEBSITE ACCESS */}
+
+      <MyWebsites />
 
       {/* WEBSITE AND OPTIONAL FEATURE MANAGEMENT */}
 
