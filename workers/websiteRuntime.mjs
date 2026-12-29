@@ -35,17 +35,77 @@ import {
   startDemo
 } from "./demoHost.mjs";
 
-/* ==========================================
-   STOCKAI-PRO
-   PRIVATE WEBSITE RUNTIME EXECUTION WORKER
-   ========================================== */
-
-const valid = (value) =>
-  typeof value === "string" &&
-  /^[a-f0-9]{64}$/.test(value);
+const valid = x =>
+  typeof x === "string" &&
+  /^[a-f0-9]{64}$/.test(x);
 
 /* ==========================================
-   VALIDATE WEBSITE RUNTIME AUTHORISATION
+   PRODUCTION WEBSITE AUTHOR
+
+# Delivery 51 — Continuous Production Website Hosting
+
+This delivery addresses an important issue in the production hosting engine.
+
+The existing code contained two separate time limits.
+
+| Existing limitation | Previous behaviour |
+|---|---|
+| Production runtime | Stops after 30 minutes |
+| Hosting container | Stops after 35 minutes |
+
+The updated engine prepares a replacement container while the existing website continues serving visitors. Once the replacement is ready, new requests are transferred to it, allowing existing requests to finish.
+
+### Functionality included
+
+- Continuous production hosting.
+- Automatic container replacement.
+- Automatic retry if replacement startup fails.
+- Preservation of existing website authorisation checks.
+- Preservation of payment verification.
+- Preservation of hosting isolation and resource limits.
+- Recovery following hosting failures.
+- Existing 30-minute customer demonstrations remain unchanged.
+
+**Two existing files require replacement. No new files.**
+
+I have checked both replacements against their existing versions.
+
+---
+
+## File 1 of 2 — REPLACE EXISTING FILE
+
+`workers/websiteRuntime.mjs`
+
+```javascript
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual as equal } from "node:util";
+import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+
+import {
+  access,
+  hash
+} from "../src/lib/previewAccess.mjs";
+
+import {
+  verifySource
+} from "../src/lib/releaseSource.mjs";
+
+import {
+  loadService
+} from "./startWebsite.mjs";
+
+import {
+  startDemo
+} from "./demoHost.mjs";
+
+const valid = x =>
+  typeof x === "string" &&
+  /^[a-f0-9]{64}$/.test(x);
+
+/* ==========================================
+   PRODUCTION RUNTIME AUTHORISATION
    ========================================== */
 
 async function inspect(
@@ -57,42 +117,26 @@ async function inspect(
 ) {
   const id = row.id;
 
-  const plan =
-    row.get("plan");
+  const plan = row.get("plan");
 
   const t = plan?.target;
 
   const key = plan?.directory;
 
-  /* ========================================
-     VERIFY RUNTIME IDENTITY AND ISOLATION
-     ======================================== */
-
   if (
     !t ||
-
     !key ||
-
     t.reviewId !== id ||
-
     t.image !== image ||
-
     row.get("public") !== false ||
-
     !valid(t.digest) ||
-
-    !/^brief-[a-f0-9]{64}$/.test(
-      t.job
-    ) ||
-
+    !/^brief-[a-f0-9]{64}$/.test(t.job) ||
     !t.owner ||
 
     t.owner ===
       process.env.CORE_TEST_CUSTOMER_UID ||
 
-    !/^[a-z0-9.-]{1,240}$/.test(
-      t.host
-    ) ||
+    !/^[a-z0-9.-]{1,240}$/.test(t.host) ||
 
     t.sourcePath !==
       "coreWebsiteProductionSources/" + id ||
@@ -106,18 +150,12 @@ async function inspect(
     plan.containerName !==
       "stockai-web-" + id ||
 
-    !equal(
-      plan.isolation,
-      {
-        network: "none",
-
-        readOnly: true,
-
-        privileged: false,
-
-        user: "1000:1000"
-      }
-    ) ||
+    !equal(plan.isolation, {
+      network: "none",
+      readOnly: true,
+      privileged: false,
+      user: "1000:1000"
+    }) ||
 
     key.product !==
       hash("website-demo-v1:" + t.job) ||
@@ -128,14 +166,8 @@ async function inspect(
 
     key.release !== hash(key.pack)
   ) {
-    throw Error(
-      "Invalid runtime plan"
-    );
+    throw Error("Invalid runtime plan");
   }
-
-  /* ========================================
-     VALIDATE CUSTOMER ACCOUNT
-     ======================================== */
 
   await api.checkAccount(
     db,
@@ -165,14 +197,8 @@ async function inspect(
       ])
     )
   ) {
-    throw Error(
-      "Purchase unavailable"
-    );
+    throw Error("Purchase unavailable");
   }
-
-  /* ========================================
-     LOAD PRODUCTION WEBSITE RECORDS
-     ======================================== */
 
   const [
     route,
@@ -186,13 +212,9 @@ async function inspect(
     platform,
     flags
   ] = await tx.getAll(
-    db.doc(
-      plan.routePath
-    ),
+    db.doc(plan.routePath),
 
-    db.doc(
-      plan.deploymentPath
-    ),
+    db.doc(plan.deploymentPath),
 
     db.doc(
       "coreWebsiteDomains/" + id
@@ -202,9 +224,7 @@ async function inspect(
       "coreWebsiteHostnames/" + t.host
     ),
 
-    db.doc(
-      t.sourcePath
-    ),
+    db.doc(t.sourcePath),
 
     db.doc(
       "coreProductLinks/" + key.product
@@ -218,27 +238,16 @@ async function inspect(
       "coreWebsiteReviews/" + id
     ),
 
-    db.doc(
-      "settings/platform"
-    ),
+    db.doc("settings/platform"),
 
-    db.doc(
-      "settings/coreEngines"
-    )
+    db.doc("settings/coreEngines")
   );
 
-  const d =
-    deployment.data();
+  const d = deployment.data();
 
-  const s =
-    d?.spec;
+  const s = d?.spec;
 
-  const input =
-    source.data();
-
-  /* ========================================
-     VERIFY PLATFORM AND PAYMENT STATUS
-     ======================================== */
+  const input = source.data();
 
   if (
     !platform.exists ||
@@ -261,18 +270,13 @@ async function inspect(
 
     review.get("receipt") !== rights.receipt ||
 
-    route.get("state") !==
-      "awaiting_runtime" ||
+    route.get("state") !== "awaiting_runtime" ||
 
     route.get("public") !== false ||
 
-    route.get("runtimePath") !==
-      row.ref.path ||
+    route.get("runtimePath") !== row.ref.path ||
 
-    !equal(
-      route.get("target"),
-      t
-    ) ||
+    !equal(route.get("target"), t) ||
 
     d?.status !== "routing_queued" ||
 
@@ -307,17 +311,11 @@ async function inspect(
       "digest",
       "sourcePath",
       "image"
-    ].some(
-      (field) =>
-        s[field] !== t[field]
-    ) ||
+    ].some(k => s[k] !== t[k]) ||
 
-    [
-      domain,
-      claim
-    ].some(
-      (record) =>
-        record.get("state") !== "verified" ||
+    [domain, claim].some(
+      r =>
+        r.get("state") !== "verified" ||
 
         [
           "reviewId",
@@ -328,10 +326,7 @@ async function inspect(
           "verifiedAt",
           "method",
           "kind"
-        ].some(
-          (field) =>
-            record.get(field) !== t[field]
-        )
+        ].some(k => r.get(k) !== t[k])
     ) ||
 
     link.get("paused") !== false ||
@@ -341,18 +336,15 @@ async function inspect(
     link.get("version") !==
       key.expectedKeyVersion ||
 
-    link.get("permission") !==
-      "directory" ||
+    link.get("permission") !== "directory" ||
 
     !input ||
 
-    input.status !==
-      "converted_checks_passed" ||
+    input.status !== "converted_checks_passed" ||
 
     input.reason !== "passed" ||
 
-    input.format !==
-      "production-source-v1" ||
+    input.format !== "production-source-v1" ||
 
     input.deploymentAuthorised !== false ||
 
@@ -380,10 +372,7 @@ async function inspect(
       "sourceDigest",
       "fingerprint",
       "databaseSchemaId"
-    ].some(
-      (field) =>
-        input[field] !== s[field]
-    )
+    ].some(k => input[k] !== s[k])
   ) {
     throw Error(
       "Runtime authorisation changed"
@@ -392,16 +381,219 @@ async function inspect(
 
   return {
     plan,
-
     input,
-
-    source:
-      source.ref
+    source: source.ref
   };
 }
 
 /* ==========================================
-   EXECUTE INDIVIDUAL CUSTOMER WEBSITE
+   CONTINUOUS PRODUCTION WEBSITE HOST
+   ========================================== */
+
+export async function continuousHost(
+  image,
+  snapshot,
+  signal,
+  launch = startDemo
+) {
+  const stop = new AbortController();
+
+  const active = AbortSignal.any([
+    signal,
+    stop.signal
+  ]);
+
+  let current;
+
+  let timer;
+
+  let closed = false;
+
+  /* ========================================
+     START VERIFIED HOSTING CONTAINER
+     ======================================== */
+
+  async function start() {
+    const started = Date.now();
+
+    const host = await launch(
+      image,
+      snapshot,
+      active
+    );
+
+    if (
+      active.aborted ||
+      host.closed
+    ) {
+      host.close();
+
+      throw Error(
+        "Website startup cancelled"
+      );
+    }
+
+    return {
+      host,
+      started,
+      requests: 0
+    };
+  }
+
+  /* ========================================
+     CONTROLLED HOST SHUTDOWN
+     ======================================== */
+
+  function close() {
+    if (closed) {
+      return;
+    }
+
+    closed = true;
+
+    clearTimeout(timer);
+
+    signal.removeEventListener(
+      "abort",
+      close
+    );
+
+    stop.abort();
+
+    current?.host.close();
+  }
+
+  /* ========================================
+     SCHEDULE CONTAINER REPLACEMENT
+     ======================================== */
+
+  function schedule() {
+    const delay =
+      25 * 60000 +
+      Math.floor(
+        Math.random() * 120000
+      );
+
+    timer = setTimeout(
+      rotate,
+
+      Math.max(
+        1,
+
+        current.started +
+          delay -
+          Date.now()
+      )
+    );
+  }
+
+  /* ========================================
+     PREPARE REPLACEMENT WHILE CURRENT
+     WEBSITE CONTINUES SERVING VISITORS
+     ======================================== */
+
+  async function rotate() {
+    if (active.aborted) {
+      return;
+    }
+
+    let replacement;
+
+    try {
+      replacement = await start();
+    } catch {
+      if (!active.aborted) {
+        console.error(
+          "Website replacement startup failed"
+        );
+
+        timer = setTimeout(
+          rotate,
+          30000
+        );
+      }
+
+      return;
+    }
+
+    if (active.aborted) {
+      replacement.host.close();
+
+      return;
+    }
+
+    const old = current;
+
+    current = replacement;
+
+    schedule();
+
+    if (!old.requests) {
+      old.host.close();
+    }
+  }
+
+  /* ========================================
+     ACTIVATE CONTINUOUS WEBSITE HOST
+     ======================================== */
+
+  try {
+    current = await start();
+
+    signal.throwIfAborted();
+
+    signal.addEventListener(
+      "abort",
+      close,
+      {
+        once: true
+      }
+    );
+
+    schedule();
+
+    return {
+      close,
+
+      get closed() {
+        return (
+          closed ||
+          current.host.closed
+        );
+      },
+
+      async page(path) {
+        active.throwIfAborted();
+
+        const slot = current;
+
+        slot.requests++;
+
+        try {
+          return await slot.host.page(
+            path
+          );
+        } finally {
+          slot.requests--;
+
+          if (
+            slot !== current &&
+            !slot.requests
+          ) {
+            slot.host.close();
+          }
+        }
+      }
+    };
+  } catch (error) {
+    close();
+
+    throw error;
+  }
+}
+
+/* ==========================================
+   PRIVATE PRODUCTION RUNTIME
    ========================================== */
 
 export async function runPrivate(
@@ -410,7 +602,7 @@ export async function runPrivate(
   image,
   signal,
   api,
-  launch = startDemo
+  launch = continuousHost
 ) {
   if (
     !valid(id) ||
@@ -428,15 +620,14 @@ export async function runPrivate(
   const token = randomUUID();
 
   /* ========================================
-     ACQUIRE EXCLUSIVE RUNTIME LEASE
+     CLAIM WEBSITE HOSTING SESSION
      ======================================== */
 
   const claim = await db.runTransaction(
-    async (tx) => {
+    async tx => {
       const row = await tx.get(ref);
 
-      const state =
-        row.get("state");
+      const state = row.get("state");
 
       if (
         ![
@@ -447,11 +638,7 @@ export async function runPrivate(
 
         (
           state !== "queued" &&
-
-          !(
-            row.get("leaseUntil") <=
-            Date.now()
-          )
+          !(row.get("leaseUntil") <= Date.now())
         )
       ) {
         return null;
@@ -465,30 +652,20 @@ export async function runPrivate(
         api
       );
 
-      const attempts =
-        row.get("attempts");
-
-      /* ====================================
-         LIMIT REPEATED EXECUTION FAILURES
-         ==================================== */
+      const attempts = row.get("attempts");
 
       if (
         !Number.isSafeInteger(attempts) ||
-
         attempts < 0 ||
-
         attempts >= 3
       ) {
-        tx.update(
-          ref,
-          {
-            state: "held",
+        tx.update(ref, {
+          state: "held",
 
-            leaseUntil: 0,
+          leaseUntil: 0,
 
-            token: null
-          }
-        );
+          token: null
+        });
 
         return null;
       }
@@ -496,28 +673,22 @@ export async function runPrivate(
       const until =
         Date.now() + 240000;
 
-      tx.update(
-        ref,
-        {
-          state: "starting",
+      tx.update(ref, {
+        state: "starting",
 
-          token,
+        token,
 
-          leaseUntil:
-            until,
+        leaseUntil: until,
 
-          attempts:
-            attempts + 1
-        }
-      );
+        attempts: attempts + 1
+      });
 
       return {
         ...auth,
 
         until,
 
-        attempt:
-          attempts + 1
+        attempt: attempts + 1
       };
     }
   );
@@ -530,19 +701,17 @@ export async function runPrivate(
 
   let timer;
 
-  let clean = false;
+  let healthySince;
 
-  const stop =
-    new AbortController();
+  const stop = new AbortController();
 
   const active = AbortSignal.any([
     signal,
-
     stop.signal
   ]);
 
   /* ========================================
-     AUTOMATIC LEASE EXPIRY PROTECTION
+     HOSTING LEASE PROTECTION
      ======================================== */
 
   function arm(until) {
@@ -553,6 +722,7 @@ export async function runPrivate(
 
       Math.max(
         1,
+
         until - Date.now() - 5000
       )
     );
@@ -561,20 +731,19 @@ export async function runPrivate(
   arm(claim.until);
 
   try {
+    /* ======================================
+       LOAD APPROVED WEBSITE SOURCE
+       ====================================== */
+
     const {
       input,
       source
     } = claim;
 
-    /* ======================================
-       RETRIEVE VERIFIED WEBSITE SOURCE
-       ====================================== */
-
     const chunks = await db.getAll(
       ...Array.from(
         {
-          length:
-            input.count
+          length: input.count
         },
 
         (_, i) =>
@@ -585,13 +754,8 @@ export async function runPrivate(
     );
 
     const parts = chunks.map(
-      (chunk) =>
-        chunk.get("data")
+      c => c.get("data")
     );
-
-    /* ======================================
-       VERIFY COMPLETE SOURCE PACKAGE
-       ====================================== */
 
     const entries = verifySource(
       input,
@@ -599,17 +763,11 @@ export async function runPrivate(
       true
     );
 
-    const bytes =
-      Buffer.concat(parts);
+    const bytes = Buffer.concat(parts);
 
-    const files =
-      new Map();
+    const files = new Map();
 
     let offset = 0;
-
-    /* ======================================
-       RECONSTRUCT WEBSITE FILES
-       ====================================== */
 
     for (
       const {
@@ -633,31 +791,16 @@ export async function runPrivate(
     active.throwIfAborted();
 
     /* ======================================
-       ESTABLISH CONTROLLED RUNTIME LIFETIME
-
-       Recycle before the existing isolated
-       container reaches its maximum lifetime.
-       ====================================== */
-
-    const end =
-      Date.now() + 30 * 60000;
-
-    /* ======================================
-       START ISOLATED CUSTOMER WEBSITE
-
-       Private credentials are deliberately
-       excluded from the website source.
+       START CONTINUOUS PRODUCTION HOST
        ====================================== */
 
     host = await launch(
       image,
 
       {
-        base:
-          input.base,
+        base: input.base,
 
-        digest:
-          input.digest,
+        digest: input.digest,
 
         files
       },
@@ -666,17 +809,13 @@ export async function runPrivate(
     );
 
     /* ======================================
-       CONTINUOUS WEBSITE HEALTH MONITORING
+       CONTINUOUS HEALTH MONITORING
        ====================================== */
 
-    while (
-      Date.now() < end
-    ) {
+    while (!signal.aborted) {
       active.throwIfAborted();
 
-      const page = await host.page(
-        "/"
-      );
+      const page = await host.page("/");
 
       if (
         host.closed ||
@@ -692,12 +831,8 @@ export async function runPrivate(
         );
       }
 
-      /* ====================================
-         RENEW AUTHORISED RUNTIME LEASE
-         ==================================== */
-
       const until = await db.runTransaction(
-        async (tx) => {
+        async tx => {
           const row = await tx.get(ref);
 
           if (
@@ -718,14 +853,8 @@ export async function runPrivate(
               claim.plan
             )
           ) {
-            throw Error(
-              "Lease lost"
-            );
+            throw Error("Lease lost");
           }
-
-          /* =================================
-             RECHECK CUSTOMER AUTHORISATION
-             ================================= */
 
           const current = await inspect(
             db,
@@ -750,29 +879,31 @@ export async function runPrivate(
 
           const now = Date.now();
 
-          tx.update(
-            ref,
-            {
-              state:
-                "private_running",
+          const stable =
+            healthySince !== undefined &&
 
-              heartbeat:
-                now,
+            now - healthySince >= 1800000;
 
-              leaseUntil:
-                now + 90000
-            }
-          );
+          tx.update(ref, {
+            state: "private_running",
+
+            heartbeat: now,
+
+            leaseUntil: now + 90000,
+
+            attempts:
+              stable
+                ? 0
+                : claim.attempt
+          });
 
           return now + 90000;
         }
       );
 
-      arm(until);
+      healthySince ??= Date.now();
 
-      /* ====================================
-         WAIT BEFORE NEXT HEALTH CHECK
-         ==================================== */
+      arm(until);
 
       await sleep(
         30000,
@@ -780,16 +911,13 @@ export async function runPrivate(
         undefined,
 
         {
-          signal:
-            active
+          signal: active
         }
       );
     }
-
-    clean = true;
   } finally {
     /* ======================================
-       SHUT DOWN CURRENT WEBSITE CONTAINER
+       RELEASE HOSTING SESSION
        ====================================== */
 
     clearTimeout(timer);
@@ -798,12 +926,8 @@ export async function runPrivate(
 
     host?.close();
 
-    /* ======================================
-       RELEASE EXCLUSIVE RUNTIME LEASE
-       ====================================== */
-
     await db.runTransaction(
-      async (tx) => {
+      async tx => {
         const row = await tx.get(ref);
 
         if (
@@ -819,31 +943,33 @@ export async function runPrivate(
           return;
         }
 
+        const stable =
+          healthySince !== undefined &&
+
+          Date.now() - healthySince >=
+            1800000;
+
         const attempts =
-          clean || signal.aborted
+          signal.aborted
             ? 0
-            : claim.attempt;
+            : stable
+              ? 1
+              : claim.attempt;
 
-        tx.update(
-          ref,
-          {
-            state:
-              attempts >= 3
-                ? "held"
-                : "queued",
+        tx.update(ref, {
+          state:
+            attempts >= 3
+              ? "held"
+              : "queued",
 
-            attempts,
+          attempts,
 
-            token:
-              null,
+          token: null,
 
-            leaseUntil:
-              0,
+          leaseUntil: 0,
 
-            stoppedAt:
-              Date.now()
-          }
-        );
+          stoppedAt: Date.now()
+        });
       }
     );
   }
@@ -852,7 +978,7 @@ export async function runPrivate(
 }
 
 /* ==========================================
-   DIRECT WEBSITE RUNTIME WORKER STARTUP
+   DIRECT PRODUCTION RUNTIME EXECUTION
    ========================================== */
 
 if (
@@ -874,23 +1000,17 @@ if (
 
   process.once(
     "SIGINT",
-
     () => stop.abort()
   );
 
   process.once(
     "SIGTERM",
-
     () => stop.abort()
   );
 
   let db;
 
   try {
-    /* ======================================
-       VERIFY HOSTING ENVIRONMENT
-       ====================================== */
-
     if (
       !valid(image) ||
 
@@ -912,28 +1032,20 @@ if (
         args,
 
         {
-          encoding:
-            "utf8",
+          encoding: "utf8",
 
-          timeout:
-            15000,
+          timeout: 15000,
 
           env: {
-            PATH:
-              "/usr/bin:/bin",
+            PATH: "/usr/bin:/bin",
 
-            HOME:
-              process.env.HOME,
+            HOME: process.env.HOME,
 
             XDG_RUNTIME_DIR:
               process.env.XDG_RUNTIME_DIR
           }
         }
       ).trim();
-
-    /* ======================================
-       VERIFY ROOTLESS CONTAINER EXECUTION
-       ====================================== */
 
     if (
       inspectHost(
@@ -953,14 +1065,8 @@ if (
         ""
       ) !== image
     ) {
-      throw Error(
-        "Unverified host"
-      );
+      throw Error("Unverified host");
     }
-
-    /* ======================================
-       LOAD STOCKAI ENGINE SERVICES
-       ====================================== */
 
     const {
       preflight
@@ -976,20 +1082,12 @@ if (
       "../src/lib/store.ts"
     );
 
-    /* ======================================
-       VERIFY EXECUTION INFRASTRUCTURE
-       ====================================== */
-
     await preflight(
       image,
       stop.signal
     );
 
     db = database();
-
-    /* ======================================
-       CONTROLLED PRIVATE RUNTIME RECYCLING
-       ====================================== */
 
     while (
       !stop.signal.aborted &&
@@ -1008,8 +1106,7 @@ if (
         undefined,
 
         {
-          signal:
-            stop.signal
+          signal: stop.signal
         }
       );
     }
