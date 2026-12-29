@@ -1,6 +1,10 @@
 import "server-only";
 
 import {
+  convertWebsiteSource
+} from "./convertWebsiteSource";
+
+import {
   isDeepStrictEqual
 } from "node:util";
 
@@ -28,7 +32,7 @@ import {
 
 /* ==========================================
    STOCKAI-PRO
-   WEBSITE PRODUCTION CONVERSION PREPARATION
+   WEBSITE PRODUCTION CONVERSION EXECUTION
    ========================================== */
 
 export async function stageWebsiteConversion(
@@ -230,7 +234,7 @@ export async function stageWebsiteConversion(
         ];
 
         /* ====================================
-           VERIFY SOURCE, REVIEW AND
+           VERIFY ORIGINAL SOURCE, REVIEW AND
            PRODUCTION ARCHITECTURE
            ==================================== */
 
@@ -321,9 +325,6 @@ export async function stageWebsiteConversion(
 
         /* ====================================
            RETRIEVE ORIGINAL APPROVED SOURCE
-
-           The customer-approved website source
-           remains the foundation of production.
            ==================================== */
 
         const chunks = await tx.getAll(
@@ -341,10 +342,6 @@ export async function stageWebsiteConversion(
 
         /* ====================================
            RECONSTRUCT PRODUCTION REQUIREMENTS
-
-           The existing production planner
-           independently verifies the approved
-           source files and their checksums.
            ==================================== */
 
         const expected = productionPlan(
@@ -386,12 +383,12 @@ export async function stageWebsiteConversion(
         }
 
         /* ====================================
-           PREVENT PREMATURE CONVERSION
+           PREVENT INCOMPLETE CONVERSION
 
-           Unresolved demonstration code,
-           financial implementations, external
-           integrations and missing settings
-           must be addressed before conversion.
+           Unresolved preview features,
+           financial modules, external services
+           or missing configuration must be
+           addressed before conversion.
            ==================================== */
 
         if (
@@ -446,10 +443,8 @@ export async function stageWebsiteConversion(
         /* ====================================
            REVALIDATE PRODUCTION DATABASE
 
-           Existing registration only.
-
-           No demonstration data is imported.
-           Live customer access remains closed.
+           No demonstration records are
+           imported into production.
            ==================================== */
 
         const schemaId =
@@ -481,10 +476,6 @@ export async function stageWebsiteConversion(
 
         /* ====================================
            CREATE VERIFIED CONVERSION INPUT
-
-           Retain the exact approved source,
-           database, architecture, modules,
-           quality result and release identity.
            ==================================== */
 
         const input = {
@@ -536,49 +527,240 @@ export async function stageWebsiteConversion(
         };
 
         /* ====================================
-           PREVENT DUPLICATE CONVERSION
+           IDENTIFY SEPARATE PRODUCTION SOURCE
+           ==================================== */
 
-           Existing candidates are preserved.
+        const output = db.doc(
+          "coreWebsiteProductionSources/" +
+          id
+        );
 
-           A changed approved source or
-           conflicting registration cannot
-           overwrite the existing candidate.
+        const saved = await tx.get(output);
+
+        /* ====================================
+           PROTECT EXISTING CONVERSION RECORDS
            ==================================== */
 
         if (prior.exists) {
-          return isDeepStrictEqual(
-            prior.get("input"),
-            input
-          )
-            ? "existing"
-            : "blocked";
+          if (
+            !isDeepStrictEqual(
+              prior.get("input"),
+              input
+            ) ||
+
+            prior.get(
+              "deploymentAuthorised"
+            ) !== false
+          ) {
+            return "blocked";
+          }
+
+          /* PRESERVE SUCCESSFULLY CONVERTED FILES */
+
+          if (
+            prior.get("status") ===
+              "converted"
+          ) {
+            return (
+              saved.exists &&
+
+              saved.get("reviewId") === id &&
+
+              saved.get("sourceDigest") ===
+                digest &&
+
+              saved.get("fingerprint") ===
+                fingerprint &&
+
+              saved.get("digest") ===
+                prior.get("outputDigest")
+            )
+              ? "existing"
+              : "blocked";
+          }
+
+          /* ALLOW EXISTING PENDING CANDIDATES */
+
+          if (
+            prior.get("status") !==
+              "awaiting_conversion"
+          ) {
+            return "blocked";
+          }
+        }
+
+        /* PREVENT OVERWRITING EXISTING SOURCE */
+
+        if (saved.exists) {
+          return "blocked";
+        }
+
+        const now = Date.now();
+
+        const record = {
+          input,
+
+          createdAt:
+            prior.get("createdAt") ?? now,
+
+          deploymentAuthorised:
+            false
+        };
+
+        /* ====================================
+           EXECUTE WEBSITE SOURCE CONVERSION
+           ==================================== */
+
+        let converted;
+
+        try {
+          converted = convertWebsiteSource(
+            s,
+
+            chunks.map(
+              (c) => c.get("data")
+            ),
+
+            a.design.screens,
+
+            row.get(
+              "workflow.receipts.packageDemo"
+            )
+          );
+        } catch {
+          /* ==================================
+             RECORD CONVERSION FAILURE
+
+             Preserve the original approved
+             website for controlled review.
+             ================================== */
+
+          tx.set(
+            candidate,
+            {
+              ...record,
+
+              status:
+                "conversion_failed",
+
+              failedAt:
+                now,
+
+              reason:
+                "source_requires_review"
+            },
+            {
+              merge: true
+            }
+          );
+
+          return "blocked";
         }
 
         /* ====================================
-           REGISTER WEBSITE CONVERSION CANDIDATE
-
-           Publication remains disabled until
-           the remaining production requirements
-           have been completed.
+           RETRIEVE VERIFIED PRODUCTION PACKAGE
            ==================================== */
 
-        tx.create(
-          candidate,
-          {
-            input,
+        const {
+          manifest,
+          parts
+        } = converted;
 
-            status:
-              "awaiting_conversion",
+        /* ====================================
+           STORE SEPARATE PRODUCTION FILES
 
-            createdAt:
-              Date.now(),
+           The original customer-approved
+           source remains unchanged.
+           ==================================== */
 
-            deploymentAuthorised:
-              false
+        parts.forEach(
+          (data, i) => {
+            tx.create(
+              output
+                .collection("chunks")
+                .doc(String(i)),
+
+              {
+                data
+              }
+            );
           }
         );
 
-        return "staged";
+        /* ====================================
+           REGISTER PRODUCTION SOURCE MANIFEST
+
+           Additional production tests must
+           pass before publication.
+           ==================================== */
+
+        tx.create(
+          output,
+          {
+            ...manifest,
+
+            reviewId: id,
+
+            owner,
+
+            project,
+
+            job,
+
+            mode: "live",
+
+            receipt,
+
+            sourceDigest:
+              digest,
+
+            fingerprint,
+
+            databaseSchemaId:
+              schemaId,
+
+            status:
+              "awaiting_converted_checks",
+
+            deploymentAuthorised:
+              false,
+
+            createdAt:
+              now
+          }
+        );
+
+        /* ====================================
+           RECORD SUCCESSFUL SOURCE CONVERSION
+           ==================================== */
+
+        tx.set(
+          candidate,
+          {
+            ...record,
+
+            status:
+              "converted",
+
+            convertedAt:
+              now,
+
+            outputDigest:
+              manifest.digest,
+
+            outputPath:
+              output.path
+          },
+          {
+            merge: true
+          }
+        );
+
+        /* PRESERVE EXISTING SCHEDULER RESPONSES */
+
+        return prior.exists
+          ? "existing"
+          : "staged";
       }
     );
   } catch (error) {
