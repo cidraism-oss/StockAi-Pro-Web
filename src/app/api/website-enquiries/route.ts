@@ -481,9 +481,53 @@ export async function POST(req: Request) {
           version: 1
         });
 
+        /* ==================================
+           AUTOMATED EMAIL NOTIFICATION QUEUE
+           ================================== */
+
+        const windowId = Math.floor(
+          now / 600000
+        );
+
+        const notify =
+          process.env.WEBSITE_ENQUIRY_MAIL_ENABLED ===
+          "true";
+
+        const queued =
+          usage.get("mailWindow") ?? -1;
+
+        if (notify && queued < windowId) {
+          const key = hash(
+            JSON.stringify([
+              t.job,
+              windowId
+            ])
+          );
+
+          tx.create(
+            db.doc(
+              "coreWebsiteEnquiryMail/" + key
+            ),
+            {
+              job: t.job,
+              reference,
+              created: now,
+              due: (windowId + 1) * 600000,
+              state: "queued",
+              attempts: 0,
+              checks: 0
+            }
+          );
+        }
+
+        /* UPDATE RATE AND NOTIFICATION WINDOW */
+
         tx.set(rate, {
           minute,
-          count: count + 1
+          count: count + 1,
+          mailWindow: notify
+            ? Math.max(queued, windowId)
+            : queued
         });
 
         return { reference };
