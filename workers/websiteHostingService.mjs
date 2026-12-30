@@ -1,4 +1,6 @@
-import { execFileSync } from "node:child_process";
+import {
+  execFileSync
+} from "node:child_process";
 
 import {
   setTimeout as sleep
@@ -41,36 +43,79 @@ const endpoint =
   "https://www.stockai-pro.co.za/api/connected/directory";
 
 /* ==========================================
+   LIVE ENQUIRY CONNECTION
+   ========================================== */
+
+function contactLink(page, id) {
+  if (
+    !valid(id) ||
+    page.status !== 200 ||
+    page.type !== "text/html" ||
+    !Buffer.isBuffer(page.body)
+  ) {
+    return page;
+  }
+
+  const html = page.body.toString("utf8");
+
+  if (
+    !Buffer.from(html).equals(page.body) ||
+    !/<\/head>/i.test(html)
+  ) {
+    return page;
+  }
+
+  const script = `<script>
+document.addEventListener("click", function(event) {
+  if (!(event.target instanceof Element) ||
+      !event.target.closest('aside[aria-label="CORE"] button[aria-expanded]')) return;
+  requestAnimationFrame(function() {
+    const panel = document.querySelector('aside[aria-label="CORE"] > section');
+    if (!panel || panel.querySelector("[data-stockai-enquiry]")) return;
+    const a = document.createElement("a");
+    a.dataset.stockaiEnquiry = "1";
+    a.href = "https://www.stockai-pro.co.za/enquiry/${id}";
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.textContent = "Contact this business";
+    a.style.cssText = "display:block;color:#67e8f9;text-decoration:underline;padding:8px";
+    panel.appendChild(a);
+  });
+}, true);
+</script>`;
+
+  const body = Buffer.from(
+    html.replace(
+      /<\/head>/i,
+      tag => script + tag
+    )
+  );
+
+  return body.length <= 4194304
+    ? { ...page, body }
+    : page;
+}
+
+/* ==========================================
    CONNECTED DIRECTORY VERIFICATION
    ========================================== */
 
-async function verifyDirectory(
-  config,
-  signal
-) {
-  const response = await fetch(
-    endpoint,
-
-    {
-      headers: {
-        Authorization:
-          "Bearer " +
-          config.id +
-          "." +
-          config.secret
-      },
-
-      cache: "no-store",
-
-      redirect: "error",
-
-      signal: AbortSignal.any([
-        signal,
-
-        AbortSignal.timeout(5000)
-      ])
-    }
-  );
+async function verifyDirectory(config, signal) {
+  const response = await fetch(endpoint, {
+    headers: {
+      Authorization:
+        "Bearer " +
+        config.id +
+        "." +
+        config.secret
+    },
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.any([
+      signal,
+      AbortSignal.timeout(5000)
+    ])
+  });
 
   if (
     response.status !== 200 ||
@@ -87,9 +132,7 @@ async function verifyDirectory(
 
   const parts = [];
 
-  for await (
-    const part of response.body
-  ) {
+  for await (const part of response.body) {
     size += part.length;
 
     if (size > 262144) {
@@ -106,10 +149,7 @@ async function verifyDirectory(
   );
 
   const pages = config.pages.map(
-    ({
-      title,
-      path
-    }) => ({
+    ({ title, path }) => ({
       title,
       path
     })
@@ -117,11 +157,8 @@ async function verifyDirectory(
 
   if (
     data.protocol !== 1 ||
-
     data.product !== config.id ||
-
     data.release !== config.release ||
-
     !equal(data.pages, pages)
   ) {
     throw Error(
@@ -131,7 +168,7 @@ async function verifyDirectory(
 }
 
 /* ==========================================
-   CONNECTED PRODUCTION WEBSITE HOSTING
+   CONNECTED WEBSITE HOSTING
    ========================================== */
 
 export async function hostConnected(
@@ -142,10 +179,7 @@ export async function hostConnected(
   api,
   attach = () => {}
 ) {
-  if (
-    !valid(id) ||
-    !valid(image)
-  ) {
+  if (!valid(id) || !valid(image)) {
     throw Error(
       "Invalid hosting identity"
     );
@@ -155,21 +189,14 @@ export async function hostConnected(
     "coreWebsiteRuntimes/" + id
   );
 
-  /* ========================================
-     HOSTING SESSION ELIGIBILITY
-     ======================================== */
-
   const ready = await db.runTransaction(
     async tx => {
       const row = await tx.get(ref);
 
       if (
         !row.exists ||
-
         row.get("public") !== false ||
-
-        row.get("plan.target.image") !==
-          image
+        row.get("plan.target.image") !== image
       ) {
         return false;
       }
@@ -181,26 +208,20 @@ export async function hostConnected(
       }
 
       if (
-        ![
-          "starting",
-          "private_running"
-        ].includes(state) ||
-
+        !["starting", "private_running"].includes(
+          state
+        ) ||
         !Number.isSafeInteger(
           row.get("leaseUntil")
         ) ||
-
-        row.get("leaseUntil") >
-          Date.now()
+        row.get("leaseUntil") > Date.now()
       ) {
         return false;
       }
 
       tx.update(ref, {
         state: "queued",
-
         leaseUntil: 0,
-
         token: null
       });
 
@@ -208,21 +229,14 @@ export async function hostConnected(
     }
   );
 
-  if (!ready) {
-    return false;
-  }
+  if (!ready) return false;
 
   signal.throwIfAborted();
 
-  /* ========================================
-     WEBSITE DIRECTORY AND AI CONNECTION
-     ======================================== */
-
-  const config =
-    await provisionDirectory(
-      db,
-      id
-    );
+  const config = await provisionDirectory(
+    db,
+    id
+  );
 
   const ask = connector(config);
 
@@ -230,9 +244,7 @@ export async function hostConnected(
     "coreProductLinks/" + config.id
   );
 
-  const keyHash = hash(
-    config.secret
-  );
+  const keyHash = hash(config.secret);
 
   let detach;
 
@@ -243,16 +255,11 @@ export async function hostConnected(
       image,
       signal,
       api,
-
-      async (
-        pinned,
-        snapshot,
-        active
-      ) => {
+      async (pinned, snapshot, active) => {
         let token;
 
         /* ==================================
-           CONTINUOUS HOST AUTHORISATION
+           RUNTIME AUTHORISATION
            ================================== */
 
         async function guard() {
@@ -266,50 +273,32 @@ export async function hostConnected(
             link
           );
 
-          const current =
-            row.get("token");
+          const current = row.get("token");
 
           if (
             !current ||
-
-            (
-              token &&
-              token !== current
-            ) ||
-
+            (token && token !== current) ||
             (
               !token &&
               row.get("state") !== "starting"
             ) ||
-
             ![
               "starting",
               "private_running"
-            ].includes(
-              row.get("state")
-            ) ||
-
+            ].includes(row.get("state")) ||
             !(
-              row.get("leaseUntil") >
-              Date.now()
+              row.get("leaseUntil") > Date.now()
             ) ||
-
             row.get("public") !== false ||
-
             row.get("plan.target.digest") !==
               snapshot.digest ||
-
             row.get("plan.directory.product") !==
               config.id ||
-
             row.get("plan.directory.release") !==
               config.release ||
-
             row.get("credential.version") !==
               product.get("version") ||
-
             product.get("paused") !== false ||
-
             product.get("keyHash") !== keyHash
           ) {
             throw Error(
@@ -322,6 +311,10 @@ export async function hostConnected(
           active.throwIfAborted();
         }
 
+        /* ==================================
+           VERIFY AND START HOST
+           ================================== */
+
         await guard();
 
         await verifyDirectory(
@@ -329,35 +322,32 @@ export async function hostConnected(
           active
         );
 
-        /* ==================================
-           CONTINUOUS WEBSITE CONTAINER
-           ================================== */
-
         const host = await continuousHost(
           pinned,
           snapshot,
           active
         );
 
-        let next =
-          Date.now() + 60000;
+        let next = Date.now() + 60000;
 
         try {
           await guard();
 
           /* ================================
-             ATTACH WEBSITE TO GATEWAY
+             ATTACH WEBSITE AND ASSISTANT
              ================================ */
 
           detach = await attach({
             id,
-
             signal: active,
 
             page: async path => {
               await guard();
 
-              return host.page(path);
+              return contactLink(
+                await host.page(path),
+                id
+              );
             },
 
             assistant: async message => {
@@ -366,6 +356,10 @@ export async function hostConnected(
               return ask(message);
             }
           });
+
+          /* ================================
+             CONTINUOUS HOST MONITORING
+             ================================ */
 
           return {
             get closed() {
@@ -383,8 +377,7 @@ export async function hostConnected(
                   active
                 );
 
-                next =
-                  Date.now() + 60000;
+                next = Date.now() + 60000;
               }
 
               return host.page(path);
@@ -398,34 +391,24 @@ export async function hostConnected(
       }
     );
   } finally {
-    if (
-      typeof detach === "function"
-    ) {
+    if (typeof detach === "function") {
       await detach();
     }
   }
 }
 
 /* ==========================================
-   DIRECT CONNECTED HOSTING EXECUTION
+   STANDALONE WEBSITE HOSTING WORKER
    ========================================== */
 
 if (
   process.argv[1] &&
-
-  pathToFileURL(
-    process.argv[1]
-  ).href === import.meta.url
+  pathToFileURL(process.argv[1]).href ===
+    import.meta.url
 ) {
-  const [
-    ,
-    ,
-    image,
-    id
-  ] = process.argv;
+  const [, , image, id] = process.argv;
 
-  const stop =
-    new AbortController();
+  const stop = new AbortController();
 
   process.once(
     "SIGINT",
@@ -442,11 +425,8 @@ if (
   try {
     if (
       !valid(image) ||
-
       !valid(id) ||
-
       process.platform !== "linux" ||
-
       !process.getuid?.()
     ) {
       throw Error(
@@ -454,31 +434,23 @@ if (
       );
     }
 
-    /* ======================================
-       VERIFY PODMAN HOST
-       ====================================== */
-
     const inspect = (...args) =>
       execFileSync(
         "/usr/bin/podman",
-
         args,
-
         {
           encoding: "utf8",
-
           timeout: 15000,
-
           env: {
             PATH: "/usr/bin:/bin",
-
             HOME: process.env.HOME,
-
             XDG_RUNTIME_DIR:
               process.env.XDG_RUNTIME_DIR
           }
         }
       ).trim();
+
+    /* VERIFY ROOTLESS HOSTING */
 
     if (
       inspect(
@@ -486,38 +458,26 @@ if (
         "--format",
         "{{.Host.Security.Rootless}}"
       ) !== "true" ||
-
       inspect(
         "image",
         "inspect",
         "--format",
         "{{.Id}}",
         image
-      ).replace(
-        /^sha256:/,
-        ""
-      ) !== image
+      ).replace(/^sha256:/, "") !== image
     ) {
       throw Error(
         "Unverified host"
       );
     }
 
-    /* ======================================
-       LOAD WEBSITE SERVICES
-       ====================================== */
-
-    const {
-      preflight
-    } = await loadService();
+    const { preflight } = await loadService();
 
     const api = await import(
       "../src/lib/productionAccess.ts"
     );
 
-    const {
-      database
-    } = await import(
+    const { database } = await import(
       "../src/lib/store.ts"
     );
 
@@ -528,13 +488,8 @@ if (
 
     db = database();
 
-    /* ======================================
-       CONTINUOUS HOSTING PROCESS
-       ====================================== */
-
     while (
       !stop.signal.aborted &&
-
       await hostConnected(
         db,
         id,
@@ -545,9 +500,7 @@ if (
     ) {
       await sleep(
         1000,
-
         undefined,
-
         {
           signal: stop.signal
         }
