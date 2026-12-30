@@ -1,6 +1,10 @@
 import "server-only";
 
 import {
+  storeTemplate
+} from "./websiteStorefront";
+
+import {
   createHash
 } from "node:crypto";
 
@@ -14,9 +18,20 @@ import {
   demoSource
 } from "./demoAssistant";
 
+/* ==========================================
+   STOCKAI-PRO
+   REUSABLE DEVELOPMENT COMPONENT LIBRARY
+   ========================================== */
+
+/* ==========================================
+   GENERATE VERSIONED COMPONENT
+   ========================================== */
+
 function component(
   path: string,
+
   purpose: string,
+
   content: object
 ) {
   const source =
@@ -26,16 +41,15 @@ function component(
       2
     ) + "\n";
 
-  const id =
-    createHash("sha256")
-      .update(
-        JSON.stringify([
-          path,
-          purpose,
-          source
-        ])
-      )
-      .digest("hex");
+  const id = createHash("sha256")
+    .update(
+      JSON.stringify([
+        path,
+        purpose,
+        source
+      ])
+    )
+    .digest("hex");
 
   return Object.freeze({
     id,
@@ -44,6 +58,10 @@ function component(
     source
   });
 }
+
+/* ==========================================
+   APPROVED WEBSITE CONFIGURATION LIBRARY
+   ========================================== */
 
 export const library = Object.freeze([
   component(
@@ -153,6 +171,10 @@ export const library = Object.freeze([
   )
 ]);
 
+/* ==========================================
+   VERIFY APPROVED COMPONENT VERSIONS
+   ========================================== */
+
 export async function templatesReady(
   db: Firestore,
 
@@ -183,6 +205,10 @@ export async function templatesReady(
   );
 }
 
+/* ==========================================
+   COMPONENT GENERATION INPUT
+   ========================================== */
+
 type Input = {
   pages?: unknown;
 
@@ -203,6 +229,10 @@ type Input = {
   }[];
 };
 
+/* ==========================================
+   REUSE EXISTING DEVELOPMENT COMPONENTS
+   ========================================== */
+
 export async function reuse(
   db: Firestore,
 
@@ -211,13 +241,16 @@ export async function reuse(
   const data =
     input as Input | null;
 
-  const file =
-    data?.file;
+  const file = data?.file;
 
   const item = library.find(
     template =>
       template.path === file?.path
   );
+
+  /* ========================================
+     VALIDATE GENERATION REQUEST
+     ======================================== */
 
   if (
     !file ||
@@ -247,6 +280,13 @@ export async function reuse(
     return null;
   }
 
+  /* ========================================
+     GENERATE LOCAL COMPONENT RESPONSE
+
+     Local component reuse consumes no
+     external AI input or output tokens.
+     ======================================== */
+
   const local = (
     source: string
   ) => ({
@@ -261,11 +301,21 @@ export async function reuse(
     }
   });
 
-  // Reuse approved financial components,
-  // assistant modules and voice features.
+  /* ========================================
+     REUSABLE WEBSITE FUNCTIONALITY
+
+     Includes:
+     - Product catalogue preview
+     - Shopping preview API
+     - Financial components
+     - CORE assistant
+     - Voice interaction
+     ======================================== */
 
   if (!item) {
     const source =
+      storeTemplate(file.path) ??
+
       demoSource(
         file.path,
 
@@ -277,11 +327,11 @@ export async function reuse(
       : local(source);
   }
 
-  const deps =
-    data.dependencies;
+  /* ========================================
+     VERIFY CONFIGURATION DEPENDENCIES
+     ======================================== */
 
-  // Standard configuration files must
-  // follow the trusted dependency order.
+  const deps = data.dependencies;
 
   const valid =
     item.path === "package.json"
@@ -325,8 +375,9 @@ export async function reuse(
     );
   }
 
-  // Confirm template approval and record
-  // successful local reuse atomically.
+  /* ========================================
+     VERIFY APPROVAL AND RECORD REUSE
+     ======================================== */
 
   return db.runTransaction(
     async tx => {
