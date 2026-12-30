@@ -18,6 +18,13 @@ import {
   featurePlan
 } from "@/lib/featurePlan";
 
+import WebsiteBilling from "../customer-portal/WebsiteBilling";
+
+/* ==========================================
+   STOCKAI-PRO
+   WEBSITE FEATURE AND INTEGRATION REVIEW
+   ========================================== */
+
 function Features({
   user
 }: {
@@ -36,8 +43,14 @@ function Features({
   const [notice, say] =
     useState("");
 
+  /* ========================================
+     LOAD LATEST SAVED CUSTOMER BRIEF
+     ======================================== */
+
   async function load() {
-    if (busy) return;
+    if (busy) {
+      return;
+    }
 
     lock(true);
 
@@ -97,6 +110,10 @@ function Features({
       const data =
         await read(latest);
 
+      /* ====================================
+         VERIFY CUSTOMER AND BRIEF VERSION
+         ==================================== */
+
       if (
         data.latest !== latest ||
 
@@ -129,9 +146,31 @@ function Features({
     }
   }
 
+  /* ========================================
+     FEATURE REVIEW INTERFACE
+     ======================================== */
+
   return (
-    <section className="mx-auto mb-12 max-w-3xl space-y-5 rounded-xl border border-cyan-900 bg-slate-950/90 p-6 text-white">
-      <h2 className="text-2xl font-semibold">
+    <section
+      className="
+        mx-auto
+        mb-12
+        max-w-3xl
+        space-y-5
+        rounded-xl
+        border
+        border-cyan-900
+        bg-slate-950/90
+        p-6
+        text-white
+      "
+    >
+      <h2
+        className="
+          text-2xl
+          font-semibold
+        "
+      >
         Features and integrations
       </h2>
 
@@ -148,34 +187,41 @@ function Features({
 
         onClick={load}
 
-        className="rounded bg-cyan-300 px-4 py-2 text-black"
+        className="
+          rounded
+          bg-cyan-300
+          px-4
+          py-2
+          text-black
+        "
       >
-        {
-          plan
-
-            ? "Refresh latest review"
-
-            : "Review latest saved scope"
-        }
+        {plan
+          ? "Refresh latest review"
+          : "Review latest saved scope"}
       </button>
 
       <p role="status">
-        {
-          busy
-
-            ? "Checking saved scope…"
-
-            : notice
-        }
+        {busy
+          ? "Checking saved scope…"
+          : notice}
       </p>
 
       {plan && (
         <>
-          <h3 className="text-xl text-cyan-200">
+          <h3
+            className="
+              text-xl
+              text-cyan-200
+            "
+          >
             Version {plan.version}
+
             {" · "}
+
             {plan.items.length}
+
             {" "}
+
             possible features
           </h3>
 
@@ -188,27 +234,37 @@ function Features({
             have been ordered.
           </p>
 
+          {/* IDENTIFIED WEBSITE FEATURES */}
+
           {plan.items.map(
             item => (
               <article
                 key={item.id}
 
-                className="space-y-2 rounded-xl bg-slate-900 p-4"
+                className="
+                  space-y-2
+                  rounded-xl
+                  bg-slate-900
+                  p-4
+                "
               >
-                <h4 className="font-semibold text-cyan-200">
+                <h4
+                  className="
+                    font-semibold
+                    text-cyan-200
+                  "
+                >
                   {item.title}
+
                   {" · "}
+
                   {item.kind}
                 </h4>
 
                 <p>
                   Suggested from{" "}
 
-                  {
-                    item.reasons.join(
-                      ", "
-                    )
-                  }
+                  {item.reasons.join(", ")}
                 </p>
 
                 <p>
@@ -217,31 +273,33 @@ function Features({
 
                 <p>
                   Potential ongoing cost
+
                   {" · "}
+
                   {item.recurring}
                 </p>
 
                 {!!item.dependencies.length && (
                   <p>
                     Related requirements
+
                     {" · "}
 
-                    {
-                      item.dependencies
-                        .map(
-                          id =>
-                            plan.items.find(
-                              x =>
-                                x.id === id
-                            )?.title
-                        )
-                        .join(", ")
-                    }
+                    {item.dependencies
+                      .map(
+                        id =>
+                          plan.items.find(
+                            x => x.id === id
+                          )?.title
+                      )
+                      .join(", ")}
                   </p>
                 )}
               </article>
             )
           )}
+
+          {/* INTEGRATION REQUIREMENTS */}
 
           {!!plan.reviewLinks.length && (
             <div>
@@ -254,7 +312,6 @@ function Features({
                 t => (
                   <p
                     key={t}
-
                     className="break-words"
                   >
                     {t}
@@ -263,6 +320,8 @@ function Features({
               )}
             </div>
           )}
+
+          {/* OUTSTANDING CHECKS */}
 
           {!!plan.checks.length && (
             <div className="text-amber-200">
@@ -274,7 +333,6 @@ function Features({
                 t => (
                   <p
                     key={t}
-
                     className="break-words"
                   >
                     {t}
@@ -288,6 +346,10 @@ function Features({
     </section>
   );
 }
+
+/* ==========================================
+   AUTHENTICATED WEBSITE BRIEF LAYOUT
+   ========================================== */
 
 export default function BriefLayout({
   children
@@ -303,7 +365,6 @@ export default function BriefLayout({
     if (auth) {
       return onAuthStateChanged(
         auth,
-
         setUser
       );
     }
@@ -311,12 +372,19 @@ export default function BriefLayout({
 
   return (
     <>
+      {/* EXISTING BRIEF AND QUOTATION */}
+
       {children}
+
+      {/* CUSTOMER INVOICE INFORMATION */}
+
+      <WebsiteBilling />
+
+      {/* EXISTING FEATURE REVIEW */}
 
       {user && (
         <Features
           key={user.uid}
-
           user={user}
         />
       )}
