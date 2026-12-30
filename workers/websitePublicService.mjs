@@ -35,17 +35,12 @@ import {
   routeVerifier
 } from "./websiteRouteCheck.mjs";
 
-/* ==========================================
-   STOCKAI-PRO
-   PUBLIC WEBSITE ACTIVATION SERVICE
-   ========================================== */
-
-const valid = (value) =>
-  typeof value === "string" &&
-  /^[a-f0-9]{64}$/.test(value);
+const valid = x =>
+  typeof x === "string" &&
+  /^[a-f0-9]{64}$/.test(x);
 
 /* ==========================================
-   VERIFY PUBLIC WEBSITE ACTIVATION
+   WEBSITE PUBLICATION AUTHORISATION
    ========================================== */
 
 export async function activation(
@@ -53,12 +48,11 @@ export async function activation(
   id,
   api
 ) {
-  const permit =
-    await publicationGate(
-      db,
-      id,
-      api
-    );
+  const permit = await publicationGate(
+    db,
+    id,
+    api
+  );
 
   if (!permit) {
     return null;
@@ -68,10 +62,6 @@ export async function activation(
     validUntil,
     ...binding
   } = permit;
-
-  /* ========================================
-     LOAD EXTERNAL ROUTING VERIFICATION
-     ======================================== */
 
   const [
     result,
@@ -86,18 +76,11 @@ export async function activation(
     )
   );
 
-  const r =
-    result.data();
+  const r = result.data();
 
-  const h =
-    transport.data();
+  const h = transport.data();
 
-  const now =
-    Date.now();
-
-  /* ========================================
-     VERIFY ROUTING AND HTTPS EVIDENCE
-     ======================================== */
+  const now = Date.now();
 
   if (
     r?.state !== "route_verified" ||
@@ -109,72 +92,51 @@ export async function activation(
 
     h?.state !== "transport_ready" ||
 
-    h.started !==
-      binding.httpsStarted ||
+    h.started !== binding.httpsStarted ||
 
-    h.session !==
-      binding.session ||
+    h.session !== binding.session ||
 
     !equal(
       h.target,
       binding.target
     ) ||
 
-    !Number.isSafeInteger(
-      r.checkedAt
-    ) ||
+    !Number.isSafeInteger(r.checkedAt) ||
 
     r.checkedAt < h.checkedAt ||
 
     r.checkedAt > now ||
 
-    !Number.isSafeInteger(
-      r.validUntil
-    ) ||
+    !Number.isSafeInteger(r.validUntil) ||
 
-    !Number.isSafeInteger(
-      h.validUntil
-    ) ||
+    !Number.isSafeInteger(h.validUntil) ||
 
-    !Array.isArray(
-      r.checks
-    ) ||
+    !Array.isArray(r.checks) ||
 
-    !Array.isArray(
-      h.checks
-    ) ||
+    !Array.isArray(h.checks) ||
 
     !r.checks.length ||
 
-    r.checks.length !==
-      h.checks.length ||
+    r.checks.length !== h.checks.length ||
 
     r.checks.some(
-      (check, index) =>
-        !valid(check?.digest) ||
+      (c, i) =>
+        !valid(c?.digest) ||
 
-        check.ip !==
-          h.checks[index].ip ||
+        c.ip !== h.checks[i].ip ||
 
-        check.fingerprint !==
-          h.checks[index].fingerprint
+        c.fingerprint !==
+          h.checks[i].fingerprint
     )
   ) {
     return null;
   }
 
-  /* ========================================
-     APPLY SHORTEST AUTHORISATION LIFETIME
-     ======================================== */
-
-  const until =
-    Math.min(
-      validUntil,
-
-      r.validUntil,
-
-      h.validUntil
-    );
+  const until = Math.min(
+    validUntil,
+    r.validUntil,
+    h.validUntil
+  );
 
   return until > now
     ? {
@@ -185,7 +147,7 @@ export async function activation(
 }
 
 /* ==========================================
-   FORWARD AUTHORISED WEBSITE REQUEST
+   PRIVATE GATEWAY COMMUNICATION
    ========================================== */
 
 function forward(
@@ -199,13 +161,8 @@ function forward(
       const headers = {
         host,
 
-        connection:
-          "close"
+        connection: "close"
       };
-
-      /* ====================================
-         FORWARD CUSTOMER ASSISTANT MESSAGE
-         ==================================== */
 
       if (body) {
         headers["content-type"] =
@@ -218,49 +175,34 @@ function forward(
           "https://" + host;
       }
 
-      /* ====================================
-         CONNECT TO PRIVATE WEBSITE GATEWAY
-         ==================================== */
-
       const call = request(
         {
           socketPath,
 
           headers,
 
-          method:
-            req.method,
+          method: req.method,
 
-          path:
-            req.url,
+          path: req.url,
 
-          agent:
-            false,
+          agent: false,
 
           signal:
-            AbortSignal.timeout(
-              12000
-            )
+            AbortSignal.timeout(12000)
         },
 
-        async (response) => {
+        async response => {
           try {
             let bytes = 0;
 
             const parts = [];
-
-            /* ==============================
-               LIMIT WEBSITE RESPONSE SIZE
-               ============================== */
 
             for await (
               const part of response
             ) {
               bytes += part.length;
 
-              if (
-                bytes > 4194304
-              ) {
+              if (bytes > 4194304) {
                 throw Error(
                   "Response too large"
                 );
@@ -276,14 +218,11 @@ function forward(
             }
 
             resolve({
-              status:
-                response.statusCode,
+              status: response.statusCode,
 
-              headers:
-                response.headers,
+              headers: response.headers,
 
-              body:
-                Buffer.concat(parts)
+              body: Buffer.concat(parts)
             });
           } catch (error) {
             reject(error);
@@ -302,7 +241,7 @@ function forward(
 }
 
 /* ==========================================
-   CREATE PUBLIC WEBSITE DELIVERY SERVICE
+   STOCKAI-PRO PUBLIC WEBSITE SERVICE
    ========================================== */
 
 export function publicService(
@@ -313,26 +252,59 @@ export function publicService(
 ) {
   const sites = new Map();
 
-  const verifier =
-    routeVerifier(
-      db,
-      api,
-      socketPath
-    );
+  const verifier = routeVerifier(
+    db,
+    api,
+    socketPath
+  );
 
   /* ========================================
-     TRACK ACTIVE VERIFICATION REQUESTS
+     GROUP SIMULTANEOUS VERIFICATION REQUESTS
+
+     Only responses ready before verification
+     starts may share the same database check.
      ======================================== */
 
-  const renewing =
-    new Map();
+  const pending = new Map();
+
+  function checkResponse(id) {
+    if (!pending.has(id)) {
+      const task = sleep(5).then(
+        () => {
+          pending.delete(id);
+
+          if (!ids.includes(id)) {
+            return null;
+          }
+
+          return activation(
+            db,
+            id,
+            api
+          );
+        }
+      );
+
+      pending.set(
+        id,
+        task
+      );
+    }
+
+    return pending.get(id);
+  }
+
+  /* ========================================
+     WEBSITE REGISTRATION RENEWAL
+     ======================================== */
+
+  const renewing = new Map();
 
   function refresh(id) {
     if (!renewing.has(id)) {
       const task = renew(id)
         .finally(
-          () =>
-            renewing.delete(id)
+          () => renewing.delete(id)
         );
 
       renewing.set(
@@ -344,71 +316,48 @@ export function publicService(
     return renewing.get(id);
   }
 
-  /* ========================================
-     RENEW WEBSITE PUBLICATION AUTHORISATION
-     ======================================== */
-
   async function renew(id) {
     if (!ids.includes(id)) {
-      throw Error(
-        "Unknown review"
-      );
+      throw Error("Unknown review");
     }
 
     try {
-      /* ====================================
-         EXECUTE EXTERNAL WEBSITE VERIFICATION
-         ==================================== */
-
       if (
         await verifier.verify(id) ===
           "route_verified"
       ) {
-        const grant =
-          await activation(
-            db,
-            id,
-            api
-          );
+        const grant = await activation(
+          db,
+          id,
+          api
+        );
 
         if (
           grant &&
 
-          grant.binding.target.reviewId ===
-            id
+          ids.includes(id) &&
+
+          grant.binding.target.reviewId === id
         ) {
           const host =
             grant.binding.target.host;
 
-          /* =================================
-             REMOVE PREVIOUS DOMAIN MAPPINGS
-             ================================= */
-
           for (
-            const [
-              name,
-              site
-            ] of sites
+            const [name, site] of sites
           ) {
             if (
               site.id === id &&
-
               name !== host
             ) {
               sites.delete(name);
             }
           }
 
-          /* =================================
-             ACTIVATE VERIFIED WEBSITE
-             ================================= */
-
           sites.set(
             host,
 
             {
               id,
-
               ...grant
             }
           );
@@ -419,20 +368,12 @@ export function publicService(
     } catch {
       console.error(
         "Website verification unavailable",
-
         id
       );
     }
 
-    /* ======================================
-       REMOVE UNAUTHORISED WEBSITE MAPPINGS
-       ====================================== */
-
     for (
-      const [
-        name,
-        site
-      ] of sites
+      const [name, site] of sites
     ) {
       if (site.id === id) {
         sites.delete(name);
@@ -443,71 +384,58 @@ export function publicService(
   }
 
   /* ========================================
-     PUBLIC WEBSITE REQUEST SERVER
+     PUBLIC WEBSITE REQUEST HANDLER
      ======================================== */
 
   const server = createServer(
     {
-      requestTimeout:
-        10000,
+      requestTimeout: 10000,
 
-      headersTimeout:
-        5000
+      headersTimeout: 5000
     },
 
     async (req, res) => {
-      /* ====================================
-         WEBSITE RESPONSE PROTECTION
-         ==================================== */
-
       res.setHeader(
         "Cache-Control",
-
         "private, no-store"
       );
 
       res.setHeader(
         "X-Content-Type-Options",
-
         "nosniff"
       );
 
       res.setHeader(
         "Referrer-Policy",
-
         "no-referrer"
       );
 
-      const fail = (code) => {
+      function fail(code) {
         if (
           !res.destroyed &&
-
           !res.headersSent
         ) {
           res.writeHead(
             code,
 
             {
-              Connection:
-                "close",
+              Connection: "close",
 
-              "X-Robots-Tag":
-                "noindex"
+              "X-Robots-Tag": "noindex"
             }
           );
 
           res.end();
         }
-      };
+      }
 
       try {
         /* ==================================
-           VALIDATE REQUESTED WEBSITE HOST
+           VALIDATE WEBSITE REQUEST
            ================================== */
 
         if (
-          req.headersDistinct.host?.length !==
-            1 ||
+          req.headersDistinct.host?.length !== 1 ||
 
           req.headers["x-stockai-probe"] !==
             undefined
@@ -521,12 +449,7 @@ export function publicService(
 
         const post =
           req.method === "POST" &&
-
           req.url === "/api/assistant";
-
-        /* ==================================
-           RESTRICT WEBSITE REQUEST METHODS
-           ================================== */
 
         if (
           !post &&
@@ -540,9 +463,7 @@ export function publicService(
         }
 
         if (
-          !/^\/(?!\/)/.test(
-            req.url
-          ) ||
+          !/^\/(?!\/)/.test(req.url) ||
 
           req.url.length > 2048
         ) {
@@ -550,24 +471,29 @@ export function publicService(
         }
 
         /* ==================================
-           IDENTIFY CURRENT WEBSITE
+           ACTIVE WEBSITE REGISTRATION
            ================================== */
 
-        const site =
-          sites.get(host);
+        const site = sites.get(host);
+
+        if (!site) {
+          return fail(404);
+        }
 
         if (
-          !site ||
+          !ids.includes(site.id) ||
 
           site.until <= Date.now()
         ) {
+          sites.delete(host);
+
           return fail(404);
         }
 
         let body;
 
         /* ==================================
-           VALIDATE ASSISTANT REQUEST
+           CUSTOMER WEBSITE AI ASSISTANT
            ================================== */
 
         if (post) {
@@ -583,8 +509,7 @@ export function publicService(
           if (
             req.headers["content-type"]
               ?.split(";")[0]
-              .trim() !==
-                "application/json"
+              .trim() !== "application/json"
           ) {
             return fail(415);
           }
@@ -605,75 +530,71 @@ export function publicService(
             parts.push(part);
           }
 
-          body =
-            Buffer.concat(parts);
+          body = Buffer.concat(parts);
         }
 
         /* ==================================
-           VERIFY ACTIVE PUBLICATION LEASE
+           VERIFY ACTIVE HOSTING SESSION
            ================================== */
 
         if (
+          !ids.includes(site.id) ||
+
           site.until <= Date.now()
         ) {
           return fail(503);
         }
 
-        /* ==================================
-           RETRIEVE AUTHORISED WEBSITE CONTENT
-           ================================== */
-
-        const page =
-          await forward(
-            socketPath,
-
-            host,
-
-            req,
-
-            body
-          );
-
-        /* ==================================
-           HANDLE AUTHORISATION RENEWAL
-           ================================== */
+        const page = await forward(
+          socketPath,
+          host,
+          req,
+          body
+        );
 
         if (
           req.method !== "HEAD" &&
 
           renewing.has(site.id)
         ) {
-          await renewing.get(
-            site.id
-          );
+          await renewing.get(site.id);
         }
 
         /* ==================================
-           RECHECK WEBSITE PUBLICATION ACCESS
+           OPTIMISED PUBLICATION VERIFICATION
            ================================== */
 
         const grant =
-          await activation(
-            db,
+          post ||
+          req.url.startsWith("/api/")
 
-            site.id,
+            ? await activation(
+                db,
+                site.id,
+                api
+              )
 
-            api
-          );
+            : await checkResponse(
+                site.id
+              );
 
-        const latest =
-          sites.get(host);
+        const latest = sites.get(host);
 
         if (
           !latest ||
+
+          latest.id !== site.id ||
+
+          !ids.includes(site.id) ||
 
           latest.until <= Date.now() ||
 
           !grant ||
 
+          grant.until <= Date.now() ||
+
           !equal(
             grant.binding,
-
             latest.binding
           ) ||
 
@@ -696,7 +617,7 @@ export function publicService(
         }
 
         /* ==================================
-           AUTHORISED WORKSPACE REDIRECTION
+           CONNECTED WEBSITE WORKSPACE
            ================================== */
 
         if (
@@ -712,12 +633,11 @@ export function publicService(
 
             hash(
               "website-demo-v1:" +
-              site.binding.target.job
+                site.binding.target.job
             );
 
           if (
-            page.headers.location !==
-              location
+            page.headers.location !== location
           ) {
             return fail(502);
           }
@@ -726,8 +646,7 @@ export function publicService(
             303,
 
             {
-              Location:
-                location
+              Location: location
             }
           );
 
@@ -735,7 +654,7 @@ export function publicService(
         }
 
         /* ==================================
-           HANDLE WEBSITE RESPONSE ERRORS
+           WEBSITE RESPONSE DELIVERY
            ================================== */
 
         if (page.status !== 200) {
@@ -757,37 +676,24 @@ export function publicService(
           );
         }
 
-        /* ==================================
-           FORWARD APPROVED RESPONSE HEADERS
-           ================================== */
-
         for (
           const name of [
             "content-type",
-
             "content-length",
-
             "content-security-policy"
           ]
         ) {
           if (page.headers[name]) {
             res.setHeader(
               name,
-
               page.headers[name]
             );
           }
         }
 
-        /* ==================================
-           DELIVER CUSTOMER WEBSITE
-           ================================== */
-
         res.end(
           req.method === "HEAD"
-
             ? undefined
-
             : page.body
         );
       } catch {
@@ -801,15 +707,14 @@ export function publicService(
   return {
     server,
 
-    probes:
-      verifier.server,
+    probes: verifier.server,
 
     refresh
   };
 }
 
 /* ==========================================
-   DIRECT PUBLIC WEBSITE SERVICE STARTUP
+   DIRECT PUBLIC WEBSITE SERVICE EXECUTION
    ========================================== */
 
 if (
@@ -831,13 +736,11 @@ if (
 
   process.once(
     "SIGINT",
-
     () => stop.abort()
   );
 
   process.once(
     "SIGTERM",
-
     () => stop.abort()
   );
 
@@ -846,16 +749,10 @@ if (
   let service;
 
   try {
-    /* ======================================
-       VERIFY SERVICE CONFIGURATION
-       ====================================== */
-
     if (
       !socketPath?.startsWith("/") ||
 
-      !socketPath.endsWith(
-        "/gateway.sock"
-      ) ||
+      !socketPath.endsWith("/gateway.sock") ||
 
       !ids.length ||
 
@@ -867,10 +764,6 @@ if (
         "Invalid service configuration"
       );
     }
-
-    /* ======================================
-       LOAD STOCKAI ENGINE SERVICES
-       ====================================== */
 
     await loadService();
 
@@ -886,68 +779,44 @@ if (
 
     db = database();
 
-    /* ======================================
-       CREATE WEBSITE DELIVERY SERVICE
-       ====================================== */
-
-    service =
-      publicService(
-        db,
-
-        api,
-
-        socketPath,
-
-        ids
-      );
+    service = publicService(
+      db,
+      api,
+      socketPath,
+      ids
+    );
 
     /* ======================================
-       START VERIFICATION AND DELIVERY PORTS
+       START WEBSITE NETWORK SERVICES
        ====================================== */
 
     for (
-      const [
-        server,
-        port
-      ] of [
-        [
-          service.probes,
-          8787
-        ],
-
-        [
-          service.server,
-          8788
-        ]
+      const [server, port] of [
+        [service.probes, 8787],
+        [service.server, 8788]
       ]
     ) {
       server.listen(
         port,
-
         "127.0.0.1"
       );
 
       await once(
         server,
-
         "listening"
       );
     }
 
     /* ======================================
-       CONTINUOUS WEBSITE AUTHORISATION
+       CONTINUOUS WEBSITE VERIFICATION
        ====================================== */
 
     await Promise.all(
       ids.map(
-        async (id) => {
-          while (
-            !stop.signal.aborted
-          ) {
+        async id => {
+          while (!stop.signal.aborted) {
             const ready =
-              await service.refresh(
-                id
-              );
+              await service.refresh(id);
 
             await sleep(
               ready
@@ -957,12 +826,9 @@ if (
               undefined,
 
               {
-                signal:
-                  stop.signal
+                signal: stop.signal
               }
-            ).catch(
-              () => {}
-            );
+            ).catch(() => {});
           }
         }
       )
@@ -974,16 +840,11 @@ if (
 
     process.exitCode = 1;
   } finally {
-    /* ======================================
-       CONTROLLED HOSTING SERVICE SHUTDOWN
-       ====================================== */
-
     stop.abort();
 
     for (
       const server of [
         service?.server,
-
         service?.probes
       ]
     ) {
