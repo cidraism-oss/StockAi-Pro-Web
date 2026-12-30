@@ -1,0 +1,511 @@
+import "server-only";
+
+import type {
+  Firestore,
+  Transaction
+} from "firebase-admin/firestore";
+
+import {
+  hash
+} from "./previewAccess.mjs";
+
+import {
+  verifySource
+} from "./releaseSource.mjs";
+
+import {
+  productionPlan
+} from "./productionPlan";
+
+import {
+  convertWebsiteSource
+} from "./convertWebsiteSource";
+
+import {
+  Blocked
+} from "./uploadShield";
+
+/* ==========================================
+   STOCKAI-PRO WEBSITE ENGINE
+   PRE-PAYMENT PRODUCTION READINESS
+   ========================================== */
+
+type Approval = {
+  job: string;
+
+  owner: string;
+
+  project: string;
+
+  receipt: string;
+
+  digest: string;
+
+  domain: string;
+
+  round: number;
+};
+
+/* ==========================================
+   CONTROLLED READINESS FAILURE
+   ========================================== */
+
+function requireReady(
+  ok: unknown
+): asserts ok {
+  if (!ok) {
+    throw new Blocked(
+      "We couldn’t confirm the approved website files. Contact support before paying.",
+
+      409
+    );
+  }
+}
+
+/* ==========================================
+   WEBSITE CHECKOUT READINESS SERVICE
+   ========================================== */
+
+export async function checkWebsiteCheckout(
+  db: Firestore,
+
+  tx: Transaction,
+
+  approval: Approval
+) {
+  const {
+    job,
+    owner,
+    project,
+    receipt,
+    digest,
+    domain,
+    round
+  } = approval;
+
+  /* ========================================
+     RETRIEVE EXISTING WEBSITE BUILD
+     ======================================== */
+
+  const build = db.doc(
+    "coreBuildJobs/" + job
+  );
+
+  const artifacts = build.collection(
+    "artifacts"
+  );
+
+  const [
+    row,
+    architecture,
+    deployment
+  ] = await tx.getAll(
+    build,
+
+    artifacts.doc(
+      "architecture-v1"
+    ),
+
+    db.doc(
+      "coreDemoDeployments/" + receipt
+    )
+  );
+
+  const b = row.data();
+
+  const a = architecture.data();
+
+  const d = deployment.data();
+
+  const receipts =
+    b?.workflow?.receipts;
+
+  const original =
+    receipts?.packageDemo;
+
+  /* ========================================
+     VERIFY APPROVED CUSTOMER WEBSITE
+     ======================================== */
+
+  requireReady(
+    b &&
+    a &&
+    d &&
+    receipts &&
+
+    b.status === "completed" &&
+
+    b.engine === "website" &&
+
+    b.previewDigest === digest &&
+
+    b.finance === null &&
+
+    b.scope?.owner === owner &&
+
+    b.scope.project === project &&
+
+    b.scope.mode === "live" &&
+
+    b.scope.quoteId === job &&
+
+    b.scope.delivery === "demo" &&
+
+    typeof original === "string" &&
+
+    /^package-v1-[a-f0-9]{64}$/.test(
+      original
+    ) &&
+
+    (
+      b.previewReceipt ??
+      original
+    ) === receipt &&
+
+    a.quoteId === job &&
+
+    a.owner === owner &&
+
+    a.project === project &&
+
+    a.mode === "live" &&
+
+    /^[a-f0-9]{64}$/.test(
+      a.digest
+    ) &&
+
+    receipts.design ===
+      "architecture-v1-" + a.digest &&
+
+    a.design?.domain === domain &&
+
+    d.owner === owner &&
+
+    d.project === project &&
+
+    d.job === job &&
+
+    d.mode === "live" &&
+
+    d.receipt === receipt
+  );
+
+  /* ========================================
+     IDENTIFY ORIGINAL WEBSITE SOURCE
+     ======================================== */
+
+  let ref = artifacts.doc(
+    "package-v1"
+  );
+
+  let expected = receipts.tests;
+
+  const revised =
+    receipt !== original;
+
+  /* ========================================
+     VERIFY CUSTOMER-APPROVED REVISION
+     ======================================== */
+
+  if (revised) {
+    const rid = d.revisionId;
+
+    const candidate = d.candidateId;
+
+    requireReady(
+      round > 0 &&
+
+      typeof rid === "string" &&
+
+      /^[a-f0-9]{64}$/.test(rid) &&
+
+      typeof candidate === "string" &&
+
+      /^[\w-]{1,128}$/.test(candidate) &&
+
+      receipt ===
+        "package-v1-" +
+
+        hash(
+          JSON.stringify([
+            "revision-v1",
+
+            rid,
+
+            candidate,
+
+            d.digest
+          ])
+        )
+    );
+
+    const revision = db.doc(
+      "coreWebsiteRevisions/" + rid
+    );
+
+    const [
+      record,
+
+      delivery
+    ] = await tx.getAll(
+      revision,
+
+      db.doc(
+        "coreWebsiteDeliveries/" + rid
+      )
+    );
+
+    const r = record.data();
+
+    /* VERIFY PERMANENT REVISION RECORD */
+
+    requireReady(
+      r &&
+
+      r.status === "delivered" &&
+
+      r.deliveredReceipt === receipt &&
+
+      r.candidateId === candidate &&
+
+      r.checkedDigest === d.digest &&
+
+      r.candidateDigest === d.digest &&
+
+      r.mode === "live" &&
+
+      r.job === job &&
+
+      r.owner === owner &&
+
+      r.project === project &&
+
+      typeof r.qualityRun === "string" &&
+
+      /^[\w-]{1,128}$/.test(
+        r.qualityRun
+      ) &&
+
+      delivery.get("round") === round &&
+
+      [
+        "owner",
+        "job",
+        "project",
+        "mode",
+        "receipt",
+        "candidateId",
+        "digest"
+      ].every(
+        k => delivery.get(k) === d[k]
+      )
+    );
+
+    /* ======================================
+       VERIFY REVISION QUALITY TESTS
+       ====================================== */
+
+    const q = (
+      await tx.get(
+        revision
+          .collection("qualityRuns")
+          .doc(r.qualityRun)
+      )
+    ).data();
+
+    requireReady(
+      q &&
+
+      q.outcome === "passed" &&
+
+      q.mode === "live" &&
+
+      q.candidateId === candidate &&
+
+      q.digest === d.digest &&
+
+      q.base === receipts.generate
+    );
+
+    /* SELECT APPROVED REVISED SOURCE */
+
+    ref = revision
+      .collection("candidates")
+      .doc(candidate);
+
+    expected =
+      "checked-v1-" + q.digest;
+  } else {
+    /* VERIFY ORIGINAL UNREVISED WEBSITE */
+
+    requireReady(
+      round === 0 &&
+
+      d.revisionId === undefined
+    );
+  }
+
+  /* ========================================
+     RETRIEVE APPROVED SOURCE MANIFEST
+     ======================================== */
+
+  const s = (
+    await tx.get(ref)
+  ).data();
+
+  requireReady(
+    s &&
+
+    s.owner === owner &&
+
+    s.project === project &&
+
+    s.mode === "live" &&
+
+    (
+      revised
+        ? s.job === job
+        : s.receipt === receipt
+    ) &&
+
+    s.base === receipts.generate &&
+
+    expected ===
+      "checked-v1-" + s.digest &&
+
+    Number.isInteger(s.count) &&
+
+    s.count >= 1 &&
+
+    s.count <= 20
+  );
+
+  /* ========================================
+     RETRIEVE COMPLETE APPROVED WEBSITE
+     ======================================== */
+
+  const parts = await tx.getAll(
+    ...Array.from(
+      {
+        length: s.count
+      },
+
+      (_, i) =>
+        ref
+          .collection("chunks")
+          .doc(String(i))
+    )
+  );
+
+  const chunks = parts.map(
+    part => part.get("data")
+  );
+
+  try {
+    /* ======================================
+       VERIFY SOURCE INTEGRITY
+       ====================================== */
+
+    const entries = verifySource(
+      s,
+
+      chunks,
+
+      !revised
+    );
+
+    const source = {
+      ...s,
+
+      job,
+
+      receipt,
+
+      entries,
+
+      format: "approved-source-v1"
+    };
+
+    /* ======================================
+       RECONSTRUCT PRODUCTION REQUIREMENTS
+       ====================================== */
+
+    const plan = productionPlan(
+      source,
+
+      chunks,
+
+      a.design,
+
+      process.env
+    );
+
+    /* ======================================
+       FINANCIAL AND EXTERNAL INTEGRATIONS
+       ====================================== */
+
+    if (
+      plan.finance.length ||
+
+      plan.integrations.length
+    ) {
+      throw new Blocked(
+        "Financial features or external services need review. Contact support before paying.",
+
+        409
+      );
+    }
+
+    /* ======================================
+       DETECT REMAINING DEMONSTRATION CODE
+       ====================================== */
+
+    if (plan.changes.length) {
+      throw new Blocked(
+        "The preview still contains demonstration features. Contact support before paying.",
+
+        409
+      );
+    }
+
+    /* ======================================
+       VERIFY REQUIRED PLATFORM SETTINGS
+       ====================================== */
+
+    if (plan.missingSettings.length) {
+      throw new Blocked(
+        "Website hosting setup is incomplete. Please contact support before paying.",
+
+        503
+      );
+    }
+
+    /* ======================================
+       TRIAL PRODUCTION CONVERSION
+
+       No production source is published.
+       No customer payment is initiated.
+       No database changes are committed.
+       ====================================== */
+
+    convertWebsiteSource(
+      source,
+
+      chunks,
+
+      a.design.screens,
+
+      original
+    );
+  } catch (error) {
+    if (error instanceof Blocked) {
+      throw error;
+    }
+
+    throw new Blocked(
+      "The approved website needs a production review before payment.",
+
+      409
+    );
+  }
+}
