@@ -43,7 +43,122 @@ const endpoint =
   "https://www.stockai-pro.co.za/api/connected/directory";
 
 /* ==========================================
-   LIVE ENQUIRY CONNECTION
+   WEBSITE SERVICE VISIBILITY
+   ========================================== */
+
+async function visibility(db, api, id) {
+  const flags = {
+    shop: false,
+    booking: false
+  };
+
+  try {
+    const result = await db.runTransaction(
+      async tx => {
+        const plan = await tx.get(
+          db.doc(
+            "coreWebsiteConversionPlans/" + id
+          )
+        );
+
+        const owner = plan.get("owner");
+
+        const project = plan.get("project");
+
+        const status = {
+          shop: false,
+          booking: false
+        };
+
+        for (
+          const key of ["shop", "booking"]
+        ) {
+          if (
+            !plan.get("modules")?.includes(key)
+          ) {
+            continue;
+          }
+
+          try {
+            const {
+              root
+            } = await api.productionAccess(
+              db,
+              tx,
+              owner,
+              owner,
+              project,
+              "read",
+              key
+            );
+
+            if (
+              (await tx.get(root))
+                .get("activeReviewId") !== id
+            ) {
+              continue;
+            }
+
+            if (key === "shop") {
+              const pub = plan.get(
+                "publicCatalogue"
+              );
+
+              status.shop =
+                pub?.enabled === true &&
+                !!pub.title?.trim() &&
+                Array.isArray(pub.productIds) &&
+                pub.productIds.length > 0;
+
+            } else {
+              const slots = root
+                .collection("_releases")
+                .doc(id)
+                .collection("bookingSlots");
+
+              status.booking = !(
+                await tx.get(
+                  slots
+                    .where(
+                      "openAt",
+                      ">",
+                      Date.now()
+                    )
+                    .limit(1)
+                )
+              ).empty;
+            }
+          } catch (error) {
+            if (
+              !(error instanceof api.AccessDenied)
+            ) {
+              throw error;
+            }
+          }
+        }
+
+        return status;
+      }
+    );
+
+    Object.assign(flags, result);
+  } catch {
+    /* Unavailable services remain hidden. */
+  }
+
+  return {
+    status: 200,
+
+    type: "text/html",
+
+    body: Buffer.from(
+      JSON.stringify(flags)
+    )
+  };
+}
+
+/* ==========================================
+   LIVE CUSTOMER WEBSITE CONNECTIONS
    ========================================== */
 
 function contactLink(page, id) {
@@ -66,19 +181,85 @@ function contactLink(page, id) {
   }
 
   const script = `<script>
+window.addEventListener("load", function() {
+  const nodes = [...document.querySelectorAll('[data-stockai-action][data-release="${id}"]')];
+
+  if (!nodes.length) return;
+
+  let seq = 0;
+
+  async function update() {
+    const n = ++seq;
+    let flags = {};
+
+    try {
+      const res = await fetch("/stockai-services", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(6000)
+      });
+
+      if (res.ok) flags = await res.json();
+    } catch {}
+
+    if (seq !== n) return;
+
+    for (const node of nodes) {
+      const key = node.dataset.stockaiAction;
+
+      if (flags?.[key] !== true) {
+        node.replaceChildren();
+        continue;
+      }
+
+      if (node.firstChild) continue;
+
+      const link = document.createElement("a");
+
+      link.href =
+        "https://www.stockai-pro.co.za/" +
+        (key === "shop" ? "shop" : "book") +
+        "/${id}";
+
+      link.textContent = node.dataset.label;
+      link.rel = "noreferrer";
+
+      node.appendChild(link);
+    }
+  }
+
+  update();
+
+  window.addEventListener("pageshow", e => {
+    if (e.persisted) update();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) update();
+  });
+
+  setInterval(() => {
+    if (!document.hidden) update();
+  }, 60000);
+});
+
 document.addEventListener("click", function(event) {
   if (!(event.target instanceof Element) ||
       !event.target.closest('aside[aria-label="CORE"] button[aria-expanded]')) return;
+
   requestAnimationFrame(function() {
     const panel = document.querySelector('aside[aria-label="CORE"] > section');
+
     if (!panel || panel.querySelector("[data-stockai-enquiry]")) return;
+
     const a = document.createElement("a");
+
     a.dataset.stockaiEnquiry = "1";
     a.href = "https://www.stockai-pro.co.za/enquiry/${id}";
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     a.textContent = "Contact this business";
     a.style.cssText = "display:block;color:#67e8f9;text-decoration:underline;padding:8px";
+
     panel.appendChild(a);
   });
 }, true);
@@ -100,22 +281,31 @@ document.addEventListener("click", function(event) {
    CONNECTED DIRECTORY VERIFICATION
    ========================================== */
 
-async function verifyDirectory(config, signal) {
-  const response = await fetch(endpoint, {
-    headers: {
-      Authorization:
-        "Bearer " +
-        config.id +
-        "." +
-        config.secret
-    },
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.any([
-      signal,
-      AbortSignal.timeout(5000)
-    ])
-  });
+async function verifyDirectory(
+  config,
+  signal
+) {
+  const response = await fetch(
+    endpoint,
+    {
+      headers: {
+        Authorization:
+          "Bearer " +
+          config.id +
+          "." +
+          config.secret
+      },
+
+      cache: "no-store",
+
+      redirect: "error",
+
+      signal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(5000)
+      ])
+    }
+  );
 
   if (
     response.status !== 200 ||
@@ -132,7 +322,9 @@ async function verifyDirectory(config, signal) {
 
   const parts = [];
 
-  for await (const part of response.body) {
+  for await (
+    const part of response.body
+  ) {
     size += part.length;
 
     if (size > 262144) {
@@ -208,12 +400,15 @@ export async function hostConnected(
       }
 
       if (
-        !["starting", "private_running"].includes(
-          state
-        ) ||
+        ![
+          "starting",
+          "private_running"
+        ].includes(state) ||
+
         !Number.isSafeInteger(
           row.get("leaseUntil")
         ) ||
+
         row.get("leaseUntil") > Date.now()
       ) {
         return false;
@@ -255,12 +450,11 @@ export async function hostConnected(
       image,
       signal,
       api,
+
       async (pinned, snapshot, active) => {
         let token;
 
-        /* ==================================
-           RUNTIME AUTHORISATION
-           ================================== */
+        /* RUNTIME AUTHORISATION */
 
         async function guard() {
           active.throwIfAborted();
@@ -277,28 +471,39 @@ export async function hostConnected(
 
           if (
             !current ||
+
             (token && token !== current) ||
+
             (
               !token &&
               row.get("state") !== "starting"
             ) ||
+
             ![
               "starting",
               "private_running"
             ].includes(row.get("state")) ||
+
             !(
               row.get("leaseUntil") > Date.now()
             ) ||
+
             row.get("public") !== false ||
+
             row.get("plan.target.digest") !==
               snapshot.digest ||
+
             row.get("plan.directory.product") !==
               config.id ||
+
             row.get("plan.directory.release") !==
               config.release ||
+
             row.get("credential.version") !==
               product.get("version") ||
+
             product.get("paused") !== false ||
+
             product.get("keyHash") !== keyHash
           ) {
             throw Error(
@@ -310,10 +515,6 @@ export async function hostConnected(
 
           active.throwIfAborted();
         }
-
-        /* ==================================
-           VERIFY AND START HOST
-           ================================== */
 
         await guard();
 
@@ -333,16 +534,23 @@ export async function hostConnected(
         try {
           await guard();
 
-          /* ================================
-             ATTACH WEBSITE AND ASSISTANT
-             ================================ */
-
           detach = await attach({
             id,
+
             signal: active,
 
             page: async path => {
               await guard();
+
+              if (
+                path === "/stockai-services"
+              ) {
+                return visibility(
+                  db,
+                  api,
+                  id
+                );
+              }
 
               return contactLink(
                 await host.page(path),
@@ -357,9 +565,7 @@ export async function hostConnected(
             }
           });
 
-          /* ================================
-             CONTINUOUS HOST MONITORING
-             ================================ */
+          /* CONTINUOUS HOST MONITORING */
 
           return {
             get closed() {
@@ -440,17 +646,19 @@ if (
         args,
         {
           encoding: "utf8",
+
           timeout: 15000,
+
           env: {
             PATH: "/usr/bin:/bin",
+
             HOME: process.env.HOME,
+
             XDG_RUNTIME_DIR:
               process.env.XDG_RUNTIME_DIR
           }
         }
       ).trim();
-
-    /* VERIFY ROOTLESS HOSTING */
 
     if (
       inspect(
@@ -458,6 +666,7 @@ if (
         "--format",
         "{{.Host.Security.Rootless}}"
       ) !== "true" ||
+
       inspect(
         "image",
         "inspect",
@@ -471,7 +680,9 @@ if (
       );
     }
 
-    const { preflight } = await loadService();
+    const {
+      preflight
+    } = await loadService();
 
     const api = await import(
       "../src/lib/productionAccess.ts"
@@ -490,6 +701,7 @@ if (
 
     while (
       !stop.signal.aborted &&
+
       await hostConnected(
         db,
         id,
