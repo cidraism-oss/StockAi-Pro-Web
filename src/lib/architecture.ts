@@ -1,4 +1,9 @@
 import {
+  websiteCapability,
+  websitePages
+} from "./websiteCapabilities";
+
+import {
   featurePlan,
   quotedFinance
 } from "./featurePlan";
@@ -7,6 +12,11 @@ import {
   financialModule,
   modules as definitions
 } from "./databaseSchema";
+
+/* ==========================================
+   STOCKAI-PRO
+   ADVANCED DEVELOPMENT ARCHITECTURE
+   ========================================== */
 
 type Input = {
   brief:
@@ -22,17 +32,30 @@ type Input = {
 
   advice: {
     summary: string;
+
     steps: string[];
+
     questions: string[];
   };
 };
 
+/* ==========================================
+   SUPPORTED DEVELOPMENT ENGINES
+   ========================================== */
+
 const targets: Record<string, string> = {
   website: "Responsive website",
+
   apps: "Mobile app",
+
   software: "Desktop application",
+
   business: "Business workspace"
 };
+
+/* ==========================================
+   GENERATE APPROVED ARCHITECTURE
+   ========================================== */
 
 export function architecture({
   brief,
@@ -52,6 +75,10 @@ export function architecture({
   const web = engine === "website";
 
   const ids = new Set(quoted);
+
+  /* ========================================
+     VERIFY CUSTOMER APPROVAL AND SCOPE
+     ======================================== */
 
   if (
     !Object.hasOwn(targets, engine) ||
@@ -84,6 +111,10 @@ export function architecture({
     );
   }
 
+  /* ========================================
+     VERIFY WEBSITE PAGE AND DOMAIN SCOPE
+     ======================================== */
+
   if (
     web &&
     (
@@ -112,6 +143,10 @@ export function architecture({
     );
   }
 
+  /* ========================================
+     VERIFY FINANCIAL MODULE REQUIREMENTS
+     ======================================== */
+
   if (
     JSON.stringify(
       quotedFinance(quoted)
@@ -119,7 +154,7 @@ export function architecture({
 
     JSON.stringify(
       quotedFinance(
-        items.map(i => i.id)
+        items.map(item => item.id)
       )
     ) !== JSON.stringify(finance)
   ) {
@@ -128,9 +163,17 @@ export function architecture({
     );
   }
 
+  /* ========================================
+     PRESERVE EXISTING CUSTOMER CHECKS
+     ======================================== */
+
   const checks = new Set(
     plan.checks
   );
+
+  /* ========================================
+     BUILD APPROVED MODULE REGISTER
+     ======================================== */
 
   const modules = items.map(
     item => ({
@@ -148,13 +191,16 @@ export function architecture({
     })
   );
 
+  /* ========================================
+     VERIFY ADDITIONAL QUOTED MODULES
+     ======================================== */
+
   for (const id of ids) {
     if (
       id === engine ||
 
       (
         web &&
-
         [
           "subdomain",
           "extraPage"
@@ -162,7 +208,7 @@ export function architecture({
       ) ||
 
       modules.some(
-        m => m.id === id
+        module => module.id === id
       )
     ) {
       continue;
@@ -193,6 +239,10 @@ export function architecture({
     );
   }
 
+  /* ========================================
+     CUSTOMER WEBSITE REQUIREMENTS
+     ======================================== */
+
   const a = brief.answers;
 
   const screens: {
@@ -202,28 +252,17 @@ export function architecture({
     role: string;
   }[] = [];
 
+  /* ========================================
+     ADVANCED WEBSITE PAGE GENERATION
+     ======================================== */
+
   if (web) {
-    const specified = (
-      a.product ?? ""
-    ).match(
-      /(?:^|\n)pages?\s*:\s*([^\n]+)/i
+    const names = websitePages(
+      a.product ?? "",
+      pages!
     );
 
-    const names =
-      specified?.[1]
-        .split(/[,;]/)
-        .map(x => x.trim())
-        .filter(Boolean) ?? [];
-
-    const exact =
-      names.length === pages &&
-
-      new Set(names).size ===
-        names.length &&
-
-      names.every(
-        name => name.length <= 240
-      );
+    const exact = names !== null;
 
     if (!exact) {
       checks.add(
@@ -253,37 +292,82 @@ export function architecture({
       });
     }
   } else {
+    /* EXISTING NON-WEBSITE ARCHITECTURE */
+
     screens.push({
       id: "home",
+
       title: "Overview",
+
       path: "/",
+
       role: "member"
     });
   }
 
+  /* ========================================
+     IDENTIFY PRIVATE FINANCIAL MODULES
+     ======================================== */
+
   const privateModules =
     modules.filter(
-      m => financialModule(m.id)
+      module => financialModule(module.id)
     );
 
-  for (const m of modules) {
+  /* ========================================
+     WEBSITE PREVIEW CAPABILITY CHECK
+
+     Supported native and external features
+     can progress through demonstration
+     planning.
+
+     Production permissions remain separate.
+     ======================================== */
+
+  function preview(
+    module: typeof modules[number]
+  ) {
+    return (
+      web &&
+      websiteCapability(
+        module.id,
+        module.kind
+      ) !== "review"
+    );
+  }
+
+  /* ========================================
+     MODULE REVIEW AND SCREEN MANAGEMENT
+     ======================================== */
+
+  for (const module of modules) {
+    if (preview(module)) {
+      continue;
+    }
+
+    /* EXTERNAL PROVIDER VERIFICATION */
+
     if (
-      m.kind === "External service"
+      module.kind === "External service"
     ) {
       checks.add(
         "Verify access and test credentials for " +
-        m.title
+        module.title
       );
     }
 
+    /* CUSTOM IMPLEMENTATION VERIFICATION */
+
     if (
-      m.kind === "Custom development"
+      module.kind === "Custom development"
     ) {
       checks.add(
         "Review implementation of " +
-        m.title
+        module.title
       );
     }
+
+    /* EXISTING WEBSITE PAGE RESTRICTIONS */
 
     if (
       web ||
@@ -292,41 +376,50 @@ export function architecture({
         "ai",
         "voice",
         "auth"
-      ].includes(m.id) ||
+      ].includes(module.id) ||
 
-      m.kind === "External service"
+      module.kind === "External service"
     ) {
       continue;
     }
 
+    /* NON-WEBSITE MODULE SCREENS */
+
     screens.push({
-      id: m.id,
+      id: module.id,
 
-      title: m.title,
+      title: module.title,
 
-      path: "/" + m.id,
+      path: "/" + module.id,
 
       role:
-        financialModule(m.id) ||
-        m.id === "currency"
-
+        financialModule(module.id) ||
+        module.id === "currency"
           ? "finance"
-
           : "member"
     });
   }
 
+  /* ========================================
+     PRIVATE WORKFLOW PROTECTION
+
+     Unapproved private workflows continue
+     to require individual verification.
+     ======================================== */
+
   if (
     web &&
     modules.some(
-      m =>
-        m.records.length &&
+      module =>
+        !preview(module) &&
 
-        !financialModule(m.id) &&
+        module.records.length &&
+
+        !financialModule(module.id) &&
 
         !(
           privateModules.length &&
-          m.id === "auth"
+          module.id === "auth"
         )
     )
   ) {
@@ -334,6 +427,10 @@ export function architecture({
       "Map private workflows to approved pages without exposing customer records."
     );
   }
+
+  /* ========================================
+     RETURN COMPLETE ARCHITECTURE
+     ======================================== */
 
   return {
     schema: 1,
@@ -352,17 +449,25 @@ export function architecture({
 
     screens,
 
+    /* ======================================
+       WEBSITE AND APPLICATION NAVIGATION
+       ====================================== */
+
     navigation: screens
       .slice(1)
-      .map(s => ({
+      .map(screen => ({
         from: screens[0].id,
 
-        to: s.id,
+        to: screen.id,
 
-        role: s.role,
+        role: screen.role,
 
         returnTo: screens[0].id
       })),
+
+    /* ======================================
+       PERMISSIONS AND CUSTOMER ISOLATION
+       ====================================== */
 
     permissions: {
       default: "deny",
@@ -387,21 +492,32 @@ export function architecture({
         "Requires explicit server permission"
     },
 
+    /* ======================================
+       EXTERNAL PROVIDER REQUIREMENTS
+       ====================================== */
+
     integrations: items
       .filter(
-        i => i.kind === "External service"
+        item =>
+          item.kind === "External service"
       )
-      .map(i => ({
-        id: i.id,
+      .map(item => ({
+        id: item.id,
 
-        setup: i.setup,
+        setup: item.setup,
 
         mode: "mock",
 
         liveAccess: false
       })),
 
+    /* FINANCIAL FEATURE REGISTER */
+
     finance,
+
+    /* ======================================
+       MANDATORY AI AND VOICE ASSISTANT
+       ====================================== */
 
     assistant: {
       enabled: true,
@@ -422,13 +538,17 @@ export function architecture({
       ]
     },
 
+    /* ======================================
+       CUSTOMER REQUIREMENT SPECIFICATION
+       ====================================== */
+
     requirements: {
       accepted: brief.source.options
         .filter(
-          (_, i) =>
-            brief.choices[i] === "include"
+          (_, index) =>
+            brief.choices[index] === "include"
         )
-        .map(x => x.text),
+        .map(item => item.text),
 
       followups:
         brief.source.followups,
@@ -443,33 +563,43 @@ export function architecture({
 
       acceptance: a.success ?? "",
 
+      /* PRIVATE FINANCIAL MODULES */
+
       privateFinance:
         privateModules.map(
-          m => ({
-            id: m.id,
+          module => ({
+            id: module.id,
 
-            records: m.records,
+            records: module.records,
 
             role:
-              m.id === "payroll"
+              module.id === "payroll"
                 ? "payroll"
                 : "finance",
 
             method: "GET",
 
             path:
-              "/api/features/" + m.id,
+              "/api/features/" + module.id,
 
             data: "synthetic-only"
           })
         )
     },
 
+    /* ======================================
+       DEVELOPMENT ADVISORY
+       ====================================== */
+
     advisory: {
       summary: advice.summary,
 
       steps: advice.steps
     },
+
+    /* ======================================
+       FINAL ARCHITECTURE REVIEW STATUS
+       ====================================== */
 
     checks: [...checks],
 
