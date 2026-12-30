@@ -1,4 +1,12 @@
 import {
+  Resolver
+} from "node:dns/promises";
+
+import {
+  isIP
+} from "node:net";
+
+import {
   identity
 } from "@/lib/identity";
 
@@ -12,12 +20,13 @@ import {
 } from "@/lib/uploadShield";
 
 import {
-  websiteDomain
+  websiteDomain,
+  hostname
 } from "@/lib/websiteDomain";
 
 /* ==========================================
    STOCKAI-PRO
-   CUSTOMER WEBSITE DOMAIN API
+   CUSTOMER WEBSITE DOMAIN MANAGEMENT
    ========================================== */
 
 function reply(
@@ -39,10 +48,210 @@ function reply(
 }
 
 /* ==========================================
-   AUTHENTICATED DOMAIN MANAGEMENT
+   NORMALISE HOSTING IP ADDRESSES
    ========================================== */
 
-export async function POST(req: Request) {
+function address(ip: string) {
+  if (isIP(ip) === 4) {
+    return ip;
+  }
+
+  if (
+    isIP(ip) === 6 &&
+    !ip.includes("%")
+  ) {
+    return new URL(
+      "https://[" + ip + "]/"
+    ).hostname.slice(
+      1,
+      -1
+    );
+  }
+
+  throw Error(
+    "Invalid address"
+  );
+}
+
+/* ==========================================
+   VALIDATE CONFIGURED HOSTING ADDRESSES
+   ========================================== */
+
+function addresses(raw = "") {
+  return [
+    ...new Set(
+      raw
+        .split(",")
+        .map(s =>
+          address(s.trim())
+        )
+    )
+  ];
+}
+
+/* ==========================================
+   CUSTOMER DNS ROUTING DIAGNOSTICS
+   ========================================== */
+
+async function routing(host: string) {
+  let allowed: Set<string>;
+
+  let targets: string[];
+
+  try {
+    /* LOAD AUTHORISED HOSTING ADDRESSES */
+
+    allowed = new Set(
+      addresses(
+        process.env.STOCKAI_HTTPS_EDGE_IPS
+      )
+    );
+
+    /* LOAD CUSTOMER-FACING DNS ADDRESSES */
+
+    targets = addresses(
+      process.env.STOCKAI_PUBLIC_DNS_IPS
+    );
+
+    /* PREVENT INVALID HOSTING INSTRUCTIONS */
+
+    if (
+      targets.length > 16 ||
+      targets.some(
+        ip => !allowed.has(ip)
+      )
+    ) {
+      return {
+        check: "configuration"
+      };
+    }
+
+  } catch {
+    return {
+      check: "configuration"
+    };
+  }
+
+  /* ========================================
+     GENERATE CUSTOMER DNS INSTRUCTIONS
+     ======================================== */
+
+  const records = targets.map(
+    value => ({
+      type:
+        isIP(value) === 4
+          ? "A"
+          : "AAAA",
+
+      name: host,
+
+      value
+    })
+  );
+
+  /* ========================================
+     CREATE CONTROLLED DNS RESOLVER
+     ======================================== */
+
+  const dns = new Resolver({
+    tries: 1,
+
+    timeout: 1800
+  });
+
+  const timer = setTimeout(
+    () => dns.cancel(),
+
+    3000
+  );
+
+  try {
+    /* ======================================
+       CHECK IPV4 AND IPV6 RECORDS
+       ====================================== */
+
+    const results = await Promise.all(
+      (
+        ["A", "AAAA"] as const
+      ).map(
+        async type => {
+          try {
+            return await dns.resolve(
+              host + ".",
+              type
+            );
+
+          } catch (e) {
+            const code =
+              (e as NodeJS.ErrnoException)
+                .code;
+
+            if (
+              code === "ENODATA" ||
+              code === "ENOTFOUND"
+            ) {
+              return [];
+            }
+
+            throw e;
+          }
+        }
+      )
+    );
+
+    /* ======================================
+       NORMALISE RETURNED DNS INFORMATION
+       ====================================== */
+
+    const ips = new Set(
+      results
+        .flat()
+        .map(address)
+    );
+
+    /* ======================================
+       VERIFY AUTHORISED HOSTING DESTINATIONS
+       ====================================== */
+
+    const match =
+      ips.size > 0 &&
+
+      ips.size <= 16 &&
+
+      [...ips].every(
+        ip => allowed.has(ip)
+      );
+
+    return {
+      records,
+
+      check:
+        match
+          ? "matched"
+          : ips.size
+            ? "different"
+            : "missing"
+    };
+
+  } catch {
+    return {
+      records,
+
+      check: "unavailable"
+    };
+
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* ==========================================
+   AUTHENTICATED CUSTOMER DOMAIN API
+   ========================================== */
+
+export async function POST(
+  req: Request
+) {
   try {
     /* VERIFY CUSTOMER IDENTITY */
 
@@ -65,7 +274,7 @@ export async function POST(req: Request) {
     );
 
     /* ======================================
-       VERIFY CUSTOMER REQUEST
+       VALIDATE CUSTOMER REQUEST
        ====================================== */
 
     if (
@@ -78,9 +287,9 @@ export async function POST(req: Request) {
 
       (
         action === "save" &&
+
         (
           confirm !== true ||
-
           typeof host !== "string"
         )
       )
@@ -96,21 +305,51 @@ export async function POST(req: Request) {
 
     /* ======================================
        RETRIEVE OR SAVE WEBSITE DOMAIN
+
+       Existing ownership, payment and
+       deployment verification remains
+       handled by websiteDomain.
        ====================================== */
 
-    return reply(
-      await websiteDomain(
-        user.db,
+    const info = await websiteDomain(
+      user.db,
 
-        id,
+      id,
 
-        user.uid,
+      user.uid,
 
-        action === "save"
-          ? host
-          : undefined
-      )
+      action === "save"
+        ? host
+        : undefined
     );
+
+    /* ======================================
+       VERIFIED CUSTOMER DOMAIN DIAGNOSTICS
+
+       Only perform destination checks once
+       domain ownership has been verified.
+       ====================================== */
+
+    if (
+      info.kind === "existing" &&
+
+      info.state === "verified" &&
+
+      info.host
+    ) {
+      return reply({
+        ...info,
+
+        routing: await routing(
+          hostname(info.host)
+        )
+      });
+    }
+
+    /* RETURN NORMAL DOMAIN INFORMATION */
+
+    return reply(info);
+
   } catch (e) {
     /* UNAUTHORISED DOMAIN REQUEST */
 
