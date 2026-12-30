@@ -107,6 +107,13 @@ export default function CustomerLayout({
         >
           Staff access →
         </Link>
+
+        <Link
+          href="/book/manage"
+          className="underline"
+        >
+          Manage bookings →
+        </Link>
       </nav>
 
       {/* CUSTOMER DASHBOARD INSTALLATION */}
@@ -121,7 +128,7 @@ export default function CustomerLayout({
 
       <WebsiteBilling />
 
-      {/* WEBSITE AND OPTIONAL FEATURE MANAGEMENT */}
+      {/* WEBSITE FEATURE MANAGEMENT */}
 
       <WebsiteFeatures />
 
