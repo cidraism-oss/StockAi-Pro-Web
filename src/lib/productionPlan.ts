@@ -1,4 +1,8 @@
 import {
+  websiteCapability
+} from "./websiteCapabilities";
+
+import {
   databasePlan
 } from "./databasePlan";
 
@@ -15,7 +19,7 @@ import {
 } from "./releaseSource.mjs";
 
 /* ==========================================
-   STOCKAI CORE
+   STOCKAI-PRO
    WEBSITE PRODUCTION CONVERSION PLANNER
    ========================================== */
 
@@ -28,7 +32,6 @@ type Design = {
 
   modules: {
     id: string;
-
     kind: string;
   }[];
 
@@ -38,11 +41,8 @@ type Design = {
 
   assistant: {
     enabled: boolean;
-
     voice: boolean;
-
     microphone: string;
-
     textFallback: boolean;
   };
 };
@@ -67,7 +67,9 @@ export function productionPlan(
     format
   } = source;
 
-  /* VERIFY APPROVED WEBSITE DESIGN */
+  /* ========================================
+     VERIFY APPROVED WEBSITE DESIGN
+     ======================================== */
 
   if (
     mode !== "live" ||
@@ -89,7 +91,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     IDENTIFY APPROVED CUSTOMER MODULES
+     IDENTIFY APPROVED MODULES
      ======================================== */
 
   const ids = design.modules.map(
@@ -98,7 +100,9 @@ export function productionPlan(
 
   const a = design.assistant;
 
-  /* VERIFY MANDATORY AI AND VOICE FEATURES */
+  /* ========================================
+     VERIFY MANDATORY AI AND VOICE
+     ======================================== */
 
   if (
     !ids.includes("ai") ||
@@ -154,7 +158,6 @@ export function productionPlan(
 
   const changes: {
     path: string;
-
     reason: string;
   }[] = [];
 
@@ -220,8 +223,7 @@ export function productionPlan(
       changes.push({
         path,
 
-        reason:
-          "finance_demo"
+        reason: "finance_demo"
       });
 
     } else if (
@@ -229,13 +231,12 @@ export function productionPlan(
         text
       )
     ) {
-      /* IDENTIFY POSSIBLE DEMO FUNCTIONALITY */
+      /* IDENTIFY DEMONSTRATION FUNCTIONALITY */
 
       changes.push({
         path,
 
-        reason:
-          "review_demo_code"
+        reason: "review_demo_code"
       });
     }
   }
@@ -272,33 +273,61 @@ export function productionPlan(
   }
 
   /* ========================================
-     IDENTIFY EXTERNAL SERVICE REQUIREMENTS
+     VERIFY NATIVE PREVIEW REQUIREMENTS
+
+     Shopping and booking demonstration
+     implementations require approved
+     production connections before payment.
+     ======================================== */
+
+  for (const module of design.modules) {
+    const capability = websiteCapability(
+      module.id,
+      module.kind
+    );
+
+    if (
+      capability === "native-preview"
+    ) {
+      changes.push({
+        path:
+          "src/server/features/" +
+          module.id +
+          ".ts",
+
+        reason:
+          "requires_live_" +
+          module.id +
+          "_binding"
+      });
+    }
+  }
+
+  /* ========================================
+     IDENTIFY EXTERNAL PROVIDER REQUIREMENTS
      ======================================== */
 
   const external = design.modules
-
     .filter(
       module =>
         module.kind ===
           "External service"
     )
-
     .map(
       module => module.id
     )
-
     .sort();
+
+  /* VERIFY INTEGRATION SCOPE */
 
   if (
     JSON.stringify(external) !==
 
     JSON.stringify(
       design.integrations
-
         .map(
           item => item.id
         )
-
         .sort()
     )
   ) {
@@ -308,7 +337,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     IDENTIFY REQUIRED PLATFORM SETTINGS
+     REQUIRED PLATFORM ENVIRONMENT SETTINGS
      ======================================== */
 
   const required = new Set([
@@ -323,9 +352,7 @@ export function productionPlan(
 
   /* CUSTOMER FILE STORAGE */
 
-  if (
-    ids.includes("files")
-  ) {
+  if (ids.includes("files")) {
     required.add(
       "FIREBASE_STORAGE_BUCKET"
     );
@@ -333,9 +360,7 @@ export function productionPlan(
 
   /* CUSTOMER PAYMENT INTEGRATION */
 
-  if (
-    ids.includes("payments")
-  ) {
+  if (ids.includes("payments")) {
     required.add(
       "PAYSTACK_SECRET_KEY"
     );
@@ -343,9 +368,7 @@ export function productionPlan(
 
   /* CUSTOMER EMAIL INTEGRATION */
 
-  if (
-    ids.includes("email")
-  ) {
+  if (ids.includes("email")) {
     required.add(
       "RESEND_API_KEY"
     );
@@ -362,32 +385,30 @@ export function productionPlan(
   return {
     schema: 1,
 
-    root:
-      database.root,
+    root: database.root,
 
-    modules:
-      database.approved,
+    modules: database.approved,
 
-    /* REQUIRED DATABASE COLLECTIONS */
+    /* ======================================
+       REQUIRED DATABASE COLLECTIONS
+       ====================================== */
 
     collections:
       database.collections.map(
         collection => ({
-          name:
-            collection.name,
+          name: collection.name,
 
-          service:
-            collection.service,
+          service: collection.service,
 
-          appendOnly:
-            collection.appendOnly,
+          appendOnly: collection.appendOnly,
 
-          index:
-            collection.index
+          index: collection.index
         })
       ),
 
-    /* DATABASE ISOLATION REQUIREMENTS */
+    /* ======================================
+       CUSTOMER DATABASE ISOLATION
+       ====================================== */
 
     databasePolicy: {
       default: "deny",
@@ -399,8 +420,7 @@ export function productionPlan(
 
     /* CUSTOMER DOMAIN REQUIREMENTS */
 
-    domain:
-      design.domain,
+    domain: design.domain,
 
     /* SOURCE CONVERSION REQUIREMENTS */
 
@@ -413,7 +433,9 @@ export function productionPlan(
         financialModule
       ).sort(),
 
-    /* EXTERNAL SERVICE VERIFICATION */
+    /* ======================================
+       EXTERNAL SERVICE VERIFICATION
+       ====================================== */
 
     integrations:
       external.map(
@@ -427,20 +449,20 @@ export function productionPlan(
         })
       ),
 
-    /* RECORD MISSING SETTING NAMES ONLY */
+    /* ======================================
+       MISSING ENVIRONMENT SETTINGS
+       ====================================== */
 
     missingSettings:
       [...required]
-
         .sort()
-
         .filter(
           key =>
             !env[key]?.trim()
         ),
 
     /* ======================================
-       PRODUCTION AI ASSISTANT REQUIREMENTS
+       PRODUCTION AI ASSISTANT
        ====================================== */
 
     assistant: {
@@ -452,7 +474,6 @@ export function productionPlan(
 
       allowedActions: [
         "explain",
-
         "draft"
       ],
 
@@ -460,7 +481,7 @@ export function productionPlan(
     },
 
     /* ======================================
-       MANDATORY PRODUCTION CHECKS
+       MANDATORY PRODUCTION VERIFICATION
        ====================================== */
 
     requiredChecks: [
@@ -477,7 +498,9 @@ export function productionPlan(
       "production_tests"
     ],
 
-    /* ORIGINAL CUSTOMER-APPROVED SOURCE */
+    /* ======================================
+       ORIGINAL CUSTOMER-APPROVED SOURCE
+       ====================================== */
 
     sourceDigest:
       source.digest,
@@ -487,7 +510,9 @@ export function productionPlan(
         JSON.stringify(entries)
       ),
 
-    /* PREVENT PREMATURE PUBLICATION */
+    /* ======================================
+       PREVENT PREMATURE PUBLICATION
+       ====================================== */
 
     deploymentAuthorised: false
   };
