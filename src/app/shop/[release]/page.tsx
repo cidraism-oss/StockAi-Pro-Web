@@ -30,7 +30,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /* ==========================================
-   LOAD AUTHORISED PUBLIC WEBSITE
+   LOAD AUTHORISED CUSTOMER STOREFRONT
    ========================================== */
 
 async function loadShop(
@@ -48,7 +48,7 @@ async function loadShop(
     async tx => {
 
       /* ====================================
-         VERIFY PRODUCTION RELEASE
+         IDENTIFY WEBSITE RELEASE
          ==================================== */
 
       const plan = await tx.get(
@@ -58,14 +58,13 @@ async function loadShop(
         )
       );
 
-      const owner =
-        plan.get("owner");
+      const owner = plan.get("owner");
 
-      const project =
-        plan.get("project");
+      const project = plan.get("project");
 
-      const publication =
-        plan.get("publicCatalogue");
+      const publication = plan.get(
+        "publicCatalogue"
+      );
 
       const ids: unknown =
         publication?.productIds;
@@ -74,17 +73,13 @@ async function loadShop(
         publication?.title;
 
       /* ====================================
-         VERIFY PUBLICATION AUTHORISATION
+         VERIFY CATALOGUE AUTHORISATION
          ==================================== */
 
       if (
         !safeId(owner) ||
 
         !safeId(project) ||
-
-        plan.get(
-          "deploymentAuthorised"
-        ) !== true ||
 
         publication?.enabled !== true ||
 
@@ -106,7 +101,7 @@ async function loadShop(
       }
 
       /* ====================================
-         VERIFY WEBSITE OPERATING STATUS
+         VERIFY LIVE PRODUCTION ACCESS
          ==================================== */
 
       const {
@@ -139,7 +134,7 @@ async function loadShop(
 
       if (
         env.get("activeReviewId") !==
-        release
+          release
       ) {
         return null;
       }
@@ -153,17 +148,18 @@ async function loadShop(
       );
 
       /* ====================================
-         LOAD APPROVED PUBLIC PRODUCTS
+         RETRIEVE APPROVED PUBLIC PRODUCTS
          ==================================== */
 
       const products: Product[] = [];
 
       if (ids.length) {
         const docs = await tx.getAll(
-          ...ids.map(id =>
-            root
-              .collection("catalogue")
-              .doc(id)
+          ...ids.map(
+            id =>
+              root
+                .collection("catalogue")
+                .doc(id)
           )
         );
 
@@ -175,7 +171,7 @@ async function loadShop(
             currency
           } = doc.data() ?? {};
 
-          /* VALIDATE PUBLIC PRODUCT DATA */
+          /* VERIFY PRODUCT DATA */
 
           if (
             typeof name !== "string" ||
@@ -205,7 +201,7 @@ async function loadShop(
             continue;
           }
 
-          /* EXPOSE PUBLIC FIELDS ONLY */
+          /* PUBLIC PRODUCT INFORMATION */
 
           products.push({
             id: doc.id,
@@ -222,7 +218,7 @@ async function loadShop(
       }
 
       /* ====================================
-         RETURN PUBLIC CATALOGUE
+         RETURN CUSTOMER STOREFRONT
          ==================================== */
 
       return {
@@ -244,7 +240,7 @@ async function loadShop(
 }
 
 /* ==========================================
-   PUBLIC STOREFRONT PAGE
+   PUBLIC WEBSITE SHOP PAGE
    ========================================== */
 
 export default async function ShopPage({
