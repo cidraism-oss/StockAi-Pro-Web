@@ -6,6 +6,8 @@ import type {
   DocumentSnapshot
 } from "firebase-admin/firestore";
 
+import { hash } from "./previewAccess.mjs";
+
 import {
   safeId
 } from "./projectFinance";
@@ -16,7 +18,7 @@ import {
 } from "./databaseSchema";
 
 /* ==========================================
-   STOCKAI CORE
+   STOCKAI-PRO
    PRODUCTION ACCESS CONTROL
    ========================================== */
 
@@ -31,7 +33,7 @@ function requireAccess(
 }
 
 /* ==========================================
-   VALIDATE EMPLOYEE PERMISSIONS
+   EMPLOYEE PERMISSION VALIDATION
    ========================================== */
 
 export function validGrants(
@@ -72,7 +74,6 @@ export function validGrants(
 
     if (
       match[2] === "write" &&
-
       [
         "ai",
         "voice",
@@ -88,7 +89,6 @@ export function validGrants(
         !sensitive(match[1]) ||
         value.includes("finance")
       ) &&
-
       (
         match[1] !== "payroll" ||
         value.includes("payroll")
@@ -104,9 +104,7 @@ export function validGrants(
 function sensitive(id: string) {
   return (
     financialModule(id) ||
-
     id === "currency" ||
-
     id === "payments"
   );
 }
@@ -120,13 +118,9 @@ function enabled(
 ) {
   return (
     doc.exists &&
-
     doc.get("active") !== false &&
-
     doc.get("disabled") !== true &&
-
     doc.get("suspended") !== true &&
-
     ![
       "disabled",
       "suspended",
@@ -153,30 +147,23 @@ export async function checkAccount(
     hold
   ] = await tx.getAll(
     db.doc("users/" + uid),
-
     db.doc("customers/" + uid),
-
     db.doc("shieldRestrictions/" + uid)
   );
 
   requireAccess(
     enabled(user) &&
-
     user.get("role") === "customer" &&
-
     enabled(customer)
   );
 
   requireAccess(
     !hold.exists ||
-
     (
       hold.get("actor") === uid &&
-
       Number.isSafeInteger(
         hold.get("until")
       ) &&
-
       hold.get("until") <= Date.now()
     )
   );
@@ -188,11 +175,8 @@ export async function checkAccount(
 
 export const switches = {
   shop: "Product catalogue",
-
   cart: "Shopping cart preference",
-
   booking: "Bookings",
-
   tracking: "Vehicle records"
 };
 
@@ -200,18 +184,14 @@ export type Switch =
   keyof typeof switches;
 
 /* ==========================================
-   VERIFY CUSTOMER FEATURE SETTINGS
+   CUSTOMER FEATURE SETTINGS
    ========================================== */
 
 export function featureSettings(
   row: DocumentSnapshot,
-
   schemaId: string,
-
   approved: string[]
 ) {
-  /* IDENTIFY APPROVED CUSTOMER FEATURES */
-
   const selected = Object.keys(switches)
     .filter(
       key =>
@@ -222,68 +202,45 @@ export function featureSettings(
         )
     ) as Switch[];
 
-  /*
-    Approved operational modules remain
-    enabled by default.
-
-    Shopping cart requires separate opt-in.
-  */
+  /* Shopping carts require explicit opt-in. */
 
   if (!row.exists) {
     return {
       version: 0,
-
       selected,
-
-      enabled:
-        selected.filter(
-          key => key !== "cart"
-        ) as Switch[]
+      enabled: selected.filter(
+        key => key !== "cart"
+      ) as Switch[]
     };
   }
 
-  const version =
-    row.get("version");
-
-  const enabled =
-    row.get("enabled");
-
-  /* VERIFY SAVED FEATURE CONFIGURATION */
+  const version = row.get("version");
+  const enabled = row.get("enabled");
 
   requireAccess(
     row.get("schemaId") === schemaId &&
-
     Number.isSafeInteger(version) &&
-
     version > 0 &&
-
     Array.isArray(enabled) &&
-
     enabled.every(
       key => selected.includes(key)
     ) &&
-
-    new Set(enabled).size ===
-      enabled.length &&
-
+    new Set(enabled).size === enabled.length &&
     (
       !enabled.includes("cart") ||
-
       enabled.includes("shop")
     )
   );
 
   return {
     version: version as number,
-
     selected,
-
     enabled: enabled as Switch[]
   };
 }
 
 /* ==========================================
-   SUPPORTED PRODUCTION OPERATIONS
+   SUPPORTED OPERATIONS
    ========================================== */
 
 type Operation =
@@ -295,22 +252,277 @@ type Operation =
   | "draft";
 
 /* ==========================================
-   VERIFY CUSTOMER PRODUCTION ACCESS
+   VERIFY LIVE WEBSITE ASSOCIATION
+   ========================================== */
+
+async function matchRelease(
+  db: Firestore,
+  tx: Transaction,
+  env: DocumentSnapshot,
+  owner: string,
+  project: string,
+  id: string,
+  live: Record<string, any>
+) {
+  const schema = env.get("schemaId");
+
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{64}$/.test(id) ||
+    env.get("owner") !== owner ||
+    env.get("project") !== project ||
+    env.get("environment") !== "live-production" ||
+    !["registered", "active"].includes(
+      env.get("status")
+    )
+  ) {
+    return null;
+  }
+
+  const [
+    binding,
+    plan,
+    purchase
+  ] = await tx.getAll(
+    env.ref.collection("_releases").doc(id),
+
+    db.doc(
+      "coreWebsiteConversionPlans/" + id
+    ),
+
+    db.doc(
+      "appBuilderPurchases/" + project
+    )
+  );
+
+  const job = plan.get("job");
+  const receipt = plan.get("receipt");
+  const b = live.binding;
+  const t = b?.target;
+
+  /* VERIFY SOURCE AND PROJECT IDENTITY */
+
+  if (
+    !/^[a-f0-9]{64}$/.test(schema) ||
+    !safeId(job) ||
+    !/^brief-[a-f0-9]{64}$/.test(job) ||
+    !receipt ||
+
+    id !== hash(
+      JSON.stringify([
+        "live",
+        owner,
+        project,
+        job,
+        receipt
+      ])
+    ) ||
+
+    project !== "project-" + hash(
+      JSON.stringify([
+        owner,
+        job,
+        "live"
+      ])
+    ) ||
+
+    binding.get("schemaId") !== schema ||
+    binding.get("owner") !== owner ||
+    binding.get("project") !== project ||
+    binding.get("reviewId") !== id ||
+
+    binding.get("architecture") !==
+      plan.get("architecture") ||
+
+    plan.get("reviewId") !== id ||
+    plan.get("mode") !== "live" ||
+    plan.get("owner") !== owner ||
+    plan.get("project") !== project ||
+    plan.get("root") !== env.ref.path ||
+    plan.get("databaseSchemaId") !== schema ||
+
+    plan.get("sourceDigest") !==
+      binding.get("sourceDigest") ||
+
+    plan.get("deploymentAuthorised") !== false ||
+    plan.get("status") !== "planned" ||
+
+    live.reviewId !== id ||
+    live.state !== "live" ||
+
+    !Number.isSafeInteger(live.validUntil) ||
+    live.validUntil <= Date.now() ||
+
+    !t ||
+    t.reviewId !== id ||
+    t.owner !== owner ||
+    t.project !== project ||
+    t.job !== job ||
+
+    b.receipt !== receipt ||
+    !b.paymentDigest ||
+
+    live.url !== "https://" + t.host + "/" ||
+
+    purchase.get("reviewId") !== id ||
+    purchase.get("quoteId") !== job ||
+    purchase.get("ownerUid") !== owner ||
+    purchase.get("status") !== "paid" ||
+    purchase.get("mode") !== "live" ||
+    purchase.get("productType") !== "website" ||
+
+    purchase.get("digest") !==
+      b.paymentDigest ||
+
+    purchase.get("approvedReceipt") !==
+      receipt
+  ) {
+    return null;
+  }
+
+  /* VERIFY AGREEMENT AND CUSTOMER PAYMENT */
+
+  const [
+    agreement,
+    payment
+  ] = await tx.getAll(
+    db.doc("coreAgreements/" + job),
+    db.doc("coreWebsitePayments/" + job)
+  );
+
+  if (
+    agreement.get("digest") !==
+      b.paymentDigest ||
+
+    agreement.get("owner") !== owner ||
+
+    agreement.get("receipt.project") !==
+      project ||
+
+    agreement.get("terms.mode") !== "live" ||
+
+    agreement.get("terms.engine") !==
+      "website" ||
+
+    agreement.get("paymentStatus") !==
+      "verified" ||
+
+    payment.get("state") !== "verified" ||
+    payment.get("mode") !== "live" ||
+    payment.get("uid") !== owner ||
+    payment.get("project") !== project ||
+
+    payment.get("digest") !==
+      b.paymentDigest
+  ) {
+    return null;
+  }
+
+  return plan;
+}
+
+/* ==========================================
+   READ CURRENT VERIFIED WEBSITE RELEASE
+   ========================================== */
+
+export async function verifiedRelease(
+  db: Firestore,
+  tx: Transaction,
+  env: DocumentSnapshot,
+  owner: string,
+  project: string
+) {
+  const id = env.get("activeReviewId");
+
+  if (
+    typeof id !== "string" ||
+    !/^[a-f0-9]{64}$/.test(id)
+  ) {
+    return null;
+  }
+
+  const live = await tx.get(
+    db.doc("coreWebsiteLive/" + id)
+  );
+
+  return matchRelease(
+    db,
+    tx,
+    env,
+    owner,
+    project,
+    id,
+    live.data() ?? {}
+  );
+}
+
+/* ==========================================
+   CONNECT CONFIRMED WEBSITE TO CUSTOMER
+   PRODUCTION DATABASE
+   ========================================== */
+
+export async function bindConfirmedWebsite(
+  db: Firestore,
+  tx: Transaction,
+  id: string,
+  live: Record<string, any>
+) {
+  const {
+    owner,
+    project
+  } = live.binding?.target ?? {};
+
+  if (
+    !safeId(owner) ||
+    !safeId(project)
+  ) {
+    return false;
+  }
+
+  const root = db.doc(
+    "tenants/" +
+    owner +
+    "/projects/" +
+    project +
+    "/environments/live-production"
+  );
+
+  const env = await tx.get(root);
+
+  const release = await matchRelease(
+    db,
+    tx,
+    env,
+    owner,
+    project,
+    id,
+    live
+  );
+
+  if (!release) {
+    return false;
+  }
+
+  if (env.get("activeReviewId") !== id) {
+    tx.update(root, {
+      activeReviewId: id
+    });
+  }
+
+  return true;
+}
+
+/* ==========================================
+   CUSTOMER PRODUCTION ACCESS
    ========================================== */
 
 export async function productionAccess(
   db: Firestore,
-
   tx: Transaction,
-
   uid: string,
-
   owner: string,
-
   project: string,
-
   action: Operation,
-
   feature: string
 ) {
   requireAccess(
@@ -321,17 +533,11 @@ export async function productionAccess(
     ].every(safeId)
   );
 
-  /* IDENTIFY CUSTOMER PRODUCTION DATABASE */
-
   const root = db.doc(
     "tenants/" +
-
     owner +
-
     "/projects/" +
-
     project +
-
     "/environments/live-production"
   );
 
@@ -352,21 +558,18 @@ export async function productionAccess(
     db.doc("settings/coreEngines")
   );
 
-  const approved =
-    config.get("modules");
+  const approved = config.get("modules");
 
   /* VERIFY DATABASE OWNERSHIP */
 
   requireAccess(
     env.get("owner") === owner &&
-
     env.get("project") === project &&
 
     env.get("environment") ===
       "live-production" &&
 
     config.get("owner") === owner &&
-
     config.get("project") === project &&
 
     config.get("environment") ===
@@ -389,42 +592,24 @@ export async function productionAccess(
     )
   );
 
-  /* VERIFY BUSINESS OWNER */
-
-  await checkAccount(
-    db,
-    tx,
-    owner
-  );
-
-  /* VERIFY EMPLOYEE ACCOUNT */
+  await checkAccount(db, tx, owner);
 
   if (uid !== owner) {
-    await checkAccount(
-      db,
-      tx,
-      uid
-    );
+    await checkAccount(db, tx, uid);
   }
 
-  /* ========================================
-     OWNER MANAGEMENT AND FEATURE SETTINGS
-     ======================================== */
+  /* OWNER MANAGEMENT AND SETTINGS */
 
   if (
     action === "manage" ||
-
     action === "settings"
   ) {
     requireAccess(
       uid === owner &&
-
       (
         action === "settings" ||
-
         approved.includes("auth")
       ) &&
-
       [
         "registered",
         "active"
@@ -433,20 +618,14 @@ export async function productionAccess(
 
     return {
       root,
-
       approved: approved as string[],
-
       owner,
-
       project,
-
       uid
     };
   }
 
-  /* ========================================
-     VERIFY LIVE WEBSITE OPERATING STATUS
-     ======================================== */
+  /* VERIFY WEBSITE OPERATING STATUS */
 
   requireAccess(
     [
@@ -457,23 +636,20 @@ export async function productionAccess(
     ].includes(action) &&
 
     flags.get("core") === true &&
-
     flags.get("website") === true &&
-
     platform.exists &&
 
     platform.get("maintenance") !== true &&
 
-    env.get("status") === "active" &&
+    ["registered", "active"].includes(
+      env.get("status")
+    ) &&
 
     approved.includes(feature) &&
-
     feature !== "auth"
   );
 
-  /* ========================================
-     ENFORCE CUSTOMER FEATURE SWITCHES
-     ======================================== */
+  /* ENFORCE CUSTOMER FEATURE SWITCHES */
 
   const settings = featureSettings(
     await tx.get(
@@ -497,112 +673,37 @@ export async function productionAccess(
     );
   }
 
-  /* ========================================
-     VERIFY ACTIVE WEBSITE RELEASE
-     ======================================== */
+  /* VERIFY THE ACTIVE LIVE RELEASE */
 
-  const id =
-    env.get("activeReviewId");
-
-  requireAccess(
-    typeof id === "string" &&
-
-    /^[a-f0-9]{64}$/.test(id)
+  const plan = await verifiedRelease(
+    db,
+    tx,
+    env,
+    owner,
+    project
   );
 
-  const [
-    binding,
-    plan
-  ] = await tx.getAll(
-    root
-      .collection("_releases")
-      .doc(id),
+  requireAccess(plan);
 
-    db.doc(
-      "coreWebsiteConversionPlans/" + id
-    )
-  );
-
-  requireAccess(
-    binding.get("schemaId") ===
-      env.get("schemaId") &&
-
-    binding.get("owner") === owner &&
-
-    binding.get("project") === project &&
-
-    binding.get("reviewId") === id &&
-
-    plan.get("reviewId") === id &&
-
-    plan.get("mode") === "live" &&
-
-    plan.get("owner") === owner &&
-
-    plan.get("project") === project &&
-
-    plan.get("databaseSchemaId") ===
-      env.get("schemaId") &&
-
-    plan.get("sourceDigest") ===
-      binding.get("sourceDigest") &&
-
-    plan.get("deploymentAuthorised") ===
-      true &&
-
-    safeId(plan.get("job"))
-  );
-
-  /* ========================================
-     VERIFY PAYMENT ELIGIBILITY
-     ======================================== */
-
-  const agreement = await tx.get(
-    db.doc(
-      "coreAgreements/" +
-      plan.get("job")
-    )
-  );
-
-  requireAccess(
-    agreement.get("owner") === owner &&
-
-    agreement.get("receipt.project") ===
-      project &&
-
-    agreement.get("terms.mode") ===
-      "live" &&
-
-    agreement.get("terms.engine") ===
-      "website" &&
-
-    agreement.get("paymentStatus") ===
-      "verified"
-  );
-
-  /* ========================================
-     AI ASSISTANT ACCESS RESTRICTIONS
-     ======================================== */
+  /* AI ASSISTANT ACCESS */
 
   const assistant =
     action === "explain" ||
-
     action === "draft";
 
   if (assistant) {
-    const allowed =
-      plan.get("assistant.allowedActions");
+    const allowed = plan.get(
+      "assistant.allowedActions"
+    );
 
     requireAccess(
       approved.includes("ai") &&
-
       Array.isArray(allowed) &&
-
       allowed.includes(action)
     );
   }
 
-  /* RESTRICT SENSITIVE WRITE OPERATIONS */
+  /* RESTRICT SENSITIVE WRITES */
 
   if (action === "write") {
     requireAccess(
@@ -615,9 +716,7 @@ export async function productionAccess(
     );
   }
 
-  /* ========================================
-     VERIFY EMPLOYEE PERMISSIONS
-     ======================================== */
+  /* VERIFY EMPLOYEE PERMISSIONS */
 
   if (uid !== owner) {
     requireAccess(
@@ -630,20 +729,14 @@ export async function productionAccess(
         .doc(uid)
     );
 
-    const grants =
-      member.get("grants");
+    const grants = member.get("grants");
 
     requireAccess(
       enabled(member) &&
-
       member.get("active") === true &&
-
       member.get("role") === "staff" &&
-
       member.get("subject") === uid &&
-
       member.get("owner") === owner &&
-
       member.get("project") === project &&
 
       validGrants(
@@ -653,9 +746,7 @@ export async function productionAccess(
 
       grants.includes(
         feature +
-
         ":" +
-
         (
           action === "write"
             ? "write"
@@ -665,29 +756,22 @@ export async function productionAccess(
 
       (
         !assistant ||
-
         grants.includes("ai:read")
       )
     );
   }
 
-  /* RETURN AUTHORISED PRODUCTION CONTEXT */
-
   return {
     root,
-
     approved: approved as string[],
-
     owner,
-
     project,
-
     uid
   };
 }
 
 /* ==========================================
-   STOCKAI-PRO OPTIONAL COMMERCE ACCESS
+   OPTIONAL E-COMMERCE ACCESS
    ========================================== */
 
 export async function orderAccess(
@@ -697,8 +781,6 @@ export async function orderAccess(
   owner: string,
   project: string
 ) {
-  /* VERIFY LIVE WEBSITE AND SHOP ACCESS */
-
   const access = await productionAccess(
     db,
     tx,
@@ -714,9 +796,10 @@ export async function orderAccess(
     approved
   } = access;
 
-  /* READ CURRENT WEBSITE FEATURE SETTINGS */
-
-  const [env, row] = await tx.getAll(
+  const [
+    env,
+    row
+  ] = await tx.getAll(
     root,
 
     root
@@ -730,14 +813,9 @@ export async function orderAccess(
     approved
   );
 
-  /* REQUIRE EXPLICIT CART ACTIVATION */
-
   requireAccess(
     state.enabled.includes("cart")
   );
 
   return access;
 }
-
-
-
