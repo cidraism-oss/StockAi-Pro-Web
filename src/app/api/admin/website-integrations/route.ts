@@ -49,6 +49,179 @@ function reply(
 }
 
 /* ==========================================
+   PROVIDER VERIFICATION RESULT
+   ========================================== */
+
+type Check = {
+  domain: string;
+
+  checkedAt: number;
+
+  passed: boolean;
+};
+
+/* ==========================================
+   RESEND SENDER DOMAIN VERIFICATION
+   ========================================== */
+
+async function checkSender(): Promise<Check> {
+  const key =
+    process.env.RESEND_API_KEY?.trim();
+
+  const from =
+    process.env.RESEND_FROM?.trim() || "";
+
+  const address =
+    from.match(
+      /^[^<>\r\n]*<([^<>]+)>$/
+    )?.[1] || from;
+
+  const domain = address
+    .match(
+      /^[^\s@,;<>]+@([a-z0-9.-]+\.[a-z]{2,})$/i
+    )?.[1]
+    ?.toLowerCase();
+
+  /* VERIFY PLATFORM CONFIGURATION */
+
+  if (
+    !key ||
+    !domain ||
+    /[\r\n]/.test(from)
+  ) {
+    throw new Blocked(
+      "Check the Resend key and sender address.",
+
+      503
+    );
+  }
+
+  const signal =
+    AbortSignal.timeout(8000);
+
+  const url = new URL(
+    "https://api.resend.com/domains?limit=100"
+  );
+
+  /* ========================================
+     RETRIEVE VERIFIED RESEND DOMAINS
+     ======================================== */
+
+  for (
+    let page = 0;
+    page < 5;
+    page++
+  ) {
+    const res = await fetch(
+      url,
+
+      {
+        headers: {
+          Authorization:
+            "Bearer " + key
+        },
+
+        signal,
+
+        cache: "no-store",
+
+        redirect: "error"
+      }
+    );
+
+    /* VERIFY PROVIDER PERMISSIONS */
+
+    if (
+      res.status === 401 ||
+      res.status === 403
+    ) {
+      throw new Blocked(
+        "Resend did not allow domain lookup. Check the key permissions.",
+
+        503
+      );
+    }
+
+    if (!res.ok) {
+      throw new Blocked(
+        "Resend is unavailable. Please retry later.",
+
+        503
+      );
+    }
+
+    const data = await res.json();
+
+    if (!Array.isArray(data.data)) {
+      throw Error(
+        "Invalid domain list"
+      );
+    }
+
+    /* MATCH THE CONFIGURED SENDER DOMAIN */
+
+    const match = data.data.find(
+      (d: {
+        name?: string;
+      }) =>
+        d?.name?.toLowerCase() === domain
+    );
+
+    if (match) {
+      return {
+        domain,
+
+        checkedAt: Date.now(),
+
+        passed:
+          match.status === "verified" &&
+
+          match.capabilities?.sending ===
+            "enabled"
+      };
+    }
+
+    /* NO MATCHING DOMAIN FOUND */
+
+    if (data.has_more === false) {
+      return {
+        domain,
+
+        checkedAt: Date.now(),
+
+        passed: false
+      };
+    }
+
+    /* RETRIEVE NEXT PROVIDER RESULT PAGE */
+
+    const cursor =
+      data.data.at(-1)?.id;
+
+    if (
+      data.has_more !== true ||
+
+      typeof cursor !== "string" ||
+
+      !cursor
+    ) {
+      break;
+    }
+
+    url.searchParams.set(
+      "after",
+      cursor
+    );
+  }
+
+  throw new Blocked(
+    "Domain lookup incomplete. Review the sender in Resend.",
+
+    503
+  );
+}
+
+/* ==========================================
    IDENTIFY PROJECT INTEGRATIONS
    ========================================== */
 
@@ -105,9 +278,7 @@ function describe(
     return null;
   }
 
-  /* ========================================
-     VERIFY EXISTING REVIEW VERSION
-     ======================================== */
+  /* VERIFY EXISTING REVIEW VERSION */
 
   const saved = review.data();
 
@@ -190,6 +361,33 @@ function describe(
     return null;
   }
 
+  /* ========================================
+     RETRIEVE PREVIOUS SENDER VERIFICATION
+     ======================================== */
+
+  const last = current
+    ? saved?.senderCheck
+    : null;
+
+  const senderCheck: Check | null =
+    last &&
+
+    typeof last.domain === "string" &&
+
+    typeof last.passed === "boolean" &&
+
+    Number.isSafeInteger(last.checkedAt)
+
+      ? {
+          domain: last.domain,
+
+          checkedAt: last.checkedAt,
+
+          passed: last.passed
+        }
+
+      : null;
+
   return {
     job: job.id,
 
@@ -198,6 +396,8 @@ function describe(
     digest: a.digest,
 
     status: b.status || "unknown",
+
+    senderCheck,
 
     version: current
       ? saved?.version ?? 0
@@ -282,9 +482,7 @@ async function handle(req: Request) {
         );
 
       if (after) {
-        query = query.startAfter(
-          after
-        );
+        query = query.startAfter(after);
       }
 
       /* LIMIT DATABASE READS PER REQUEST */
@@ -311,9 +509,7 @@ async function handle(req: Request) {
               "demo"
         );
 
-      /* ====================================
-         RETRIEVE CUSTOMER ARCHITECTURES
-         ==================================== */
+      /* RETRIEVE CUSTOMER ARCHITECTURES */
 
       const records = rows.length
 
@@ -355,26 +551,42 @@ async function handle(req: Request) {
     }
 
     /* ======================================
-       UPDATE INTEGRATION REVIEW STATUS
+       UPDATE OR VERIFY INTEGRATION
        ====================================== */
 
     const {
       job,
+
       digest,
+
       service,
+
       state,
-      version
+
+      version,
+
+      action
     } = await readJson(
       req,
       2048
     );
+
+    const checking =
+      action === "checkSender";
 
     if (
       !valid(job) ||
 
       typeof service !== "string" ||
 
-      !states.includes(state) ||
+      (
+        checking
+
+          ? service !== "email"
+
+          : action !== undefined ||
+            !states.includes(state)
+      ) ||
 
       !Number.isSafeInteger(version) ||
 
@@ -389,12 +601,70 @@ async function handle(req: Request) {
 
     const target = reviews.doc(job);
 
+    let check: Check | null = null;
+
+    /* ======================================
+       VERIFY EMAIL PROVIDER CONNECTION
+       ====================================== */
+
+    if (checking) {
+      const [
+        build,
+
+        design,
+
+        prior
+      ] = await user.db.getAll(
+        ref,
+
+        ref
+          .collection("artifacts")
+          .doc("architecture-v1"),
+
+        target
+      );
+
+      const item = describe(
+        build,
+        design,
+        prior
+      );
+
+      if (
+        !item ||
+
+        item.digest !== digest ||
+
+        item.version !== version ||
+
+        !item.services.some(
+          s => s.id === "email"
+        )
+      ) {
+        throw new Blocked(
+          "Refresh the project before checking email.",
+
+          409
+        );
+      }
+
+      /* CALL PROVIDER OUTSIDE TRANSACTION */
+
+      check = await checkSender();
+    }
+
+    /* ======================================
+       SAVE INTEGRATION REVIEW
+       ====================================== */
+
     const result =
       await user.db.runTransaction(
         async tx => {
           const [
             build,
+
             design,
+
             prior
           ] = await tx.getAll(
             ref,
@@ -443,15 +713,37 @@ async function handle(req: Request) {
             );
           }
 
-          selected.state = state;
+          /* ==================================
+             APPLY PROVIDER VERIFICATION
+             ================================== */
+
+          if (check) {
+            item.senderCheck = check;
+
+            if (
+              [
+                "pending",
+                "provider",
+                "testing"
+              ].includes(
+                selected.state
+              )
+            ) {
+              selected.state =
+                check.passed
+
+                  ? "testing"
+
+                  : "provider";
+            }
+          } else {
+            selected.state = state;
+          }
 
           item.version++;
 
           /* ==================================
-             SAVE REVIEW INFORMATION
-
-             Existing build, payment and
-             publication records remain intact.
+             SAVE PROJECT REVIEW INFORMATION
              ================================== */
 
           tx.set(
@@ -472,6 +764,9 @@ async function handle(req: Request) {
               updatedAt: Date.now(),
 
               updatedBy: user.uid,
+
+              senderCheck:
+                item.senderCheck,
 
               states: Object.fromEntries(
                 item.services.map(
