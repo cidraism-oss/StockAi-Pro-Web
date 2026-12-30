@@ -1,4 +1,6 @@
-import { identity } from "@/lib/identity";
+import {
+  identity
+} from "@/lib/identity";
 
 import {
   AccessDenied
@@ -19,11 +21,52 @@ import {
 } from "@/lib/websitePayment";
 
 /* ==========================================
-   STOCKAI-PRO
-   WEBSITE PAYMENT API
+   STOCKAI-PRO WEBSITE PAYMENT API
    ========================================== */
 
 export const runtime = "nodejs";
+
+/* ==========================================
+   INVOICE PRINTABILITY VALIDATION
+   ========================================== */
+
+function printable(
+  value: unknown,
+  limit: number
+) {
+  if (typeof value !== "string") {
+    return false;
+  }
+
+  const text = value
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[–—]/g, "-")
+    .replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"');
+
+  return (
+    text.length > 0 &&
+
+    text.length <= limit &&
+
+    /^[\x20-\x7e\xa0-\xff]+$/.test(text)
+  );
+}
+
+/* ==========================================
+   VAT NUMBER FORMAT VALIDATION
+   ========================================== */
+
+function vat(value: unknown) {
+  return (
+    typeof value === "string" &&
+
+    /^4\d{9}$/.test(
+      value.trim()
+    )
+  );
+}
 
 /* ==========================================
    PRIVATE PAYMENT RESPONSE
@@ -55,7 +98,9 @@ export async function POST(req: Request) {
 
     if (
       user?.role !== "customer" ||
+
       typeof user.email !== "string" ||
+
       !user.email.trim()
     ) {
       throw new AccessDenied();
@@ -82,6 +127,7 @@ export async function POST(req: Request) {
 
     if (
       typeof id !== "string" ||
+
       !/^brief-[a-f0-9]{64}$/.test(id)
     ) {
       throw new Blocked(
@@ -91,10 +137,6 @@ export async function POST(req: Request) {
 
     /* ======================================
        VERIFY EXISTING PAYMENT
-
-       Existing transactions must remain
-       verifiable independently of whether
-       a new checkout can be initiated.
        ====================================== */
 
     if (action === "verify") {
@@ -122,9 +164,6 @@ export async function POST(req: Request) {
 
     /* ======================================
        VERIFY LIVE WEBSITE APPROVAL
-
-       Test customers retain their existing
-       separate testing workflow.
        ====================================== */
 
     if (
@@ -132,7 +171,7 @@ export async function POST(req: Request) {
       uid
     ) {
       await db.runTransaction(
-        async (tx) => {
+        async tx => {
           const agreement = (
             await tx.get(
               db.doc(
@@ -145,15 +184,18 @@ export async function POST(req: Request) {
 
           if (
             !agreement ||
+
             agreement.owner !== uid
           ) {
             throw new AccessDenied();
           }
 
-          const a = agreement.approval;
+          const a =
+            agreement.approval;
 
           const project =
             "project-" +
+
             hash(
               JSON.stringify([
                 uid,
@@ -168,34 +210,53 @@ export async function POST(req: Request) {
 
           if (
             !a ||
+
             agreement.terms?.engine !==
               "website" ||
+
             agreement.terms.mode !==
               "live" ||
+
             agreement.receipt?.project !==
               project ||
+
             a.digest !== agreement.digest ||
+
             !Number.isSafeInteger(a.version) ||
+
             a.version < 1 ||
-            a.version !== agreement.terms.version ||
+
+            a.version !==
+              agreement.terms.version ||
+
             a.version !==
               agreement.receipt.version ||
+
             !Number.isSafeInteger(a.round) ||
+
             a.round < 0 ||
+
             a.round > 4 ||
+
             !Number.isSafeInteger(
               a.approvedAt
             ) ||
+
             a.approvedAt <= 0 ||
+
             !Number.isSafeInteger(
               agreement.receipt.acceptedAt
             ) ||
+
             a.approvedAt >
               agreement.receipt.acceptedAt ||
+
             typeof a.receipt !== "string" ||
+
             !/^package-v1-[a-f0-9]{64}$/.test(
               a.receipt
             ) ||
+
             a.reviewId !==
               hash(
                 JSON.stringify([
@@ -209,6 +270,7 @@ export async function POST(req: Request) {
           ) {
             throw new Blocked(
               "Website approval is missing or outdated. Contact support before paying.",
+
               409
             );
           }
@@ -221,7 +283,7 @@ export async function POST(req: Request) {
             await tx.get(
               db.doc(
                 "coreWebsiteReviews/" +
-                a.reviewId
+                  a.reviewId
               )
             )
           ).data();
@@ -232,20 +294,187 @@ export async function POST(req: Request) {
 
           if (
             !review ||
+
             review.state !== "approved" ||
+
             review.owner !== uid ||
+
             review.mode !== "live" ||
+
             review.project !== project ||
+
             review.job !== id ||
+
             review.receipt !== a.receipt ||
-            review.previewDigest !== a.digest ||
+
+            review.previewDigest !==
+              a.digest ||
+
             review.previewVersion !==
               a.version ||
-            review.approvedRound !== a.round ||
-            review.createdAt !== a.approvedAt
+
+            review.approvedRound !==
+              a.round ||
+
+            review.createdAt !==
+              a.approvedAt
           ) {
             throw new Blocked(
               "Website approval could not be confirmed. Contact support.",
+
+              409
+            );
+          }
+
+          /* ==================================
+             PRESERVE VERIFIED PAYMENTS
+             ================================== */
+
+          if (
+            agreement.paymentStatus ===
+            "verified"
+          ) {
+            return;
+          }
+
+          /* ==================================
+             RETRIEVE INVOICE CONFIGURATION
+             ================================== */
+
+          const [
+            supplier,
+            profile
+          ] = await tx.getAll(
+            db.doc(
+              "settings/websiteBilling"
+            ),
+
+            db.doc(
+              "customers/" + uid
+            )
+          );
+
+          const s = supplier.data();
+
+          const c = profile.data();
+
+          const taxable =
+            s?.taxMode ===
+            "vat_inclusive_15";
+
+          /* ==================================
+             VERIFY STOCKAI-PRO BILLING SETUP
+             ================================== */
+
+          if (
+            !s ||
+
+            (
+              !taxable &&
+              s.taxMode !== "non_vendor"
+            ) ||
+
+            !printable(
+              s.legalName,
+              180
+            ) ||
+
+            !printable(
+              s.address,
+              320
+            ) ||
+
+            (
+              s.registrationNumber &&
+
+              !printable(
+                s.registrationNumber,
+                50
+              )
+            ) ||
+
+            (
+              taxable
+                ? !vat(s.vatNumber)
+                : !!s.vatNumber
+            )
+          ) {
+            throw new Blocked(
+              "Website invoicing is unavailable. Please contact support before paying.",
+
+              503
+            );
+          }
+
+          /* ==================================
+             VALIDATE CUSTOMER EMAIL
+             ================================== */
+
+          if (!printable(email, 254)) {
+            throw new Blocked(
+              "Please contact support about your account email.",
+
+              409
+            );
+          }
+
+          /* ==================================
+             VERIFY CUSTOMER BILLING DETAILS
+             ================================== */
+
+          const full =
+            taxable &&
+
+            agreement.terms.price >
+              500000;
+
+          if (
+            !c ||
+
+            !printable(
+              c.billingName ||
+              c.companyName ||
+              c.contactName,
+
+              180
+            ) ||
+
+            (
+              (
+                full ||
+                c.billingAddress
+              ) &&
+
+              !printable(
+                c.billingAddress,
+                320
+              )
+            ) ||
+
+            (
+              (
+                c.vatNumber ||
+
+                (
+                  taxable &&
+                  c.vatRegistered === true
+                )
+              ) &&
+
+              !vat(c.vatNumber)
+            ) ||
+
+            (
+              full &&
+
+              !c.vatNumber &&
+
+              c.vatRegistered !== false
+            )
+          ) {
+            throw new Blocked(
+              "Complete Website invoice details below the quote, save, then select Continue to Paystack again.",
+
               409
             );
           }
@@ -255,10 +484,6 @@ export async function POST(req: Request) {
 
     /* ======================================
        INITIALISE WEBSITE BUILD PAYMENT
-
-       Existing payment service independently
-       verifies pricing, ownership, operating
-       mode and payment availability.
        ====================================== */
 
     return reply(
@@ -278,6 +503,7 @@ export async function POST(req: Request) {
           message:
             "Payment unavailable for this account."
         },
+
         403
       );
     }
@@ -289,6 +515,7 @@ export async function POST(req: Request) {
         {
           message: e.message
         },
+
         e.status
       );
     }
@@ -300,6 +527,7 @@ export async function POST(req: Request) {
         message:
           "Unable to confirm the result. Check status before paying again."
       },
+
       503
     );
   }
