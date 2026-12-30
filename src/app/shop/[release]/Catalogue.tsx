@@ -11,8 +11,7 @@ import {
 } from "next/navigation";
 
 /* ==========================================
-   STOCKAI-PRO
-   PUBLIC CATALOGUE AND CUSTOMER CHECKOUT
+   STOCKAI-PRO CUSTOMER STOREFRONT
    ========================================== */
 
 export type Product = {
@@ -23,16 +22,35 @@ export type Product = {
   currency: string;
 };
 
-/* ==========================================
-   INTERNATIONAL CURRENCY FORMATTING
-   ========================================== */
+const button = `
+  rounded-lg
+  bg-cyan-200
+  px-4
+  py-2
+  font-semibold
+  text-slate-950
+  hover:bg-cyan-100
+  disabled:opacity-50
+`;
+
+const input = `
+  w-full
+  rounded-lg
+  border
+  border-slate-600
+  bg-slate-900
+  p-3
+  text-white
+  focus:border-cyan-300
+`;
 
 function money(
-  amount: number,
+  n: number,
   currency: string
 ) {
   const fmt = new Intl.NumberFormat(
     "en-ZA",
+
     {
       style: "currency",
 
@@ -43,7 +61,7 @@ function money(
   );
 
   return fmt.format(
-    amount /
+    n /
     10 ** (
       fmt.resolvedOptions()
         .maximumFractionDigits ?? 2
@@ -52,20 +70,49 @@ function money(
 }
 
 /* ==========================================
-   PUBLIC CATALOGUE
+   DIRECT PAYMENT SERVICE
+   ========================================== */
+
+async function direct(body: object) {
+  const res = await fetch(
+    "/api/shop/direct",
+
+    {
+      method: "POST",
+
+      headers: {
+        "Content-Type": "application/json"
+      },
+
+      cache: "no-store",
+
+      body: JSON.stringify(body)
+    }
+  );
+
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw Error(
+      data.message ||
+      "Contact the seller before retrying."
+    );
+  }
+
+  return data;
+}
+
+/* ==========================================
+   PUBLIC PRODUCT CATALOGUE
    ========================================== */
 
 export default function Catalogue({
   title,
-
   products,
-
   cartEnabled
 }: {
   title: string;
-
   products: Product[];
-
   cartEnabled: boolean;
 }) {
   const {
@@ -74,14 +121,10 @@ export default function Catalogue({
     release: string;
   }>();
 
-  /* ========================================
-     CUSTOMER INTERFACE STATE
-     ======================================== */
-
-  const [search, setSearch] =
+  const [search, filter] =
     useState("");
 
-  const [cart, setCart] =
+  const [cart, update] =
     useState(
       new Map<string, number>()
     );
@@ -95,18 +138,17 @@ export default function Catalogue({
   const [receipt, show] =
     useState("");
 
-  const [retry, setRetry] =
+  const [ticket, offer] =
+    useState("");
+
+  const [retry, freeze] =
     useState(false);
 
-  const sending =
-    useRef(false);
+  const sending = useRef(false);
 
-  const pending =
-    useRef("");
+  const pending = useRef("");
 
-  /* ========================================
-     SHOPPING CART CALCULATIONS
-     ======================================== */
+  /* SHOPPING CART CALCULATIONS */
 
   const lines = products.filter(
     p => cart.has(p.id)
@@ -124,9 +166,7 @@ export default function Catalogue({
     0
   );
 
-  /* ========================================
-     PRODUCT SEARCH
-     ======================================== */
+  /* PRODUCT SEARCH */
 
   const visible = products.filter(
     p =>
@@ -137,28 +177,23 @@ export default function Catalogue({
       )
         .toLowerCase()
         .includes(
-          search
-            .trim()
-            .toLowerCase()
+          search.trim().toLowerCase()
         )
   );
 
   /* ========================================
-     UPDATE CART QUANTITIES
+     UPDATE SHOPPING CART
      ======================================== */
 
   function change(
     p: Product,
-
     qty: number
   ) {
     if (
       !cartEnabled ||
-
+      sending.current ||
       pending.current ||
-
       qty < 0 ||
-
       qty > 9999
     ) {
       return;
@@ -171,20 +206,21 @@ export default function Catalogue({
         p.id,
         qty
       );
-
     } else {
       next.delete(p.id);
     }
 
-    setCart(next);
+    update(next);
 
     say("");
 
     show("");
+
+    offer("");
   }
 
   /* ========================================
-     CUSTOMER ORDER SUBMISSION
+     SUBMIT CUSTOMER ORDER
      ======================================== */
 
   async function submit(
@@ -194,45 +230,14 @@ export default function Catalogue({
 
     if (
       sending.current ||
-
       !cartEnabled ||
-
       !lines.length
     ) {
       return;
     }
 
-    const form = new FormData(
-      e.currentTarget
-    );
-
-    /* PRESERVE ORIGINAL REQUEST FOR RETRIES */
-
-    if (!pending.current) {
-      pending.current = JSON.stringify({
-        release,
-
-        ticket:
-          crypto.randomUUID(),
-
-        confirm: true,
-
-        name: String(
-          form.get("name")
-        ).trim(),
-
-        email: String(
-          form.get("email")
-        ).trim(),
-
-        items: lines.map(p => ({
-          ...p,
-
-          quantity:
-            cart.get(p.id)
-        }))
-      });
-    }
+    const form =
+      new FormData(e.currentTarget);
 
     sending.current = true;
 
@@ -241,6 +246,34 @@ export default function Catalogue({
     say("");
 
     try {
+      if (!pending.current) {
+        pending.current = JSON.stringify({
+          release,
+
+          ticket:
+            crypto.randomUUID(),
+
+          confirm: true,
+
+          name:
+            String(
+              form.get("name")
+            ).trim(),
+
+          email:
+            String(
+              form.get("email")
+            ).trim(),
+
+          items: lines.map(p => ({
+            ...p,
+
+            quantity:
+              cart.get(p.id)
+          }))
+        });
+      }
+
       const res = await fetch(
         "/api/shop/orders",
 
@@ -256,14 +289,13 @@ export default function Catalogue({
         }
       );
 
-      const data = await res.json();
+      const data =
+        await res.json();
 
       if (!res.ok) {
         if (
           !retry &&
-
           res.status >= 400 &&
-
           res.status < 500
         ) {
           pending.current = "";
@@ -275,8 +307,6 @@ export default function Catalogue({
         );
       }
 
-      /* VERIFY ORDER REFERENCE */
-
       if (
         !/^[a-f0-9]{64}$/.test(data.id)
       ) {
@@ -285,24 +315,42 @@ export default function Catalogue({
         );
       }
 
-      /* SUCCESSFUL ORDER */
+      const saved =
+        JSON.parse(pending.current);
 
       pending.current = "";
 
-      setRetry(false);
+      freeze(false);
 
       show(data.id);
 
-      setCart(new Map());
+      update(new Map());
 
-    } catch (error) {
-      setRetry(
+      /* CHECK OPTIONAL DIRECT PAYMENT */
+
+      if (
+        currency === "ZAR" &&
+        total > 0
+      ) {
+        const result = await direct({
+          action: "available",
+
+          release
+        }).catch(() => null);
+
+        if (result?.available) {
+          offer(saved.ticket);
+        }
+      }
+
+    } catch (e) {
+      freeze(
         !!pending.current
       );
 
       say(
-        error instanceof Error
-          ? error.message
+        e instanceof Error
+          ? e.message
           : "Unable to confirm order."
       );
 
@@ -314,33 +362,71 @@ export default function Catalogue({
   }
 
   /* ========================================
-     REUSABLE INTERFACE STYLES
+     INITIATE DIRECT CUSTOMER PAYMENT
      ======================================== */
 
-  const button = `
-    rounded-lg
-    bg-cyan-200
-    px-4
-    py-2
-    font-semibold
-    text-slate-950
-    transition
-    hover:bg-cyan-100
-    disabled:cursor-not-allowed
-    disabled:opacity-50
-  `;
+  async function pay() {
+    if (
+      !ticket ||
+      sending.current
+    ) {
+      return;
+    }
 
-  const input = `
-    w-full
-    rounded-lg
-    border
-    border-slate-600
-    bg-slate-900
-    p-3
-    text-white
-    placeholder:text-slate-400
-    focus:border-cyan-300
-  `;
+    sending.current = true;
+
+    lock(true);
+
+    try {
+      const data = await direct({
+        action: "pay",
+
+        release,
+
+        ticket
+      });
+
+      if (data.paid) {
+        offer("");
+
+        say("Payment verified.");
+
+        return;
+      }
+
+      if (
+        typeof data.url !== "string" ||
+
+        !/^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9_-]+$/.test(
+          data.url
+        )
+      ) {
+        throw Error(
+          "Payment unavailable. Your order request remains saved."
+        );
+      }
+
+      window.location.assign(
+        data.url
+      );
+
+    } catch (e) {
+      say(
+        e instanceof Error
+          ? e.message
+          : "Check with the seller before retrying."
+      );
+
+    } finally {
+      sending.current = false;
+
+      lock(false);
+    }
+  }
+
+  /* ========================================
+     STOREFRONT INTERFACE
+     ======================================== */
 
   return (
     <section
@@ -353,72 +439,72 @@ export default function Catalogue({
         text-white
       "
     >
-      {/* WEBSITE CATALOGUE TITLE */}
-
-      <h1
-        className="
-          text-3xl
-          font-bold
-          text-white
-        "
-      >
+      <h1 className="text-3xl font-bold">
         {title}
       </h1>
 
-      {/* PRODUCT SEARCH */}
-
       <input
-        type="search"
-
-        aria-label="Search catalogue"
-
-        placeholder="Search by product or SKU"
-
         className={input}
-
+        type="search"
+        aria-label="Search catalogue"
+        placeholder="Search by product or SKU"
         value={search}
-
         onChange={e =>
-          setSearch(
-            e.target.value
-          )
+          filter(e.target.value)
         }
       />
 
-      {/* ORDER CONFIRMATION */}
+      {/* CUSTOMER ORDER RECEIPT */}
 
       {receipt && (
-        <p
-          role="status"
-
+        <div
           className="
+            space-y-3
             break-all
             rounded-xl
             border
             border-emerald-700
             bg-emerald-950
             p-5
-            text-emerald-200
           "
         >
-          Order request received.
-          No payment taken.
-
-          <br />
-
-          Save your reference
-
-          <br />
+          <p>
+            Order received. Save your
+            reference before leaving this page.
+          </p>
 
           <strong>
             {receipt}
           </strong>
-        </p>
+
+          {ticket && cartEnabled && (
+            <div>
+              <button
+                className={button}
+                disabled={busy}
+                onClick={pay}
+              >
+                Continue to Paystack
+              </button>
+
+              <p>
+                Check the amount on Paystack
+                before paying. Contact the seller
+                if you need delivery arrangements.
+              </p>
+            </div>
+          )}
+        </div>
       )}
 
-      {/* ====================================
-          OPTIONAL SHOPPING CART
-          ==================================== */}
+      <p
+        role="status"
+        className="text-amber-200"
+      >
+        {message}
+      </p>
+
+      {/* OPTIONAL SHOPPING CART */}
 
       {cartEnabled && (
         <section
@@ -442,26 +528,22 @@ export default function Catalogue({
           </h2>
 
           {!lines.length && (
-            <p className="text-slate-300">
+            <p>
               Your cart is empty.
             </p>
           )}
 
-          {/* CART PRODUCT ROWS */}
-
           <fieldset
             disabled={busy || retry}
-
             className="space-y-3"
           >
             {lines.map(p => {
-              const qty =
+              const q =
                 cart.get(p.id)!;
 
               return (
                 <div
                   key={p.id}
-
                   className="
                     flex
                     flex-wrap
@@ -472,111 +554,56 @@ export default function Catalogue({
                     pb-3
                   "
                 >
-                  <span
-                    className="
-                      flex-1
-                      break-words
-                    "
-                  >
-                    {p.name}
-                    {" · "}
-                    {p.sku}
+                  <span>
+                    {p.name} · {p.sku}
                   </span>
 
-                  {/* REDUCE QUANTITY */}
-
                   <button
-                    type="button"
-
                     className={button}
-
                     aria-label={
-                      "Decrease " +
-                      p.sku
+                      "Decrease " + p.sku
                     }
-
-                    disabled={
-                      qty === 1
-                    }
-
+                    disabled={q === 1}
                     onClick={() =>
-                      change(
-                        p,
-                        qty - 1
-                      )
+                      change(p, q - 1)
                     }
                   >
                     −
                   </button>
 
-                  {/* CURRENT QUANTITY */}
-
-                  <span
-                    className="
-                      min-w-8
-                      text-center
-                      font-semibold
-                    "
-                  >
-                    {qty}
-                  </span>
-
-                  {/* INCREASE QUANTITY */}
+                  <span>{q}</span>
 
                   <button
-                    type="button"
-
                     className={button}
-
                     aria-label={
-                      "Increase " +
-                      p.sku
+                      "Increase " + p.sku
                     }
-
                     disabled={
-                      qty >= 9999 ||
+                      q >= 9999 ||
 
                       !Number.isSafeInteger(
-                        total +
-                        p.priceMinor
+                        total + p.priceMinor
                       )
                     }
-
                     onClick={() =>
-                      change(
-                        p,
-                        qty + 1
-                      )
+                      change(p, q + 1)
                     }
                   >
                     +
                   </button>
 
-                  {/* PRODUCT TOTAL */}
-
-                  <span
-                    className="
-                      font-semibold
-                      text-emerald-300
-                    "
-                  >
+                  <span>
                     {money(
-                      p.priceMinor * qty,
-
+                      p.priceMinor * q,
                       p.currency
                     )}
                   </span>
 
-                  {/* REMOVE PRODUCT */}
-
                   <button
-                    type="button"
-
                     className="
                       text-cyan-200
                       underline
                     "
-
                     onClick={() =>
                       change(p, 0)
                     }
@@ -588,175 +615,87 @@ export default function Catalogue({
             })}
           </fieldset>
 
-          {/* ==================================
-              CUSTOMER CHECKOUT
-              ================================== */}
-
           {!!lines.length && (
             <form
-              className="space-y-4"
-
               onSubmit={submit}
+              className="space-y-4"
             >
-              {/* ORDER SUBTOTAL */}
-
               <p
                 aria-live="polite"
-
                 className="
                   text-right
                   text-xl
                   font-bold
-                  text-emerald-300
                 "
               >
                 Subtotal{" "}
-
-                {money(
-                  total,
-                  currency
-                )}
+                {money(total, currency)}
               </p>
 
-              <p
-                className="
-                  text-sm
-                  text-slate-300
-                "
-              >
+              <p>
                 One currency per cart.
                 Up to 25 different products.
               </p>
 
-              <h2
-                className="
-                  border-t
-                  border-slate-700
-                  pt-5
-                  text-xl
-                  font-semibold
-                  text-cyan-200
-                "
-              >
+              <h2 className="text-xl font-semibold">
                 Checkout
               </h2>
 
-              {/* CUSTOMER DETAILS */}
-
               <fieldset
                 disabled={busy || retry}
-
                 className="
                   grid
                   gap-4
                   sm:grid-cols-2
                 "
               >
-                <label
-                  className="
-                    flex
-                    flex-col
-                    gap-2
-                  "
-                >
+                <label>
                   Full name
 
                   <input
                     className={input}
-
                     name="name"
-
                     autoComplete="name"
-
                     required
-
                     maxLength={100}
                   />
                 </label>
 
-                <label
-                  className="
-                    flex
-                    flex-col
-                    gap-2
-                  "
-                >
+                <label>
                   Email
 
                   <input
                     className={input}
-
                     name="email"
-
-                    autoComplete="email"
-
                     type="email"
-
+                    autoComplete="email"
                     required
-
                     maxLength={254}
                   />
                 </label>
               </fieldset>
 
-              <p
-                className="
-                  text-sm
-                  text-slate-300
-                "
-              >
-                The seller can contact you
-                by email to confirm availability
-                and delivery. No payment is taken.
+              <p>
+                The seller may email you to
+                confirm availability and delivery.
+                Submitting a request takes no payment.
               </p>
 
-              {/* ERROR NOTIFICATIONS */}
-
-              {message && (
-                <p
-                  role="alert"
-
-                  className="
-                    rounded-lg
-                    border
-                    border-amber-800
-                    bg-amber-950
-                    p-3
-                    text-amber-200
-                  "
-                >
-                  {message}
-                </p>
-              )}
-
-              {/* RETRY NOTIFICATION */}
-
               {retry && (
-                <p
-                  className="
-                    text-sm
-                    text-slate-300
-                  "
-                >
-                  Keep this page open and
-                  retry the same request to
-                  avoid a duplicate.
+                <p>
+                  Retry this same request to
+                  avoid a duplicate order.
                 </p>
               )}
-
-              {/* CONFIRM ORDER */}
 
               <button
-                type="submit"
-
                 disabled={busy}
-
                 className={button}
               >
                 {busy
-                  ? "Submitting…"
+                  ? "Saving…"
                   : retry
-                    ? "Retry same request"
+                    ? "Retry same order"
                     : "Confirm order request"}
               </button>
             </form>
@@ -764,26 +703,16 @@ export default function Catalogue({
         </section>
       )}
 
-      {/* ====================================
-          EMPTY SEARCH RESULTS
-          ==================================== */}
+      {/* PRODUCT CATALOGUE */}
 
       {!visible.length && (
-        <p className="text-slate-300">
-          {products.length
-            ? "No matching products."
-            : "No products available."}
-        </p>
+        <p>No matching products.</p>
       )}
-
-      {/* ====================================
-          RESPONSIVE PRODUCT CATALOGUE
-          ==================================== */}
 
       <div
         className="
           grid
-          gap-4
+          gap-5
           sm:grid-cols-2
           lg:grid-cols-3
         "
@@ -791,7 +720,6 @@ export default function Catalogue({
         {visible.map(p => (
           <article
             key={p.id}
-
             className="
               space-y-3
               rounded-xl
@@ -799,57 +727,25 @@ export default function Catalogue({
               border-slate-700
               bg-slate-900
               p-5
-              transition
               hover:border-cyan-600
             "
           >
-            {/* PRODUCT SKU */}
+            <p>{p.sku}</p>
 
-            <p
-              className="
-                text-sm
-                text-slate-300
-              "
-            >
-              {p.sku}
-            </p>
-
-            {/* PRODUCT NAME */}
-
-            <h2
-              className="
-                break-words
-                text-lg
-                font-semibold
-              "
-            >
+            <h2 className="text-xl font-semibold">
               {p.name}
             </h2>
 
-            {/* PRODUCT PRICE */}
-
-            <p
-              className="
-                text-lg
-                font-semibold
-                text-cyan-200
-              "
-            >
+            <p>
               {money(
                 p.priceMinor,
-
                 p.currency
               )}
             </p>
 
-            {/* OPTIONAL ADD TO CART */}
-
             {cartEnabled && (
               <button
-                type="button"
-
                 className={button}
-
                 disabled={
                   busy ||
 
@@ -865,11 +761,9 @@ export default function Catalogue({
                   ) ||
 
                   !Number.isSafeInteger(
-                    total +
-                    p.priceMinor
+                    total + p.priceMinor
                   )
                 }
-
                 onClick={() =>
                   change(p, 1)
                 }
