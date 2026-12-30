@@ -1,4 +1,8 @@
 import {
+  checkWebsiteCheckout
+} from "@/lib/websiteCheckoutReadiness";
+
+import {
   identity
 } from "@/lib/identity";
 
@@ -137,6 +141,9 @@ export async function POST(req: Request) {
 
     /* ======================================
        VERIFY EXISTING PAYMENT
+
+       Existing payments remain verifiable
+       independently of new checkout checks.
        ====================================== */
 
     if (action === "verify") {
@@ -478,6 +485,33 @@ export async function POST(req: Request) {
               409
             );
           }
+
+          /* ==================================
+             VERIFY PRODUCTION BUILD READINESS
+             ================================== */
+
+          await checkWebsiteCheckout(
+            db,
+
+            tx,
+
+            {
+              job: id,
+
+              owner: uid,
+
+              project,
+
+              receipt: a.receipt,
+
+              digest: a.digest,
+
+              domain:
+                agreement.terms.domain,
+
+              round: a.round
+            }
+          );
         }
       );
     }
