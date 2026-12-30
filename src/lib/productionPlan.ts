@@ -1,4 +1,9 @@
 import {
+  supports,
+  platformTemplate
+} from "./websiteProviderScope";
+
+import {
   bindStore
 } from "./websiteStorefront";
 
@@ -23,11 +28,12 @@ import {
 } from "./releaseSource.mjs";
 
 /* ==========================================
-   STOCKAI-PRO
-   WEBSITE PRODUCTION CONVERSION PLANNER
+   STOCKAI-PRO PRODUCTION PLANNING
    ========================================== */
 
 type Design = {
+  requirements?: unknown;
+
   engine: string;
 
   domain: string;
@@ -53,11 +59,8 @@ type Design = {
 
 export function productionPlan(
   source: Record<string, any>,
-
   chunks: Buffer[],
-
   design: Design,
-
   env: NodeJS.ProcessEnv
 ) {
   const {
@@ -130,13 +133,12 @@ export function productionPlan(
 
   const entries = verifySource(
     source,
-
     chunks,
-
     true
   );
 
-  const data = Buffer.concat(chunks);
+  const data =
+    Buffer.concat(chunks);
 
   const files =
     new Map<string, string>();
@@ -149,7 +151,7 @@ export function productionPlan(
   let offset = 0;
 
   /* ========================================
-     VERIFY CUSTOMER WEBSITE SOURCE
+     VERIFY APPROVED SOURCE CONTENT
      ======================================== */
 
   for (
@@ -160,9 +162,7 @@ export function productionPlan(
   ) {
     const text = data.toString(
       "utf8",
-
       offset,
-
       offset + size
     );
 
@@ -243,9 +243,7 @@ export function productionPlan(
     }
   }
 
-  /* ========================================
-     VERIFY APPROVED NATIVE WEBSITE SERVICES
-     ======================================== */
+  /* VERIFY NATIVE STOREFRONT SERVICES */
 
   bindStore(
     files,
@@ -280,14 +278,14 @@ export function productionPlan(
   }
 
   /* ========================================
-     VERIFY EXTERNAL SERVICE REQUIREMENTS
+     VERIFY EXTERNAL INTEGRATION SCOPE
      ======================================== */
 
   const external = design.modules
     .filter(
       module =>
         module.kind ===
-          "External service"
+        "External service"
     )
     .map(
       module => module.id
@@ -296,7 +294,6 @@ export function productionPlan(
 
   if (
     JSON.stringify(external) !==
-
     JSON.stringify(
       design.integrations
         .map(item => item.id)
@@ -309,16 +306,54 @@ export function productionPlan(
   }
 
   /* ========================================
-     PLATFORM ENVIRONMENT REQUIREMENTS
+     IDENTIFY SUPPORTED PLATFORM SERVICES
+     ======================================== */
+
+  const managed = external.filter(
+    id => {
+      if (
+        !supports(
+          id,
+          design.requirements
+        )
+      ) {
+        return false;
+      }
+
+      if (
+        id === "payments" &&
+        !ids.includes("shop")
+      ) {
+        return false;
+      }
+
+      return [
+        "src/server/features/" +
+          id +
+          ".ts",
+
+        "src/app/api/features/" +
+          id +
+          "/route.ts"
+      ].every(
+        path =>
+          files.get(path) ===
+          platformTemplate(
+            path,
+            design.requirements
+          )
+      );
+    }
+  );
+
+  /* ========================================
+     REQUIRED PLATFORM CONFIGURATION
      ======================================== */
 
   const required = new Set([
     "FIREBASE_ADMIN_PROJECT_ID",
-
     "FIREBASE_ADMIN_CLIENT_EMAIL",
-
     "FIREBASE_ADMIN_PRIVATE_KEY",
-
     "OPENAI_API_KEY"
   ]);
 
@@ -335,17 +370,39 @@ export function productionPlan(
   }
 
   if (ids.includes("email")) {
-    required.add("RESEND_API_KEY");
+    required.add(
+      "RESEND_API_KEY"
+    );
 
-    required.add("RESEND_FROM");
+    required.add(
+      "RESEND_FROM"
+    );
+  }
+
+  if (managed.includes("email")) {
+    required.add(
+      "CRON_SECRET"
+    );
+
+    required.add(
+      "WEBSITE_ENQUIRY_MAIL_ENABLED"
+    );
   }
 
   /* ========================================
-     RETURN PRODUCTION PLAN
+     RETURN VERIFIED PRODUCTION PLAN
      ======================================== */
 
   return {
     schema: 1,
+
+    ...(
+      managed.length
+        ? {
+            managedServices: managed
+          }
+        : {}
+    ),
 
     root: database.root,
 
@@ -358,7 +415,8 @@ export function productionPlan(
 
           service: collection.service,
 
-          appendOnly: collection.appendOnly,
+          appendOnly:
+            collection.appendOnly,
 
           index: collection.index
         })
@@ -377,23 +435,36 @@ export function productionPlan(
     changes,
 
     finance:
-      ids.filter(financialModule).sort(),
+      ids.filter(financialModule)
+        .sort(),
 
     integrations:
-      external.map(id => ({
-        id,
+      external
+        .filter(
+          id => !managed.includes(id)
+        )
+        .map(
+          id => ({
+            id,
 
-        state:
-          "needs_project_verification",
+            state:
+              "needs_project_verification",
 
-        liveAccess: false
-      })),
+            liveAccess: false
+          })
+        ),
 
     missingSettings:
       [...required]
         .sort()
         .filter(
-          key => !env[key]?.trim()
+          key =>
+            key ===
+            "WEBSITE_ENQUIRY_MAIL_ENABLED"
+
+              ? env[key] !== "true"
+
+              : !env[key]?.trim()
         ),
 
     assistant: {
