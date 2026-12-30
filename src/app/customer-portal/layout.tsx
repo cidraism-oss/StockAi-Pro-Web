@@ -12,6 +12,8 @@ import MyWebsites from "./MyWebsites";
 
 import WebsiteBilling from "./WebsiteBilling";
 
+import MerchantPayments from "./MerchantPayments";
+
 import RevisionUpdates from "@/components/RevisionUpdates";
 
 import WebsitePreviews from "@/components/WebsitePreviews";
@@ -128,9 +130,13 @@ export default function CustomerLayout({
 
       <WebsiteBilling />
 
-      {/* WEBSITE FEATURE MANAGEMENT */}
+      {/* WEBSITE AND OPTIONAL FEATURE MANAGEMENT */}
 
       <WebsiteFeatures />
+
+      {/* MERCHANT PAYMENT CONNECTIONS */}
+
+      <MerchantPayments />
 
       {/* WEBSITE REVISION UPDATES */}
 
