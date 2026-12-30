@@ -1,8 +1,8 @@
 "use client";
 
 import {
-  useState,
-  useEffect
+  useEffect,
+  useState
 } from "react";
 
 import {
@@ -15,8 +15,7 @@ import {
 } from "@/lib/clientAuth";
 
 /* ==========================================
-   STOCKAI-PRO
-   MERCHANT PAYMENT CONNECTION DASHBOARD
+   STOCKAI-PRO MERCHANT PAYMENT MANAGEMENT
    ========================================== */
 
 type Project = {
@@ -31,7 +30,18 @@ type Status = {
   active: boolean;
   version: string;
   mode: "live" | "test" | "missing";
+  direct?: boolean;
 };
+
+const button = `
+  rounded-lg
+  bg-cyan-200
+  px-4
+  py-2
+  font-semibold
+  text-slate-950
+  disabled:opacity-50
+`;
 
 /* ==========================================
    CUSTOMER AUTHENTICATION
@@ -61,7 +71,7 @@ export default function MerchantPayments() {
 }
 
 /* ==========================================
-   MERCHANT CONNECTION PANEL
+   MERCHANT PAYMENT SETTINGS
    ========================================== */
 
 function Panel({
@@ -84,10 +94,6 @@ function Panel({
   const [message, say] =
     useState("");
 
-  /* ========================================
-     MERCHANT CONNECTION ACTIONS
-     ======================================== */
-
   async function run(
     action: string,
     site = project
@@ -96,24 +102,23 @@ function Panel({
       return;
     }
 
-    /* CONFIRM ACTIVATION */
+    const prompts: Record<string, string> = {
+      activate:
+        "Have you confirmed the settlement account and configured its webhook? Rechecking also resets direct checkout.",
+
+      pause:
+        "Pause new links? Previously issued links may still accept payments.",
+
+      enable:
+        "Allow payment before order confirmation for ALL published ZAR products? Confirm stock and that the displayed amount is final, including delivery.",
+
+      disable:
+        "Return to seller-confirmed orders? Existing links can remain payable."
+    };
 
     if (
-      action === "activate" &&
-      !window.confirm(
-        "Have you confirmed the merchant account and configured its webhook? Activate payment links?"
-      )
-    ) {
-      return;
-    }
-
-    /* CONFIRM PAYMENT SUSPENSION */
-
-    if (
-      action === "pause" &&
-      !window.confirm(
-        "Pause new links? Existing Paystack links may still accept payments."
-      )
+      prompts[action] &&
+      !window.confirm(prompts[action])
     ) {
       return;
     }
@@ -134,72 +139,78 @@ function Panel({
         return;
       }
 
-      /* VERIFY CURRENT CUSTOMER IDENTITY */
+      /* AUTHENTICATED PAYMENT REQUEST */
 
-      const token =
-        await user.getIdToken();
-
-      if (
-        clientAuth()?.currentUser?.uid !==
-        user.uid
+      async function request(
+        path: string,
+        task?: string,
+        version?: string
       ) {
-        throw Error(
-          "Sign in again."
-        );
-      }
+        const token =
+          await user.getIdToken();
 
-      const load =
-        action === "list";
-
-      /* AUTHENTICATED API REQUEST */
-
-      const res = await fetch(
-        load
-          ? "/api/portal"
-          : "/api/shop/payment",
-
-        {
-          method: load
-            ? "GET"
-            : "POST",
-
-          cache: "no-store",
-
-          headers: {
-            Authorization:
-              "Bearer " + token,
-
-            "Content-Type":
-              "application/json"
-          },
-
-          body: load
-            ? undefined
-            : JSON.stringify({
-                project: site,
-
-                action,
-
-                version: status?.version
-              })
+        if (
+          clientAuth()?.currentUser?.uid !==
+          user.uid
+        ) {
+          throw Error(
+            "Sign in again."
+          );
         }
-      );
 
-      const data = await res.json();
+        const res = await fetch(
+          "/api/" + path,
 
-      if (!res.ok) {
-        throw Error(
-          data.message ||
-          "Could not load payment settings."
+          {
+            method: task
+              ? "POST"
+              : "GET",
+
+            cache: "no-store",
+
+            headers: {
+              Authorization:
+                "Bearer " + token,
+
+              "Content-Type":
+                "application/json"
+            },
+
+            body: task
+              ? JSON.stringify({
+                  project: site,
+
+                  action: task,
+
+                  version
+                })
+              : undefined
+          }
         );
+
+        const data =
+          await res.json();
+
+        if (!res.ok) {
+          throw Error(
+            data.message ||
+            "Refresh payment settings."
+          );
+        }
+
+        return data;
       }
 
-      /* LOAD CUSTOMER WEBSITE PROJECTS */
+      /* LOAD MERCHANT WEBSITES */
 
-      if (load) {
-        const sites = data.projects.filter(
-          (p: Project) => !p.test
-        );
+      if (action === "list") {
+        const data =
+          await request("portal");
+
+        const sites =
+          data.projects.filter(
+            (p: Project) => !p.test
+          );
 
         list(sites);
 
@@ -208,9 +219,63 @@ function Panel({
             "No production projects found."
           );
         }
-      } else {
-        show(data);
+
+        return;
       }
+
+      /* DIRECT CHECKOUT PREFERENCE */
+
+      const change =
+        action === "enable" ||
+        action === "disable";
+
+      if (change) {
+        await request(
+          "shop/direct",
+
+          action,
+
+          status?.version
+        );
+      }
+
+      /* LOAD PAYSTACK CONNECTION */
+
+      const data: Status = await request(
+        "shop/payment",
+
+        change
+          ? "status"
+          : action,
+
+        status?.version
+      );
+
+      /* LOAD DIRECT CHECKOUT STATUS */
+
+      if (
+        data.active &&
+        data.mode === "live"
+      ) {
+        const result = await request(
+          "shop/direct",
+
+          "status",
+
+          data.version
+        ).catch(() => null);
+
+        if (result) {
+          data.direct =
+            result.enabled;
+        } else {
+          say(
+            "Check cart activation and refresh before managing direct checkout."
+          );
+        }
+      }
+
+      show(data);
 
     } catch (e) {
       say(
@@ -225,21 +290,7 @@ function Panel({
   }
 
   /* ========================================
-     DASHBOARD BUTTON STYLE
-     ======================================== */
-
-  const button = `
-    rounded-lg
-    bg-cyan-200
-    px-4
-    py-2
-    font-semibold
-    text-slate-950
-    disabled:opacity-50
-  `;
-
-  /* ========================================
-     MERCHANT PAYMENT INTERFACE
+     MERCHANT DASHBOARD INTERFACE
      ======================================== */
 
   return (
@@ -279,8 +330,6 @@ function Panel({
           work without online payments.
         </p>
 
-        {/* LOAD WEBSITE PROJECTS */}
-
         <button
           type="button"
           className={button}
@@ -290,8 +339,6 @@ function Panel({
         >
           Load websites
         </button>
-
-        {/* WEBSITE SELECTION */}
 
         {!!projects.length && (
           <select
@@ -320,15 +367,11 @@ function Panel({
                 key={p.id}
                 value={p.id}
               >
-                {p.title}
-                {" · "}
-                {p.id}
+                {p.title} · {p.id}
               </option>
             ))}
           </select>
         )}
-
-        {/* REFRESH MERCHANT CONNECTION */}
 
         {project && (
           <button
@@ -342,35 +385,30 @@ function Panel({
           </button>
         )}
 
-        {/* STATUS AND ERROR MESSAGES */}
-
         <p role="status">
           {busy
             ? "Checking…"
             : message}
         </p>
 
-        {/* ==================================
-            MERCHANT ACCOUNT INFORMATION
-            ================================== */}
-
         {status && (
           <>
             <p>
               Merchant key · {status.mode}
+
               {" | "}
+
               Payment links ·{" "}
+
               {status.active
                 ? "Enabled"
                 : "Off"}
             </p>
 
-            {/* SERVER CONFIGURATION DETAILS */}
-
             <p>
               Have the deployment administrator
-              configure this server variable for
-              your own account. Never send a
+              configure this server variable
+              for your account. Never send a
               secret key through chat or email.
             </p>
 
@@ -384,13 +422,11 @@ function Panel({
               {status.variable}
             </code>
 
-            {/* MERCHANT WEBHOOK ADDRESS */}
-
             <p>
               Configure this webhook in the
               matching Paystack environment.
-              Check for an existing integration
-              before changing any webhook.
+              Check for existing integrations
+              before changing it.
             </p>
 
             <code
@@ -404,16 +440,12 @@ function Panel({
                 "HTTPS payment origin required"}
             </code>
 
-            {/* CONNECTION INFORMATION */}
-
             <p>
               Activation checks API access.
               Confirm the settlement account
               and test webhook delivery
               separately.
             </p>
-
-            {/* ACTIVATE OR RECHECK PAYMENTS */}
 
             {status.mode !== "missing" &&
               status.webhook && (
@@ -430,8 +462,6 @@ function Panel({
                 </button>
               )}
 
-            {/* TEMPORARILY SUSPEND PAYMENTS */}
-
             {status.active && (
               <button
                 type="button"
@@ -443,10 +473,54 @@ function Panel({
                 Pause new links
               </button>
             )}
+
+            {/* DIRECT CHECKOUT MANAGEMENT */}
+
+            {typeof status.direct ===
+              "boolean" && (
+              <div
+                className="
+                  space-y-3
+                  rounded-lg
+                  bg-slate-900
+                  p-4
+                "
+              >
+                <p>
+                  Direct checkout ·{" "}
+
+                  {status.direct
+                    ? "On"
+                    : "Off"}
+                </p>
+
+                <p>
+                  Use only when every published
+                  ZAR price is final and stock
+                  is available. This does not
+                  reserve inventory or calculate
+                  shipping.
+                </p>
+
+                <button
+                  type="button"
+                  className={button}
+                  onClick={() =>
+                    run(
+                      status.direct
+                        ? "disable"
+                        : "enable"
+                    )
+                  }
+                >
+                  {status.direct
+                    ? "Turn off direct checkout"
+                    : "Enable direct checkout"}
+                </button>
+              </div>
+            )}
           </>
         )}
-
-        {/* CUSTOMER ORDER MANAGEMENT */}
 
         <a
           href="/customer-portal/orders/history"
