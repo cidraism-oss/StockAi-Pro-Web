@@ -1,6 +1,10 @@
 import "server-only";
 
 import {
+  platformTemplate
+} from "./websiteProviderScope";
+
+import {
   storeTemplate
 } from "./websiteStorefront";
 
@@ -19,19 +23,12 @@ import {
 } from "./demoAssistant";
 
 /* ==========================================
-   STOCKAI-PRO
-   REUSABLE DEVELOPMENT COMPONENT LIBRARY
-   ========================================== */
-
-/* ==========================================
-   GENERATE VERSIONED COMPONENT
+   VERSIONED WEBSITE COMPONENT LIBRARY
    ========================================== */
 
 function component(
   path: string,
-
   purpose: string,
-
   content: object
 ) {
   const source =
@@ -60,7 +57,7 @@ function component(
 }
 
 /* ==========================================
-   APPROVED WEBSITE CONFIGURATION LIBRARY
+   APPROVED WEBSITE CONFIGURATION
    ========================================== */
 
 export const library = Object.freeze([
@@ -78,29 +75,21 @@ export const library = Object.freeze([
 
       scripts: {
         dev: "next dev",
-
         build: "next build",
-
         start: "next start",
-
         typecheck: "tsc --noEmit"
       },
 
       dependencies: {
         next: "15.5.31",
-
         react: "19.3.1",
-
         "react-dom": "19.3.1"
       },
 
       devDependencies: {
         typescript: "5.9.3",
-
         "@types/node": "22.20.8",
-
         "@types/react": "19.3.4",
-
         "@types/react-dom": "19.3.0"
       }
     }
@@ -148,19 +137,14 @@ export const library = Object.freeze([
         ],
 
         paths: {
-          "@/*": [
-            "./src/*"
-          ]
+          "@/*": ["./src/*"]
         }
       },
 
       include: [
         "next-env.d.ts",
-
         "**/*.ts",
-
         "**/*.tsx",
-
         ".next/types/**/*.ts"
       ],
 
@@ -172,12 +156,11 @@ export const library = Object.freeze([
 ]);
 
 /* ==========================================
-   VERIFY APPROVED COMPONENT VERSIONS
+   APPROVED COMPONENT VERIFICATION
    ========================================== */
 
 export async function templatesReady(
   db: Firestore,
-
   tx: Transaction
 ) {
   const versions = db.collection(
@@ -206,17 +189,17 @@ export async function templatesReady(
 }
 
 /* ==========================================
-   COMPONENT GENERATION INPUT
+   GENERATION INPUT
    ========================================== */
 
 type Input = {
   pages?: unknown;
 
+  requirements?: unknown;
+
   file?: {
     path: string;
-
     purpose: string;
-
     dependsOn: string[];
   };
 
@@ -224,33 +207,28 @@ type Input = {
 
   dependencies?: {
     path: string;
-
     source: string;
   }[];
 };
 
 /* ==========================================
-   REUSE EXISTING DEVELOPMENT COMPONENTS
+   REUSE APPROVED WEBSITE COMPONENTS
    ========================================== */
 
 export async function reuse(
   db: Firestore,
-
   input: unknown
 ) {
   const data =
     input as Input | null;
 
-  const file = data?.file;
+  const file =
+    data?.file;
 
   const item = library.find(
     template =>
       template.path === file?.path
   );
-
-  /* ========================================
-     VALIDATE GENERATION REQUEST
-     ======================================== */
 
   if (
     !file ||
@@ -280,12 +258,7 @@ export async function reuse(
     return null;
   }
 
-  /* ========================================
-     GENERATE LOCAL COMPONENT RESPONSE
-
-     Local component reuse consumes no
-     external AI input or output tokens.
-     ======================================== */
+  /* LOCAL REUSE REQUIRES NO AI TOKENS */
 
   const local = (
     source: string
@@ -302,23 +275,20 @@ export async function reuse(
   });
 
   /* ========================================
-     REUSABLE WEBSITE FUNCTIONALITY
-
-     Includes:
-     - Product catalogue preview
-     - Shopping preview API
-     - Financial components
-     - CORE assistant
-     - Voice interaction
+     NATIVE AND MANAGED COMPONENTS
      ======================================== */
 
   if (!item) {
     const source =
+      platformTemplate(
+        file.path,
+        data.requirements
+      ) ??
+
       storeTemplate(file.path) ??
 
       demoSource(
         file.path,
-
         data.pages
       );
 
@@ -328,7 +298,7 @@ export async function reuse(
   }
 
   /* ========================================
-     VERIFY CONFIGURATION DEPENDENCIES
+     VERIFY TEMPLATE DEPENDENCIES
      ======================================== */
 
   const deps = data.dependencies;
@@ -338,7 +308,6 @@ export async function reuse(
 
       ? (
           !deps.length &&
-
           !file.dependsOn.length
         )
 
@@ -365,8 +334,7 @@ export async function reuse(
     !library.every(
       template =>
         data.paths!.filter(
-          path =>
-            path === template.path
+          path => path === template.path
         ).length === 1
     )
   ) {
@@ -376,16 +344,13 @@ export async function reuse(
   }
 
   /* ========================================
-     VERIFY APPROVAL AND RECORD REUSE
+     RECORD APPROVED COMPONENT REUSE
      ======================================== */
 
   return db.runTransaction(
     async tx => {
       if (
-        !await templatesReady(
-          db,
-          tx
-        )
+        !await templatesReady(db, tx)
       ) {
         throw Error(
           "Website templates unavailable"
