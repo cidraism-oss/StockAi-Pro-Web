@@ -17,18 +17,19 @@ import {
 
 import {
   AccessDenied,
+  verifiedRelease,
   featureSettings,
   productionAccess,
   switches
 } from "@/lib/productionAccess";
 
 /* ==========================================
+   STOCKAI-PRO
    WEBSITE FEATURE MANAGEMENT API
    ========================================== */
 
 function reply(
   data: object,
-
   status = 200
 ) {
   return Response.json(data, {
@@ -49,8 +50,7 @@ export async function POST(
   req: Request
 ) {
   try {
-    const user =
-      await identity(req);
+    const user = await identity(req);
 
     if (
       user?.role !== "customer"
@@ -65,20 +65,16 @@ export async function POST(
 
     const {
       action,
-
       project,
-
       feature,
-
       enabled,
-
       version
     } = await readJson(
       req,
       4096
     );
 
-    /* VALIDATE MANAGEMENT REQUEST */
+    /* VALIDATE REQUEST */
 
     if (
       !safeId(project) ||
@@ -97,31 +93,23 @@ export async function POST(
        TRANSACTIONAL FEATURE MANAGEMENT
        ====================================== */
 
-    const result =
-      await db.runTransaction(async tx => {
+    const result = await db.runTransaction(
+      async tx => {
         const {
           root,
           approved
         } = await productionAccess(
           db,
-
           tx,
-
           uid,
-
           uid,
-
           project,
-
           "settings",
-
           "auth"
         );
 
         const ref = root
-
           .collection("_system")
-
           .doc("features-v1");
 
         const [
@@ -129,7 +117,6 @@ export async function POST(
           row
         ] = await tx.getAll(
           root,
-
           ref
         );
 
@@ -138,20 +125,28 @@ export async function POST(
 
         const state = featureSettings(
           row,
-
           schemaId,
-
           approved
         );
 
-        let next =
-          state.enabled;
+        /* VERIFY CURRENT LIVE WEBSITE */
 
-        let revision =
-          state.version;
+        const active = !!(
+          await verifiedRelease(
+            db,
+            tx,
+            env,
+            uid,
+            project
+          )
+        );
+
+        let next = state.enabled;
+
+        let revision = state.version;
 
         /* ==================================
-           CHANGE FEATURE ACCESS
+           CHANGE CUSTOMER FEATURE SETTINGS
            ================================== */
 
         if (action === "set") {
@@ -182,29 +177,25 @@ export async function POST(
           ) {
             throw new Blocked(
               "Settings changed. Refresh before continuing.",
-
               409
             );
           }
 
-          /* GENERATE UPDATED FEATURE LIST */
+          /* GENERATE UPDATED SETTINGS */
 
           next = state.selected.filter(
             key =>
               key === feature
-
                 ? enabled
-
                 : state.enabled.includes(key)
           );
 
-          /* ================================
-             FEATURE DEPENDENCY MANAGEMENT
-             ================================ */
+          /* =================================
+             SHOPPING CART DEPENDENCIES
+             ================================= */
 
           if (
             feature === "shop" &&
-
             !enabled
           ) {
             next = next.filter(
@@ -214,17 +205,15 @@ export async function POST(
 
           if (
             next.includes("cart") &&
-
             !next.includes("shop")
           ) {
             throw new Blocked(
               "Enable the product catalogue first.",
-
               409
             );
           }
 
-          /* STORE CHANGED FEATURE SETTINGS */
+          /* SAVE FEATURE CHANGES */
 
           if (
             next.length !==
@@ -235,23 +224,19 @@ export async function POST(
             const now =
               FieldValue.serverTimestamp();
 
-            tx.set(
-              ref,
+            tx.set(ref, {
+              schemaId,
 
-              {
-                schemaId,
+              enabled: next,
 
-                enabled: next,
+              version: revision,
 
-                version: revision,
+              updatedAt: now,
 
-                updatedAt: now,
+              updatedBy: uid
+            });
 
-                updatedBy: uid
-              }
-            );
-
-            /* RECORD FEATURE CHANGE HISTORY */
+            /* RECORD AUDIT HISTORY */
 
             tx.create(
               root
@@ -261,12 +246,9 @@ export async function POST(
               {
                 actor: uid,
 
-                action:
-                  enabled
-
-                    ? "feature_enabled"
-
-                    : "feature_disabled",
+                action: enabled
+                  ? "feature_enabled"
+                  : "feature_disabled",
 
                 target:
                   "features/" + feature,
@@ -278,39 +260,38 @@ export async function POST(
         }
 
         /* ==================================
-           RETURN CUSTOMER FEATURE REGISTER
+           RETURN FEATURE REGISTER
            ================================== */
 
         return {
           version: revision,
 
-          active:
-            env.get("status") ===
-              "active",
+          active,
 
-          items:
-            Object.entries(switches).map(
-              ([key, label]) => ({
-                key,
+          items: Object.entries(
+            switches
+          ).map(
+            ([key, label]) => ({
+              key,
 
-                label,
+              label,
 
-                approved:
-                  state.selected.some(
-                    item => item === key
-                  ),
+              approved:
+                state.selected.some(
+                  item => item === key
+                ),
 
-                enabled:
-                  next.some(
-                    item => item === key
-                  )
-              })
-            )
+              enabled:
+                next.some(
+                  item => item === key
+                )
+            })
+          )
         };
-      });
+      }
+    );
 
     return reply(result);
-
   } catch (error) {
     if (error instanceof Blocked) {
       return reply(
