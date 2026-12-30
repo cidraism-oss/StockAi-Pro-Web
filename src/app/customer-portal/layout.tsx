@@ -10,6 +10,8 @@ import InstallDashboard from "./InstallDashboard";
 
 import MyWebsites from "./MyWebsites";
 
+import WebsiteBilling from "./WebsiteBilling";
+
 import RevisionUpdates from "@/components/RevisionUpdates";
 
 import WebsitePreviews from "@/components/WebsitePreviews";
@@ -114,6 +116,10 @@ export default function CustomerLayout({
       {/* CUSTOMER LIVE WEBSITE ACCESS */}
 
       <MyWebsites />
+
+      {/* CUSTOMER BILLING INFORMATION */}
+
+      <WebsiteBilling />
 
       {/* WEBSITE AND OPTIONAL FEATURE MANAGEMENT */}
 
