@@ -1,14 +1,6 @@
-import {
-  request
-} from "node:https";
-
-import {
-  isIP
-} from "node:net";
-
-import {
-  once
-} from "node:events";
+import { request } from "node:https";
+import { isIP } from "node:net";
+import { once } from "node:events";
 
 import {
   pathToFileURL
@@ -40,12 +32,12 @@ import {
    LIVE WEBSITE CONFIRMATION SERVICE
    ========================================== */
 
-const valid = (value) =>
-  typeof value === "string" &&
-  /^[a-f0-9]{64}$/.test(value);
+const valid = x =>
+  typeof x === "string" &&
+  /^[a-f0-9]{64}$/.test(x);
 
 /* ==========================================
-   NORMALISE AUTHORISED HOSTING ADDRESSES
+   NORMALISE HOSTING ADDRESSES
    ========================================== */
 
 function address(ip) {
@@ -59,19 +51,14 @@ function address(ip) {
   ) {
     return new URL(
       "https://[" + ip + "]/"
-    ).hostname.slice(
-      1,
-      -1
-    );
+    ).hostname.slice(1, -1);
   }
 
-  throw Error(
-    "Invalid hosting address"
-  );
+  throw Error("Invalid hosting address");
 }
 
 /* ==========================================
-   VERIFY ORDINARY PUBLIC HOMEPAGE ACCESS
+   VERIFY PUBLIC WEBSITE HOMEPAGE
    ========================================== */
 
 function homepage(
@@ -80,10 +67,7 @@ function homepage(
   allowed
 ) {
   if (
-    !allowed.has(
-      address(edge.ip)
-    ) ||
-
+    !allowed.has(address(edge.ip)) ||
     !valid(edge.digest)
   ) {
     throw Error(
@@ -91,165 +75,108 @@ function homepage(
     );
   }
 
-  return new Promise(
-    (resolve, reject) => {
-      /* ====================================
-         REQUEST WEBSITE AS A NORMAL VISITOR
-         ==================================== */
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        hostname: edge.ip,
+        servername: host,
+        port: 443,
+        path: "/",
+        method: "GET",
 
-      const req = request(
-        {
-          hostname:
-            edge.ip,
-
-          servername:
-            host,
-
-          port:
-            443,
-
-          path:
-            "/",
-
-          method:
-            "GET",
-
-          headers: {
-            Host:
-              host,
-
-            "Accept-Encoding":
-              "identity",
-
-            "Cache-Control":
-              "no-cache"
-          },
-
-          agent:
-            false,
-
-          rejectUnauthorized:
-            true,
-
-          minVersion:
-            "TLSv1.2",
-
-          signal:
-            AbortSignal.timeout(
-              12000
-            )
+        headers: {
+          Host: host,
+          "Accept-Encoding": "identity",
+          "Cache-Control": "no-cache"
         },
 
-        async (res) => {
-          try {
-            /* ==============================
-               VERIFY PUBLIC CERTIFICATE
-               ============================== */
+        agent: false,
+        rejectUnauthorized: true,
+        minVersion: "TLSv1.2",
+        signal: AbortSignal.timeout(12000)
+      },
 
-            const cert =
-              res.socket
-                .getPeerX509Certificate();
+      async res => {
+        try {
+          const cert =
+            res.socket.getPeerX509Certificate();
 
-            if (
-              !res.socket.authorized ||
+          if (
+            !res.socket.authorized ||
 
-              cert.fingerprint256 !==
-                edge.fingerprint ||
+            cert.fingerprint256 !==
+              edge.fingerprint ||
 
-              !cert.checkHost(
-                host,
+            !cert.checkHost(
+              host,
+              { subject: "never" }
+            ) ||
 
-                {
-                  subject:
-                    "never"
-                }
-              ) ||
+            res.statusCode !== 200 ||
 
-              res.statusCode !== 200 ||
+            res.headers["content-type"]
+              ?.split(";")[0]
+              .trim() !== "text/html" ||
 
-              res.headers["content-type"]
-                ?.split(";")[0]
-                .trim() !== "text/html" ||
+            (
+              res.headers["content-encoding"] ??
+              "identity"
+            ) !== "identity" ||
 
-              (
-                res.headers[
-                  "content-encoding"
-                ] ?? "identity"
-              ) !== "identity" ||
-
-              res.headers[
-                "x-stockai-proof"
-              ] !== undefined
-            ) {
-              throw Error(
-                "Public homepage unavailable"
-              );
-            }
-
-            /* ==============================
-               RETRIEVE PUBLIC WEBSITE CONTENT
-               ============================== */
-
-            const chunks = [];
-
-            let size = 0;
-
-            for await (
-              const chunk of res
-            ) {
-              size += chunk.length;
-
-              if (
-                size > 4194304
-              ) {
-                throw Error(
-                  "Homepage too large"
-                );
-              }
-
-              chunks.push(chunk);
-            }
-
-            /* ==============================
-               COMPARE PUBLIC HOMEPAGE WITH
-               VERIFIED CUSTOMER WEBSITE
-               ============================== */
-
-            if (
-              !res.complete ||
-
-              !size ||
-
-              hash(
-                Buffer.concat(chunks)
-              ) !== edge.digest
-            ) {
-              throw Error(
-                "Homepage changed"
-              );
-            }
-
-            resolve(true);
-          } catch (error) {
-            reject(error);
-          } finally {
-            res.destroy();
+            res.headers["x-stockai-proof"] !==
+              undefined
+          ) {
+            throw Error(
+              "Public homepage unavailable"
+            );
           }
+
+          const chunks = [];
+
+          let size = 0;
+
+          for await (const chunk of res) {
+            size += chunk.length;
+
+            if (size > 4194304) {
+              throw Error(
+                "Homepage too large"
+              );
+            }
+
+            chunks.push(chunk);
+          }
+
+          if (
+            !res.complete ||
+            !size ||
+
+            hash(
+              Buffer.concat(chunks)
+            ) !== edge.digest
+          ) {
+            throw Error(
+              "Homepage changed"
+            );
+          }
+
+          resolve(true);
+        } catch (error) {
+          reject(error);
+        } finally {
+          res.destroy();
         }
-      );
+      }
+    );
 
-      req.once(
-        "error",
-        reject
-      );
+    req.once("error", reject);
 
-      req.end();
-    }
-  );
+    req.end();
+  });
 }
 
 /* ==========================================
-   CONFIRM CUSTOMER WEBSITE LIVE STATUS
+   CONFIRM WEBSITE LIVE STATUS
    ========================================== */
 
 export async function confirmLive(
@@ -259,9 +186,7 @@ export async function confirmLive(
   service
 ) {
   if (!valid(id)) {
-    throw Error(
-      "Invalid review"
-    );
+    throw Error("Invalid review");
   }
 
   const ref = db.doc(
@@ -272,24 +197,14 @@ export async function confirmLive(
     "coreWebsiteRouteChecks/" + id
   );
 
-  const started =
-    Date.now();
+  const started = Date.now();
 
-  let state =
-    "verifying";
-
+  let state = "verifying";
   let grant;
-
   let evidence;
 
   try {
-    /* ======================================
-       REFRESH WEBSITE PUBLICATION ACCESS
-       ====================================== */
-
-    if (
-      await service.refresh(id)
-    ) {
+    if (await service.refresh(id)) {
       grant = await activation(
         db,
         id,
@@ -300,15 +215,10 @@ export async function confirmLive(
         await route.get()
       ).data();
 
-      /* ====================================
-         VALIDATE EXTERNAL ROUTING EVIDENCE
-         ==================================== */
-
       if (
         grant &&
 
-        grant.binding.target.reviewId ===
-          id &&
+        grant.binding.target.reviewId === id &&
 
         evidence?.state ===
           "route_verified" &&
@@ -319,13 +229,8 @@ export async function confirmLive(
         ) &&
 
         evidence.checks.length > 0 &&
-
         evidence.checks.length <= 16
       ) {
-        /* ==================================
-           LOAD AUTHORISED HOSTING ADDRESSES
-           ================================== */
-
         const allowed = new Set(
           (
             process.env.STOCKAI_HTTPS_EDGE_IPS ||
@@ -333,67 +238,47 @@ export async function confirmLive(
           )
             .split(",")
             .map(
-              (ip) =>
-                address(
-                  ip.trim()
-                )
+              ip => address(ip.trim())
             )
         );
 
-        /* ==================================
-           TEST ORDINARY VISITOR ACCESS
-           THROUGH EACH HOSTING ADDRESS
-           ================================== */
+        /* VERIFY ALL HOSTING LOCATIONS */
 
         const results =
           await Promise.allSettled(
             evidence.checks.map(
-              async (edge) =>
+              async edge =>
                 homepage(
                   grant.binding.target.host,
-
                   edge,
-
                   allowed
                 )
             )
           );
 
-        /* ==================================
-           REQUIRE ALL HOSTING CHECKS TO PASS
-           ================================== */
-
         if (
           results.every(
-            (result) =>
+            result =>
               result.status === "fulfilled"
           )
         ) {
-          /* ================================
-             RECHECK PUBLICATION AUTHORISATION
-             ================================ */
-
-          const current =
-            await activation(
-              db,
-              id,
-              api
-            );
+          const current = await activation(
+            db,
+            id,
+            api
+          );
 
           if (
             current &&
-
             equal(
               current.binding,
               grant.binding
             )
           ) {
-            grant.until =
-              Math.min(
-                grant.until,
-
-                current.until
-              );
+            grant.until = Math.min(
+              grant.until,
+              current.until
+            );
 
             state = "live";
           }
@@ -405,188 +290,172 @@ export async function confirmLive(
   }
 
   /* ========================================
-     SAFELY RECORD WEBSITE LIFECYCLE STATUS
+     RECORD WEBSITE LIFECYCLE
      ======================================== */
 
-  return db.runTransaction(
-    async (tx) => {
-      const [
-        prior,
-        check,
-        permit,
-        runtime
-      ] = await tx.getAll(
-        ref,
+  return db.runTransaction(async tx => {
+    const [
+      prior,
+      check,
+      permit,
+      runtime
+    ] = await tx.getAll(
+      ref,
+      route,
 
-        route,
+      db.doc(
+        "coreWebsitePublications/" + id
+      ),
 
-        db.doc(
-          "coreWebsitePublications/" + id
+      db.doc(
+        "coreWebsiteRuntimes/" + id
+      )
+    );
+
+    if (
+      prior.get("started") >= started
+    ) {
+      return "superseded";
+    }
+
+    const now = Date.now();
+
+    const first =
+      prior.get("firstLiveAt") ?? null;
+
+    /* FINAL PUBLICATION CHECK */
+
+    const confirmed =
+      state === "live" &&
+
+      grant.until > now &&
+
+      evidence.validUntil > now &&
+
+      equal(
+        check.data(),
+        evidence
+      ) &&
+
+      permit.get("state") ===
+        "probe_authorised" &&
+
+      equal(
+        permit.get("binding"),
+        grant.binding
+      ) &&
+
+      permit.get("validUntil") > now &&
+
+      runtime.get("state") ===
+        "private_running" &&
+
+      runtime.get("public") === false &&
+
+      runtime.get("leaseUntil") > now &&
+
+      !!runtime.get("token") &&
+
+      hash(
+        runtime.get("token")
+      ) === grant.binding.session &&
+
+      equal(
+        runtime.get("plan.target"),
+        grant.binding.target
+      );
+
+    const status = confirmed
+      ? "live"
+      : first
+        ? "rechecking"
+        : "verifying";
+
+    /* ======================================
+       CREATE VERIFIED LIVE RECORD
+       ====================================== */
+
+    const live = {
+      reviewId: id,
+
+      state: status,
+
+      started,
+
+      checkedAt: now,
+
+      firstLiveAt:
+        first ?? (
+          confirmed
+            ? now
+            : null
         ),
 
-        db.doc(
-          "coreWebsiteRuntimes/" + id
+      lastLiveAt:
+        confirmed
+          ? now
+          : prior.get("lastLiveAt") ?? null,
+
+      validUntil:
+        confirmed
+          ? Math.min(
+              grant.until,
+              permit.get("validUntil"),
+              runtime.get("leaseUntil"),
+              evidence.validUntil
+            )
+          : 0,
+
+      binding:
+        confirmed
+          ? grant.binding
+          : null,
+
+      url:
+        confirmed
+          ? "https://" +
+            grant.binding.target.host +
+            "/"
+          : null
+    };
+
+    /* ======================================
+       CONNECT VERIFIED CUSTOMER DATABASE
+       ====================================== */
+
+    const linked =
+      confirmed &&
+      (
+        (
+          prior.get("linked") === true &&
+
+          equal(
+            prior.get("binding"),
+            grant.binding
+          )
+        ) ||
+
+        await api.bindConfirmedWebsite(
+          db,
+          tx,
+          id,
+          live
         )
       );
 
-      /* ====================================
-         PREVENT OUTDATED STATUS OVERWRITES
-         ==================================== */
+    /* SAVE LIVE AND DATABASE STATUS */
 
-      if (
-        prior.get("started") >= started
-      ) {
-        return "superseded";
-      }
+    tx.set(ref, {
+      ...live,
+      linked
+    });
 
-      const now =
-        Date.now();
-
-      /* ====================================
-         PRESERVE ORIGINAL WEBSITE LAUNCH DATE
-         ==================================== */
-
-      const first =
-        prior.get("firstLiveAt") ??
-        null;
-
-      /* ====================================
-         FINAL WEBSITE CONFIRMATION
-         ==================================== */
-
-      const confirmed =
-        state === "live" &&
-
-        grant.until > now &&
-
-        equal(
-          check.data(),
-          evidence
-        ) &&
-
-        permit.get("state") ===
-          "probe_authorised" &&
-
-        equal(
-          permit.get("binding"),
-
-          grant.binding
-        ) &&
-
-        permit.get("validUntil") >
-          now &&
-
-        runtime.get("state") ===
-          "private_running" &&
-
-        runtime.get("public") ===
-          false &&
-
-        runtime.get("leaseUntil") >
-          now &&
-
-        !!runtime.get("token") &&
-
-        hash(
-          runtime.get("token")
-        ) === grant.binding.session &&
-
-        equal(
-          runtime.get("plan.target"),
-
-          grant.binding.target
-        );
-
-      /* ====================================
-         DETERMINE CURRENT WEBSITE STATUS
-         ==================================== */
-
-      const status =
-        confirmed
-
-          ? "live"
-
-          : first
-
-            ? "rechecking"
-
-            : "verifying";
-
-      /* ====================================
-         STORE CUSTOMER WEBSITE LIVE RECORD
-         ==================================== */
-
-      tx.set(
-        ref,
-
-        {
-          reviewId:
-            id,
-
-          state:
-            status,
-
-          started,
-
-          checkedAt:
-            now,
-
-          firstLiveAt:
-            first ??
-            (
-              confirmed
-                ? now
-                : null
-            ),
-
-          lastLiveAt:
-            confirmed
-
-              ? now
-
-              : prior.get("lastLiveAt") ??
-                null,
-
-          validUntil:
-            confirmed
-
-              ? Math.min(
-                  grant.until,
-
-                  permit.get("validUntil"),
-
-                  runtime.get("leaseUntil"),
-
-                  evidence.validUntil
-                )
-
-              : 0,
-
-          binding:
-            confirmed
-
-              ? grant.binding
-
-              : null,
-
-          url:
-            confirmed
-
-              ? "https://" +
-                grant.binding.target.host +
-                "/"
-
-              : null
-        }
-      );
-
-      return status;
-    }
-  );
+    return status;
+  });
 }
 
 /* ==========================================
-   DIRECT LIVE WEBSITE SERVICE STARTUP
+   DIRECT WEBSITE SERVICE STARTUP
    ========================================== */
 
 if (
@@ -603,41 +472,27 @@ if (
     ...ids
   ] = process.argv;
 
-  const stop =
-    new AbortController();
+  const stop = new AbortController();
 
   process.once(
     "SIGINT",
-
     () => stop.abort()
   );
 
   process.once(
     "SIGTERM",
-
     () => stop.abort()
   );
 
   let db;
-
   let service;
 
   try {
-    /* ======================================
-       VALIDATE PRODUCTION HOSTING SETTINGS
-       ====================================== */
-
     if (
       !socketPath?.startsWith("/") ||
-
-      !socketPath.endsWith(
-        "/gateway.sock"
-      ) ||
-
+      !socketPath.endsWith("/gateway.sock") ||
       !ids.length ||
-
       !ids.every(valid) ||
-
       new Set(ids).size !== ids.length
     ) {
       throw Error(
@@ -645,126 +500,78 @@ if (
       );
     }
 
-    /* ======================================
-       LOAD STOCKAI ENGINE SERVICES
-       ====================================== */
-
     await loadService();
 
     const api = await import(
       "../src/lib/productionAccess.ts"
     );
 
-    const {
-      database
-    } = await import(
+    const { database } = await import(
       "../src/lib/store.ts"
     );
 
     db = database();
 
-    /* ======================================
-       INITIALISE PUBLIC WEBSITE SERVICE
-       ====================================== */
+    service = publicService(
+      db,
+      api,
+      socketPath,
+      ids
+    );
 
-    service =
-      publicService(
-        db,
-
-        api,
-
-        socketPath,
-
-        ids
-      );
-
-    /* ======================================
-       INITIALISE ROUTING AND DELIVERY PORTS
-       ====================================== */
+    /* INITIALISE PUBLIC WEBSITE PORTS */
 
     for (
-      const [
-        server,
-        port
-      ] of [
-        [
-          service.probes,
-
-          8787
-        ],
-
-        [
-          service.server,
-
-          8788
-        ]
+      const [server, port] of [
+        [service.probes, 8787],
+        [service.server, 8788]
       ]
     ) {
       server.listen(
         port,
-
         "127.0.0.1"
       );
 
       await once(
         server,
-
         "listening"
       );
     }
 
-    /* ======================================
-       CONTINUOUS WEBSITE LIFECYCLE MONITORING
-       ====================================== */
+    /* CONTINUOUS WEBSITE MONITORING */
 
     await Promise.all(
-      ids.map(
-        async (id) => {
-          while (
-            !stop.signal.aborted
-          ) {
-            let delay = 5000;
+      ids.map(async id => {
+        while (!stop.signal.aborted) {
+          let delay = 5000;
 
-            try {
-              const status =
-                await confirmLive(
-                  db,
+          try {
+            const result = await confirmLive(
+              db,
+              id,
+              api,
+              service
+            );
 
-                  id,
-
-                  api,
-
-                  service
-                );
-
-              if (
-                status === "live"
-              ) {
-                delay = 15000;
-              }
-            } catch {
-              console.error(
-                "Website status update failed",
-
-                id
-              );
+            if (result === "live") {
+              delay = 15000;
             }
-
-            await sleep(
-              delay,
-
-              undefined,
-
-              {
-                signal:
-                  stop.signal
-              }
-            ).catch(
-              () => {}
+          } catch {
+            console.error(
+              "Website status update failed",
+              id
             );
           }
+
+          await sleep(
+            delay,
+            undefined,
+            {
+              signal: stop.signal
+            }
+          ).catch(() => {});
         }
-      )
+      })
     );
   } catch {
     console.error(
@@ -773,16 +580,11 @@ if (
 
     process.exitCode = 1;
   } finally {
-    /* ======================================
-       CONTROLLED SERVICE SHUTDOWN
-       ====================================== */
-
     stop.abort();
 
     for (
       const server of [
         service?.server,
-
         service?.probes
       ]
     ) {
