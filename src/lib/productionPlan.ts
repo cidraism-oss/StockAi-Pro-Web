@@ -1,4 +1,8 @@
 import {
+  bindStore
+} from "./websiteStorefront";
+
+import {
   websiteCapability
 } from "./websiteCapabilities";
 
@@ -48,7 +52,7 @@ type Design = {
 };
 
 /* ==========================================
-   GENERATE CUSTOMER PRODUCTION PLAN
+   GENERATE WEBSITE PRODUCTION PLAN
    ========================================== */
 
 export function productionPlan(
@@ -67,9 +71,7 @@ export function productionPlan(
     format
   } = source;
 
-  /* ========================================
-     VERIFY APPROVED WEBSITE DESIGN
-     ======================================== */
+  /* VERIFY APPROVED WEBSITE DESIGN */
 
   if (
     mode !== "live" ||
@@ -100,9 +102,7 @@ export function productionPlan(
 
   const a = design.assistant;
 
-  /* ========================================
-     VERIFY MANDATORY AI AND VOICE
-     ======================================== */
+  /* VERIFY MANDATORY AI AND VOICE */
 
   if (
     !ids.includes("ai") ||
@@ -123,7 +123,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     GENERATE LIVE DATABASE REQUIREMENTS
+     GENERATE PRODUCTION DATABASE PLAN
      ======================================== */
 
   const database = databasePlan({
@@ -154,7 +154,8 @@ export function productionPlan(
     chunks
   );
 
-  const paths = new Set<string>();
+  const files =
+    new Map<string, string>();
 
   const changes: {
     path: string;
@@ -164,7 +165,7 @@ export function productionPlan(
   let offset = 0;
 
   /* ========================================
-     ANALYSE WEBSITE IMPLEMENTATION
+     RECONSTRUCT AND ANALYSE WEBSITE FILES
      ======================================== */
 
   for (
@@ -183,7 +184,10 @@ export function productionPlan(
 
     offset += size;
 
-    paths.add(path);
+    files.set(
+      path,
+      text
+    );
 
     if (
       !path.startsWith("src/")
@@ -191,7 +195,7 @@ export function productionPlan(
       continue;
     }
 
-    /* IDENTIFY INDIVIDUAL FEATURE MODULES */
+    /* IDENTIFY FEATURE MODULES */
 
     const feature = path.match(
       /^src\/(?:server\/features\/(\w+)\.ts|app\/api\/features\/(\w+)\/route\.ts)$/
@@ -201,7 +205,7 @@ export function productionPlan(
       feature?.[1] ??
       feature?.[2];
 
-    /* PREVENT UNAPPROVED FUNCTIONALITY */
+    /* PREVENT UNAPPROVED FEATURES */
 
     if (
       id &&
@@ -212,9 +216,7 @@ export function productionPlan(
       );
     }
 
-    /* ======================================
-       IDENTIFY FINANCIAL DEMONSTRATION CODE
-       ====================================== */
+    /* FINANCIAL DEMONSTRATION CONTROL */
 
     if (
       id &&
@@ -231,8 +233,6 @@ export function productionPlan(
         text
       )
     ) {
-      /* IDENTIFY DEMONSTRATION FUNCTIONALITY */
-
       changes.push({
         path,
 
@@ -242,7 +242,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     CONFIRM REQUIRED FEATURE FILES EXIST
+     VERIFY REQUIRED FEATURE FILES EXIST
      ======================================== */
 
   for (const id of ids) {
@@ -254,13 +254,13 @@ export function productionPlan(
     }
 
     if (
-      !paths.has(
+      !files.has(
         "src/server/features/" +
         id +
         ".ts"
       ) ||
 
-      !paths.has(
+      !files.has(
         "src/app/api/features/" +
         id +
         "/route.ts"
@@ -273,21 +273,33 @@ export function productionPlan(
   }
 
   /* ========================================
-     VERIFY NATIVE PREVIEW REQUIREMENTS
+     VERIFY CUSTOMER STOREFRONT CONNECTION
 
-     Shopping and booking demonstration
-     implementations require approved
-     production connections before payment.
+     The approved source remains unchanged.
+     A reconstructed copy is used to prove
+     that storefront conversion can succeed.
+     ======================================== */
+
+  bindStore(
+    files,
+
+    source,
+
+    ids.includes("shop")
+  );
+
+  /* ========================================
+     VERIFY REMAINING NATIVE CAPABILITIES
      ======================================== */
 
   for (const module of design.modules) {
-    const capability = websiteCapability(
-      module.id,
-      module.kind
-    );
-
     if (
-      capability === "native-preview"
+      module.id !== "shop" &&
+
+      websiteCapability(
+        module.id,
+        module.kind
+      ) === "native-preview"
     ) {
       changes.push({
         path:
@@ -304,7 +316,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     IDENTIFY EXTERNAL PROVIDER REQUIREMENTS
+     IDENTIFY EXTERNAL SERVICE REQUIREMENTS
      ======================================== */
 
   const external = design.modules
@@ -317,8 +329,6 @@ export function productionPlan(
       module => module.id
     )
     .sort();
-
-  /* VERIFY INTEGRATION SCOPE */
 
   if (
     JSON.stringify(external) !==
@@ -337,7 +347,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     REQUIRED PLATFORM ENVIRONMENT SETTINGS
+     REQUIRED PLATFORM SETTINGS
      ======================================== */
 
   const required = new Set([
@@ -352,7 +362,9 @@ export function productionPlan(
 
   /* CUSTOMER FILE STORAGE */
 
-  if (ids.includes("files")) {
+  if (
+    ids.includes("files")
+  ) {
     required.add(
       "FIREBASE_STORAGE_BUCKET"
     );
@@ -360,7 +372,9 @@ export function productionPlan(
 
   /* CUSTOMER PAYMENT INTEGRATION */
 
-  if (ids.includes("payments")) {
+  if (
+    ids.includes("payments")
+  ) {
     required.add(
       "PAYSTACK_SECRET_KEY"
     );
@@ -368,7 +382,9 @@ export function productionPlan(
 
   /* CUSTOMER EMAIL INTEGRATION */
 
-  if (ids.includes("email")) {
+  if (
+    ids.includes("email")
+  ) {
     required.add(
       "RESEND_API_KEY"
     );
@@ -379,7 +395,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     RETURN CUSTOMER PRODUCTION PLAN
+     RETURN COMPLETE PRODUCTION PLAN
      ======================================== */
 
   return {
@@ -389,9 +405,7 @@ export function productionPlan(
 
     modules: database.approved,
 
-    /* ======================================
-       REQUIRED DATABASE COLLECTIONS
-       ====================================== */
+    /* DATABASE COLLECTION REQUIREMENTS */
 
     collections:
       database.collections.map(
@@ -406,9 +420,7 @@ export function productionPlan(
         })
       ),
 
-    /* ======================================
-       CUSTOMER DATABASE ISOLATION
-       ====================================== */
+    /* DATABASE ISOLATION */
 
     databasePolicy: {
       default: "deny",
@@ -418,24 +430,22 @@ export function productionPlan(
       importDemoData: false
     },
 
-    /* CUSTOMER DOMAIN REQUIREMENTS */
+    /* WEBSITE DOMAIN */
 
     domain: design.domain,
 
-    /* SOURCE CONVERSION REQUIREMENTS */
+    /* CONVERSION REQUIREMENTS */
 
     changes,
 
-    /* FINANCIAL MODULE REQUIREMENTS */
+    /* FINANCIAL MODULES */
 
     finance:
       ids.filter(
         financialModule
       ).sort(),
 
-    /* ======================================
-       EXTERNAL SERVICE VERIFICATION
-       ====================================== */
+    /* EXTERNAL INTEGRATIONS */
 
     integrations:
       external.map(
@@ -449,9 +459,7 @@ export function productionPlan(
         })
       ),
 
-    /* ======================================
-       MISSING ENVIRONMENT SETTINGS
-       ====================================== */
+    /* ENVIRONMENT SETTING VALIDATION */
 
     missingSettings:
       [...required]
@@ -461,9 +469,7 @@ export function productionPlan(
             !env[key]?.trim()
         ),
 
-    /* ======================================
-       PRODUCTION AI ASSISTANT
-       ====================================== */
+    /* PRODUCTION AI ASSISTANT */
 
     assistant: {
       scope: "project",
@@ -480,9 +486,7 @@ export function productionPlan(
       requireLiveBinding: true
     },
 
-    /* ======================================
-       MANDATORY PRODUCTION VERIFICATION
-       ====================================== */
+    /* MANDATORY PRODUCTION CHECKS */
 
     requiredChecks: [
       "tenant_isolation",
@@ -498,9 +502,7 @@ export function productionPlan(
       "production_tests"
     ],
 
-    /* ======================================
-       ORIGINAL CUSTOMER-APPROVED SOURCE
-       ====================================== */
+    /* VERIFIED SOURCE IDENTITY */
 
     sourceDigest:
       source.digest,
@@ -510,9 +512,7 @@ export function productionPlan(
         JSON.stringify(entries)
       ),
 
-    /* ======================================
-       PREVENT PREMATURE PUBLICATION
-       ====================================== */
+    /* PREVENT PREMATURE PUBLICATION */
 
     deploymentAuthorised: false
   };
