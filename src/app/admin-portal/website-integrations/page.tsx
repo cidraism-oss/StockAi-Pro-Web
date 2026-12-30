@@ -117,6 +117,111 @@ function Queue({
   `;
 
   /* ========================================
+     CONTROLLED EMAIL DELIVERY TEST
+     ======================================== */
+
+  async function testEmail(
+    item: Item,
+
+    action: "send" | "status"
+  ) {
+    if (
+      busy ||
+
+      (
+        action === "send" &&
+
+        !window.confirm(
+          "Send one test to delivered@resend.dev using the configured Resend account?"
+        )
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+
+    setNotice(
+      "Checking email test…"
+    );
+
+    try {
+      const token =
+        await user.getIdToken();
+
+      if (
+        clientAuth()?.currentUser?.uid !==
+        user.uid
+      ) {
+        return;
+      }
+
+      const res = await fetch(
+        "/api/admin/website-integrations/email",
+
+        {
+          method: "POST",
+
+          cache: "no-store",
+
+          headers: {
+            Authorization:
+              "Bearer " + token,
+
+            "Content-Type":
+              "application/json"
+          },
+
+          body: JSON.stringify({
+            job: item.job,
+
+            digest: item.digest,
+
+            version: item.version,
+
+            action,
+
+            confirm:
+              action === "send"
+          })
+        }
+      );
+
+      const data =
+        await res.json();
+
+      if (res.status === 403) {
+        setItems([]);
+
+        setNext("");
+
+        setAfter("");
+      }
+
+      setNotice(
+        res.ok
+
+          ? item.job.slice(-8) +
+
+            " · Simulated delivery " +
+
+            data.state +
+
+            ". Live access is unchanged."
+
+          : data.error ||
+            "Refresh the review."
+      );
+    } catch {
+      setNotice(
+        "Test unconfirmed. Check its status before retrying."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /* ========================================
      LOAD OR UPDATE REVIEW RECORDS
      ======================================== */
 
@@ -435,6 +540,64 @@ function Queue({
                   >
                     Check Resend sender
                   </button>
+
+                  {/* EMAIL DELIVERY TESTING */}
+
+                  {item.senderCheck?.passed &&
+                    s.state === "testing" && (
+                      <div className="space-y-3">
+                        <p>
+                          Use Resend’s simulated
+                          inbox within an hour
+                          of checking the sender.
+                          Rechecking the sender
+                          starts a new test cycle.
+                          No customer data is sent.
+                        </p>
+
+                        <div
+                          className="
+                            flex
+                            flex-wrap
+                            gap-3
+                          "
+                        >
+                          <button
+                            type="button"
+
+                            disabled={busy}
+
+                            className={button}
+
+                            onClick={() =>
+                              testEmail(
+                                item,
+                                "send"
+                              )
+                            }
+                          >
+                            Send simulated test
+                          </button>
+
+                          <button
+                            type="button"
+
+                            disabled={busy}
+
+                            className={button}
+
+                            onClick={() =>
+                              testEmail(
+                                item,
+                                "status"
+                              )
+                            }
+                          >
+                            Check test status
+                          </button>
+                        </div>
+                      </div>
+                    )}
                 </div>
               )}
 
