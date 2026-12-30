@@ -1,5 +1,9 @@
 import "server-only";
 
+import {
+  approvedBrief
+} from "./websiteProviderScope";
+
 import type {
   Firestore,
   Transaction
@@ -26,29 +30,18 @@ import {
 } from "./uploadShield";
 
 /* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   PRE-PAYMENT PRODUCTION READINESS
+   WEBSITE CHECKOUT READINESS
    ========================================== */
 
 type Approval = {
   job: string;
-
   owner: string;
-
   project: string;
-
   receipt: string;
-
   digest: string;
-
   domain: string;
-
   round: number;
 };
-
-/* ==========================================
-   CONTROLLED READINESS FAILURE
-   ========================================== */
 
 function requireReady(
   ok: unknown
@@ -62,15 +55,9 @@ function requireReady(
   }
 }
 
-/* ==========================================
-   WEBSITE CHECKOUT READINESS SERVICE
-   ========================================== */
-
 export async function checkWebsiteCheckout(
   db: Firestore,
-
   tx: Transaction,
-
   approval: Approval
 ) {
   const {
@@ -82,10 +69,6 @@ export async function checkWebsiteCheckout(
     domain,
     round
   } = approval;
-
-  /* ========================================
-     RETRIEVE EXISTING WEBSITE BUILD
-     ======================================== */
 
   const build = db.doc(
     "coreBuildJobs/" + job
@@ -102,9 +85,7 @@ export async function checkWebsiteCheckout(
   ] = await tx.getAll(
     build,
 
-    artifacts.doc(
-      "architecture-v1"
-    ),
+    artifacts.doc("architecture-v1"),
 
     db.doc(
       "coreDemoDeployments/" + receipt
@@ -124,7 +105,7 @@ export async function checkWebsiteCheckout(
     receipts?.packageDemo;
 
   /* ========================================
-     VERIFY APPROVED CUSTOMER WEBSITE
+     VERIFY ORIGINAL WEBSITE APPROVAL
      ======================================== */
 
   requireReady(
@@ -190,10 +171,6 @@ export async function checkWebsiteCheckout(
     d.receipt === receipt
   );
 
-  /* ========================================
-     IDENTIFY ORIGINAL WEBSITE SOURCE
-     ======================================== */
-
   let ref = artifacts.doc(
     "package-v1"
   );
@@ -204,7 +181,7 @@ export async function checkWebsiteCheckout(
     receipt !== original;
 
   /* ========================================
-     VERIFY CUSTOMER-APPROVED REVISION
+     VERIFY APPROVED WEBSITE REVISION
      ======================================== */
 
   if (revised) {
@@ -225,15 +202,11 @@ export async function checkWebsiteCheckout(
 
       receipt ===
         "package-v1-" +
-
         hash(
           JSON.stringify([
             "revision-v1",
-
             rid,
-
             candidate,
-
             d.digest
           ])
         )
@@ -245,7 +218,6 @@ export async function checkWebsiteCheckout(
 
     const [
       record,
-
       delivery
     ] = await tx.getAll(
       revision,
@@ -256,8 +228,6 @@ export async function checkWebsiteCheckout(
     );
 
     const r = record.data();
-
-    /* VERIFY PERMANENT REVISION RECORD */
 
     requireReady(
       r &&
@@ -301,9 +271,7 @@ export async function checkWebsiteCheckout(
       )
     );
 
-    /* ======================================
-       VERIFY REVISION QUALITY TESTS
-       ====================================== */
+    /* VERIFY REVISION QUALITY TESTS */
 
     const q = (
       await tx.get(
@@ -327,26 +295,22 @@ export async function checkWebsiteCheckout(
       q.base === receipts.generate
     );
 
-    /* SELECT APPROVED REVISED SOURCE */
-
     ref = revision
       .collection("candidates")
       .doc(candidate);
 
     expected =
       "checked-v1-" + q.digest;
-  } else {
-    /* VERIFY ORIGINAL UNREVISED WEBSITE */
 
+  } else {
     requireReady(
       round === 0 &&
-
       d.revisionId === undefined
     );
   }
 
   /* ========================================
-     RETRIEVE APPROVED SOURCE MANIFEST
+     RETRIEVE APPROVED SOURCE PACKAGE
      ======================================== */
 
   const s = (
@@ -380,10 +344,6 @@ export async function checkWebsiteCheckout(
     s.count <= 20
   );
 
-  /* ========================================
-     RETRIEVE COMPLETE APPROVED WEBSITE
-     ======================================== */
-
   const parts = await tx.getAll(
     ...Array.from(
       {
@@ -391,8 +351,7 @@ export async function checkWebsiteCheckout(
       },
 
       (_, i) =>
-        ref
-          .collection("chunks")
+        ref.collection("chunks")
           .doc(String(i))
     )
   );
@@ -402,15 +361,11 @@ export async function checkWebsiteCheckout(
   );
 
   try {
-    /* ======================================
-       VERIFY SOURCE INTEGRITY
-       ====================================== */
+    /* VERIFY APPROVED SOURCE INTEGRITY */
 
     const entries = verifySource(
       s,
-
       chunks,
-
       !revised
     );
 
@@ -426,9 +381,7 @@ export async function checkWebsiteCheckout(
       format: "approved-source-v1"
     };
 
-    /* ======================================
-       RECONSTRUCT PRODUCTION REQUIREMENTS
-       ====================================== */
+    /* RECONSTRUCT PRODUCTION PLAN */
 
     const plan = productionPlan(
       source,
@@ -440,13 +393,10 @@ export async function checkWebsiteCheckout(
       process.env
     );
 
-    /* ======================================
-       FINANCIAL AND EXTERNAL INTEGRATIONS
-       ====================================== */
+    /* UNRESOLVED EXTERNAL SERVICES */
 
     if (
       plan.finance.length ||
-
       plan.integrations.length
     ) {
       throw new Blocked(
@@ -456,9 +406,7 @@ export async function checkWebsiteCheckout(
       );
     }
 
-    /* ======================================
-       DETECT REMAINING DEMONSTRATION CODE
-       ====================================== */
+    /* UNRESOLVED DEMONSTRATION CODE */
 
     if (plan.changes.length) {
       throw new Blocked(
@@ -468,9 +416,7 @@ export async function checkWebsiteCheckout(
       );
     }
 
-    /* ======================================
-       VERIFY REQUIRED PLATFORM SETTINGS
-       ====================================== */
+    /* REQUIRED PLATFORM SETTINGS */
 
     if (plan.missingSettings.length) {
       throw new Blocked(
@@ -481,11 +427,127 @@ export async function checkWebsiteCheckout(
     }
 
     /* ======================================
-       TRIAL PRODUCTION CONVERSION
+       VERIFY PLATFORM-MANAGED SERVICES
+       ====================================== */
 
-       No production source is published.
-       No customer payment is initiated.
-       No database changes are committed.
+    const managed =
+      plan.managedServices ?? [];
+
+    if (managed.length) {
+      requireReady(
+        Number.isSafeInteger(
+          a.design.version
+        ) &&
+        a.design.version > 0
+      );
+
+      const brief = (
+        await tx.get(
+          db.collection("customers")
+            .doc(owner)
+            .collection("interviews")
+            .doc("scope")
+            .collection("versions")
+            .doc(
+              String(a.design.version)
+            )
+        )
+      ).data();
+
+      requireReady(
+        brief &&
+
+        brief.fingerprint ===
+          a.design.fingerprint &&
+
+        brief.version ===
+          a.design.version &&
+
+        managed.every(
+          id =>
+            (
+              id === "email" ||
+              id === "payments"
+            ) &&
+            approvedBrief(id, brief)
+        )
+      );
+
+      /* ====================================
+         VERIFIED RESEND SENDER
+         ==================================== */
+
+      if (managed.includes("email")) {
+        const review = (
+          await tx.get(
+            db.doc(
+              "coreWebsiteIntegrationReviews/" +
+              job
+            )
+          )
+        ).data();
+
+        const from =
+          process.env.RESEND_FROM
+            ?.trim() || "";
+
+        const mailbox =
+          from.match(
+            /^[^<>\r\n]*<([^<>]+)>$/
+          )?.[1] || from;
+
+        const sender = mailbox
+          .match(
+            /^[^\s@,;<>]+@([a-z0-9.-]+\.[a-z]{2,})$/i
+          )?.[1]
+          ?.toLowerCase();
+
+        const check =
+          review?.senderCheck;
+
+        if (
+          !sender ||
+
+          /[\r\n]/.test(from) ||
+
+          !review ||
+
+          review.owner !== owner ||
+
+          review.project !== project ||
+
+          review.job !== job ||
+
+          review.digest !== a.digest ||
+
+          review.states?.email !==
+            "testing" ||
+
+          check?.passed !== true ||
+
+          check.domain !== sender ||
+
+          !Number.isSafeInteger(
+            check.checkedAt
+          ) ||
+
+          check.checkedAt > Date.now() ||
+
+          Date.now() -
+            check.checkedAt >
+            86400000
+        ) {
+          throw new Blocked(
+            "Ask support to recheck the enquiry sender for this design before paying.",
+
+            409
+          );
+        }
+      }
+    }
+
+    /* ======================================
+       TRIAL PRODUCTION CONVERSION
        ====================================== */
 
     convertWebsiteSource(
@@ -497,6 +559,7 @@ export async function checkWebsiteCheckout(
 
       original
     );
+
   } catch (error) {
     if (error instanceof Blocked) {
       throw error;
