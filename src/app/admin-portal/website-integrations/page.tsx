@@ -29,6 +29,14 @@ type Item = {
 
   status: string;
 
+  senderCheck: {
+    domain: string;
+
+    checkedAt: number;
+
+    passed: boolean;
+  } | null;
+
   services: {
     id: string;
 
@@ -182,9 +190,7 @@ function Queue({
         return;
       }
 
-      /* ====================================
-         APPLY SAVED REVIEW STATUS
-         ==================================== */
+      /* UPDATE SAVED REVIEW STATUS */
 
       if (update) {
         setItems(
@@ -203,8 +209,6 @@ function Queue({
           "Review saved. Live access is unchanged."
         );
       } else {
-        /* DISPLAY WEBSITE REQUIREMENTS */
-
         setItems(data.items);
 
         setNext(data.next);
@@ -366,6 +370,73 @@ function Queue({
               <p>
                 {s.setup}
               </p>
+
+              {/* RESEND EMAIL VERIFICATION */}
+
+              {s.id === "email" && (
+                <div
+                  className="
+                    space-y-2
+                    rounded-xl
+                    bg-slate-900
+                    p-4
+                  "
+                >
+                  <p>
+                    Check the StockAI-Pro sender
+                    in Resend without sending
+                    an email.
+                  </p>
+
+                  {item.senderCheck && (
+                    <p>
+                      Last completed check
+
+                      {" · "}
+
+                      {new Date(
+                        item.senderCheck.checkedAt
+                      ).toLocaleString()}
+
+                      {" · "}
+
+                      {item.senderCheck.domain}
+
+                      {" · "}
+
+                      {item.senderCheck.passed
+
+                        ? "Verified for sending"
+
+                        : "Sending not confirmed"}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+
+                    disabled={busy}
+
+                    className={button}
+
+                    onClick={() =>
+                      request(after, {
+                        job: item.job,
+
+                        digest: item.digest,
+
+                        version: item.version,
+
+                        service: "email",
+
+                        action: "checkSender"
+                      })
+                    }
+                  >
+                    Check Resend sender
+                  </button>
+                </div>
+              )}
 
               {/* INTEGRATION REVIEW STATUS */}
 
