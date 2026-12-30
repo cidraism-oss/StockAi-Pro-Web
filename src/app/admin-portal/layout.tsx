@@ -55,6 +55,10 @@ export default function AdminLayout({
           Product connections
         </Link>
 
+        <Link href="/admin-portal/website-integrations">
+          Website integrations
+        </Link>
+
         <Link href="/admin-portal/recovery">
           Build recovery
         </Link>
