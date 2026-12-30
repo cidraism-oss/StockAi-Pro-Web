@@ -1,3 +1,7 @@
+import {
+  bindStore
+} from "./websiteStorefront";
+
 import "server-only";
 
 import {
@@ -26,22 +30,18 @@ import {
 
 /* ==========================================
    GENERATE PRODUCTION ASSISTANT CONNECTION
-
-   Preserve the existing assistant request
-   validation and local navigation functionality.
-
-   Add the authorised StockAI-Pro directory
-   connection and private workspace redirect.
    ========================================== */
 
 function liveRoute(
   route: string,
+
   product: string,
+
   pack: string
 ) {
   const marker = "answer(text),";
 
-  /* VERIFY THE EXPECTED ASSISTANT TEMPLATE */
+  /* VERIFY EXISTING ASSISTANT TEMPLATE */
 
   if (
     route.split(marker).length !== 2
@@ -53,10 +53,6 @@ function liveRoute(
 
   /* ========================================
      GENERATE CUSTOMER WEBSITE SERVER CODE
-
-     Credentials remain runtime settings.
-     No private credentials are embedded
-     inside the generated source package.
      ======================================== */
 
   return route.replace(
@@ -229,8 +225,11 @@ export async function GET(
 
 export function convertWebsiteSource(
   source: Record<string, any>,
+
   chunks: Buffer[],
+
   pages: unknown,
+
   pack: string
 ) {
   /* ========================================
@@ -258,7 +257,9 @@ export function convertWebsiteSource(
 
   const entries = verifySource(
     source,
+
     chunks,
+
     true
   );
 
@@ -273,8 +274,7 @@ export function convertWebsiteSource(
      RECONSTRUCT CUSTOMER WEBSITE
 
      Preserve existing file order, design,
-     styling, content, translations and
-     approved website functionality.
+     styling, content and translations.
      ======================================== */
 
   for (const entry of entries) {
@@ -283,7 +283,9 @@ export function convertWebsiteSource(
 
       data.toString(
         "utf8",
+
         offset,
+
         offset + entry.size
       )
     );
@@ -297,6 +299,7 @@ export function convertWebsiteSource(
 
   const route = demoSource(
     apiPath,
+
     pages
   );
 
@@ -331,6 +334,20 @@ export function convertWebsiteSource(
   }
 
   /* ========================================
+     CONNECT CUSTOMER STOREFRONT
+
+     Verify approved product components,
+     replace the catalogue placeholder,
+     remove example product information and
+     disable the generated preview endpoint.
+     ======================================== */
+
+  bindStore(
+    files,
+    source
+  );
+
+  /* ========================================
      IDENTIFY EXISTING PRODUCT CONNECTION
      ======================================== */
 
@@ -341,9 +358,6 @@ export function convertWebsiteSource(
 
   /* ========================================
      INSTALL PRODUCTION ASSISTANT ROUTE
-
-     The approved customer design and voice
-     widget remain unchanged.
      ======================================== */
 
   files.set(
@@ -351,7 +365,9 @@ export function convertWebsiteSource(
 
     liveRoute(
       route,
+
       product,
+
       pack
     )
   );
@@ -362,12 +378,15 @@ export function convertWebsiteSource(
 
   const output = Buffer.from(
     [...files.values()].join(""),
+
     "utf8"
   );
 
   const parts: Buffer[] = [];
 
-  /* STORE THE SOURCE IN CONTROLLED CHUNKS */
+  /* ========================================
+     STORE PRODUCTION SOURCE IN CHUNKS
+     ======================================== */
 
   for (
     let i = 0;
@@ -433,21 +452,23 @@ export function convertWebsiteSource(
   };
 
   /* ========================================
-     INDEPENDENTLY VERIFY GENERATED PACKAGE
+     INDEPENDENT PRODUCTION SOURCE CHECK
 
-     Confirm file sizes, source checksums,
-     chunk integrity and complete source
-     identity before returning the package.
+     Validate file sizes, source checksums,
+     chunk integrity and package identity.
      ======================================== */
 
   verifySource(
     manifest,
+
     parts,
+
     true
   );
 
   return {
     manifest,
+
     parts
   };
 }
