@@ -51,10 +51,6 @@ type Design = {
   };
 };
 
-/* ==========================================
-   GENERATE WEBSITE PRODUCTION PLAN
-   ========================================== */
-
 export function productionPlan(
   source: Record<string, any>,
 
@@ -92,17 +88,13 @@ export function productionPlan(
     );
   }
 
-  /* ========================================
-     IDENTIFY APPROVED MODULES
-     ======================================== */
-
   const ids = design.modules.map(
     module => module.id
   );
 
   const a = design.assistant;
 
-  /* VERIFY MANDATORY AI AND VOICE */
+  /* MANDATORY AI AND VOICE */
 
   if (
     !ids.includes("ai") ||
@@ -122,9 +114,7 @@ export function productionPlan(
     );
   }
 
-  /* ========================================
-     GENERATE PRODUCTION DATABASE PLAN
-     ======================================== */
+  /* PRODUCTION DATABASE REQUIREMENTS */
 
   const database = databasePlan({
     owner,
@@ -138,10 +128,6 @@ export function productionPlan(
     approvedIds: ids
   });
 
-  /* ========================================
-     VERIFY APPROVED WEBSITE SOURCE
-     ======================================== */
-
   const entries = verifySource(
     source,
 
@@ -150,9 +136,7 @@ export function productionPlan(
     true
   );
 
-  const data = Buffer.concat(
-    chunks
-  );
+  const data = Buffer.concat(chunks);
 
   const files =
     new Map<string, string>();
@@ -165,7 +149,7 @@ export function productionPlan(
   let offset = 0;
 
   /* ========================================
-     RECONSTRUCT AND ANALYSE WEBSITE FILES
+     VERIFY CUSTOMER WEBSITE SOURCE
      ======================================== */
 
   for (
@@ -184,18 +168,11 @@ export function productionPlan(
 
     offset += size;
 
-    files.set(
-      path,
-      text
-    );
+    files.set(path, text);
 
-    if (
-      !path.startsWith("src/")
-    ) {
+    if (!path.startsWith("src/")) {
       continue;
     }
-
-    /* IDENTIFY FEATURE MODULES */
 
     const feature = path.match(
       /^src\/(?:server\/features\/(\w+)\.ts|app\/api\/features\/(\w+)\/route\.ts)$/
@@ -205,8 +182,6 @@ export function productionPlan(
       feature?.[1] ??
       feature?.[2];
 
-    /* PREVENT UNAPPROVED FEATURES */
-
     if (
       id &&
       !ids.includes(id)
@@ -215,8 +190,6 @@ export function productionPlan(
         "Unapproved feature"
       );
     }
-
-    /* FINANCIAL DEMONSTRATION CONTROL */
 
     if (
       id &&
@@ -241,9 +214,7 @@ export function productionPlan(
     }
   }
 
-  /* ========================================
-     VERIFY REQUIRED FEATURE FILES EXIST
-     ======================================== */
+  /* VERIFY REQUIRED FEATURE FILES */
 
   for (const id of ids) {
     if (
@@ -273,28 +244,21 @@ export function productionPlan(
   }
 
   /* ========================================
-     VERIFY CUSTOMER STOREFRONT CONNECTION
-
-     The approved source remains unchanged.
-     A reconstructed copy is used to prove
-     that storefront conversion can succeed.
+     VERIFY APPROVED NATIVE WEBSITE SERVICES
      ======================================== */
 
   bindStore(
     files,
-
     source,
-
-    ids.includes("shop")
+    ids
   );
-
-  /* ========================================
-     VERIFY REMAINING NATIVE CAPABILITIES
-     ======================================== */
 
   for (const module of design.modules) {
     if (
-      module.id !== "shop" &&
+      ![
+        "shop",
+        "booking"
+      ].includes(module.id) &&
 
       websiteCapability(
         module.id,
@@ -316,7 +280,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     IDENTIFY EXTERNAL SERVICE REQUIREMENTS
+     VERIFY EXTERNAL SERVICE REQUIREMENTS
      ======================================== */
 
   const external = design.modules
@@ -335,9 +299,7 @@ export function productionPlan(
 
     JSON.stringify(
       design.integrations
-        .map(
-          item => item.id
-        )
+        .map(item => item.id)
         .sort()
     )
   ) {
@@ -347,7 +309,7 @@ export function productionPlan(
   }
 
   /* ========================================
-     REQUIRED PLATFORM SETTINGS
+     PLATFORM ENVIRONMENT REQUIREMENTS
      ======================================== */
 
   const required = new Set([
@@ -360,42 +322,26 @@ export function productionPlan(
     "OPENAI_API_KEY"
   ]);
 
-  /* CUSTOMER FILE STORAGE */
-
-  if (
-    ids.includes("files")
-  ) {
+  if (ids.includes("files")) {
     required.add(
       "FIREBASE_STORAGE_BUCKET"
     );
   }
 
-  /* CUSTOMER PAYMENT INTEGRATION */
-
-  if (
-    ids.includes("payments")
-  ) {
+  if (ids.includes("payments")) {
     required.add(
       "PAYSTACK_SECRET_KEY"
     );
   }
 
-  /* CUSTOMER EMAIL INTEGRATION */
+  if (ids.includes("email")) {
+    required.add("RESEND_API_KEY");
 
-  if (
-    ids.includes("email")
-  ) {
-    required.add(
-      "RESEND_API_KEY"
-    );
-
-    required.add(
-      "RESEND_FROM"
-    );
+    required.add("RESEND_FROM");
   }
 
   /* ========================================
-     RETURN COMPLETE PRODUCTION PLAN
+     RETURN PRODUCTION PLAN
      ======================================== */
 
   return {
@@ -404,8 +350,6 @@ export function productionPlan(
     root: database.root,
 
     modules: database.approved,
-
-    /* DATABASE COLLECTION REQUIREMENTS */
 
     collections:
       database.collections.map(
@@ -420,8 +364,6 @@ export function productionPlan(
         })
       ),
 
-    /* DATABASE ISOLATION */
-
     databasePolicy: {
       default: "deny",
 
@@ -430,46 +372,29 @@ export function productionPlan(
       importDemoData: false
     },
 
-    /* WEBSITE DOMAIN */
-
     domain: design.domain,
-
-    /* CONVERSION REQUIREMENTS */
 
     changes,
 
-    /* FINANCIAL MODULES */
-
     finance:
-      ids.filter(
-        financialModule
-      ).sort(),
-
-    /* EXTERNAL INTEGRATIONS */
+      ids.filter(financialModule).sort(),
 
     integrations:
-      external.map(
-        id => ({
-          id,
+      external.map(id => ({
+        id,
 
-          state:
-            "needs_project_verification",
+        state:
+          "needs_project_verification",
 
-          liveAccess: false
-        })
-      ),
-
-    /* ENVIRONMENT SETTING VALIDATION */
+        liveAccess: false
+      })),
 
     missingSettings:
       [...required]
         .sort()
         .filter(
-          key =>
-            !env[key]?.trim()
+          key => !env[key]?.trim()
         ),
-
-    /* PRODUCTION AI ASSISTANT */
 
     assistant: {
       scope: "project",
@@ -486,8 +411,6 @@ export function productionPlan(
       requireLiveBinding: true
     },
 
-    /* MANDATORY PRODUCTION CHECKS */
-
     requiredChecks: [
       "tenant_isolation",
 
@@ -502,17 +425,12 @@ export function productionPlan(
       "production_tests"
     ],
 
-    /* VERIFIED SOURCE IDENTITY */
-
-    sourceDigest:
-      source.digest,
+    sourceDigest: source.digest,
 
     manifestDigest:
       hash(
         JSON.stringify(entries)
       ),
-
-    /* PREVENT PREMATURE PUBLICATION */
 
     deploymentAuthorised: false
   };
