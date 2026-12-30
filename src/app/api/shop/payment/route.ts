@@ -1,5 +1,11 @@
 import { safeId } from "@/lib/projectFinance";
-import { Blocked } from "@/lib/uploadShield";
+
+import {
+  Blocked,
+  fingerprint,
+  readBody,
+  readJson
+} from "@/lib/uploadShield";
 
 import {
   createHmac,
@@ -21,18 +27,13 @@ import {
 
 import {
   AccessDenied,
-  orderAccess
+  orderAccess,
+  productionAccess
 } from "@/lib/productionAccess";
-
-import {
-  fingerprint,
-  readBody,
-  readJson
-} from "@/lib/uploadShield";
 
 /* ==========================================
    STOCKAI-PRO
-   MERCHANT PAYMENT PROCESSING
+   MERCHANT ACCOUNT AND PAYMENT PROCESSING
    ========================================== */
 
 function orderTotals(
@@ -111,7 +112,7 @@ const reply = (
   });
 
 /* ==========================================
-   MERCHANT ACCOUNT CONFIGURATION
+   MERCHANT ACCOUNT CREDENTIALS
    ========================================== */
 
 function merchant(code: string) {
@@ -151,11 +152,13 @@ async function paystack(
 ) {
   const res = await fetch(
     "https://api.paystack.co/transaction/" + path,
+
     {
       method: payload ? "POST" : "GET",
 
       headers: {
         Authorization: "Bearer " + key,
+
         "Content-Type": "application/json"
       },
 
@@ -242,8 +245,6 @@ async function verify(
     key.startsWith("sk_live_")
       ? "live"
       : "test";
-
-  /* VERIFY THE ORIGINAL PAYMENT DETAILS */
 
   if (
     data.reference !== reference ||
@@ -335,7 +336,7 @@ async function verify(
       );
     }
 
-    /* PREVENT DUPLICATE PAYMENT PROCESSING */
+    /* PREVENT DUPLICATE PROCESSING */
 
     if (entry.get("verified")) {
       return;
@@ -351,15 +352,11 @@ async function verify(
           ? "paid_after_cancellation"
           : "paid";
 
-    /* UPDATE THE PRIVATE ORDER RECORD */
-
     tx.update(info, {
       paymentStatus,
 
       paymentVerifiedAt: now
     });
-
-    /* UPDATE THE PAYMENT REFERENCE */
 
     tx.update(ref, {
       verified: true,
@@ -367,7 +364,7 @@ async function verify(
       verifiedAt: now
     });
 
-    /* RECORD THE PAYMENT AUDIT EVENT */
+    /* PAYMENT AUDIT HISTORY */
 
     tx.create(
       root.collection("auditEvents").doc(),
@@ -397,6 +394,234 @@ async function verify(
 }
 
 /* ==========================================
+   MERCHANT CONNECTION MANAGEMENT
+   ========================================== */
+
+async function settings(
+  db: FirebaseFirestore.Firestore,
+  uid: string,
+  project: string,
+  code: string,
+  action: string,
+  expected: unknown
+) {
+  const ref = db.doc(
+    "shopMerchantConnections/" + code
+  );
+
+  const variable =
+    "SHOP_PAYSTACK_" + code;
+
+  const key =
+    process.env[variable];
+
+  const origin =
+    process.env.STOCKAI_PAYMENT_ORIGIN || "";
+
+  const webhook =
+    /^https:\/\/[a-z0-9.-]+\/?$/i.test(origin)
+      ? origin.replace(/\/$/, "") +
+        "/api/shop/payment?merchant=" +
+        code
+      : "";
+
+  const mode =
+    key?.startsWith("sk_live_")
+      ? "live"
+      : key?.startsWith("sk_test_")
+        ? "test"
+        : "missing";
+
+  /* VERIFY MERCHANT OWNERSHIP */
+
+  const read = async (
+    tx: FirebaseFirestore.Transaction
+  ) => {
+    const {
+      root
+    } = await productionAccess(
+      db,
+      tx,
+      uid,
+      uid,
+      project,
+      action === "status"
+        ? "read"
+        : "write",
+      "shop"
+    );
+
+    const row = await tx.get(ref);
+
+    const version =
+      row.get("version") ?? "";
+
+    const active =
+      !!key &&
+      row.get("enabled") === true &&
+      row.get("keyId") === fingerprint(key);
+
+    return {
+      root,
+      version,
+      active
+    };
+  };
+
+  const state =
+    await db.runTransaction(read);
+
+  /* RETURN SAFE CONNECTION INFORMATION */
+
+  if (action === "status") {
+    return reply({
+      variable,
+
+      webhook,
+
+      mode,
+
+      active: state.active,
+
+      version: state.version
+    });
+  }
+
+  /* PREVENT OUTDATED CONFIGURATION CHANGES */
+
+  if (expected !== state.version) {
+    throw new Blocked(
+      "Refresh the connection first.",
+      409
+    );
+  }
+
+  const enabled =
+    action === "activate";
+
+  /* ========================================
+     VERIFY PAYSTACK API ACCESS
+     ======================================== */
+
+  if (enabled) {
+    if (!webhook) {
+      throw new Blocked(
+        "Configure the HTTPS payment origin first.",
+        503
+      );
+    }
+
+    const secret =
+      merchant(code);
+
+    const res = await fetch(
+      "https://api.paystack.co/transaction?perPage=1",
+
+      {
+        headers: {
+          Authorization: "Bearer " + secret
+        },
+
+        cache: "no-store",
+
+        redirect: "error",
+
+        signal: AbortSignal.timeout(8000)
+      }
+    );
+
+    const result =
+      res.ok
+        ? await res.json()
+        : null;
+
+    if (
+      result?.status !== true ||
+      !Array.isArray(result.data)
+    ) {
+      throw new Blocked(
+        "Paystack access check failed. Check the merchant key and permissions.",
+        409
+      );
+    }
+  }
+
+  /* ========================================
+     SAVE VERIFIED CONNECTION CONFIGURATION
+     ======================================== */
+
+  const version = randomUUID();
+
+  await db.runTransaction(async tx => {
+    const current =
+      await read(tx);
+
+    if (current.version !== expected) {
+      throw new Blocked(
+        "Connection changed. Refresh first.",
+        409
+      );
+    }
+
+    const now =
+      FieldValue.serverTimestamp();
+
+    tx.set(ref, {
+      owner: uid,
+
+      project,
+
+      enabled,
+
+      version,
+
+      mode,
+
+      keyId: enabled
+        ? fingerprint(key!)
+        : "",
+
+      updatedAt: now
+    });
+
+    /* MERCHANT CONNECTION AUDIT HISTORY */
+
+    tx.create(
+      current.root
+        .collection("auditEvents")
+        .doc(),
+
+      {
+        actor: uid,
+
+        action: enabled
+          ? "shop_payments_activated"
+          : "shop_payments_paused",
+
+        target:
+          "shopMerchantConnections/" + code,
+
+        mode,
+
+        createdAt: now
+      }
+    );
+  });
+
+  return reply({
+    variable,
+
+    webhook,
+
+    mode,
+
+    active: enabled,
+
+    version
+  });
+}
+
+/* ==========================================
    MERCHANT PAYMENT API
    ========================================== */
 
@@ -406,7 +631,7 @@ export async function POST(req: Request) {
       .searchParams.get("merchant");
 
     /* ======================================
-       AUTOMATIC PAYSTACK WEBHOOK
+       AUTOMATIC PAYMENT WEBHOOK
        ====================================== */
 
     if (hook !== null) {
@@ -463,7 +688,7 @@ export async function POST(req: Request) {
     }
 
     /* ======================================
-       AUTHENTICATE MERCHANT
+       AUTHENTICATE CUSTOMER
        ====================================== */
 
     const user = await identity(req);
@@ -480,11 +705,42 @@ export async function POST(req: Request) {
     const {
       project,
       id,
-      action
+      action,
+      version
     } = await readJson(req, 4096);
 
+    if (!safeId(project)) {
+      throw new Blocked(
+        "Invalid website."
+      );
+    }
+
+    const code = fingerprint(
+      JSON.stringify([uid, project])
+    );
+
+    /* HANDLE MERCHANT SETTINGS ACTIONS */
+
     if (
-      !safeId(project) ||
+      [
+        "status",
+        "activate",
+        "pause"
+      ].includes(action)
+    ) {
+      return await settings(
+        db,
+        uid,
+        project,
+        code,
+        action,
+        version
+      );
+    }
+
+    /* VALIDATE PAYMENT ACTION */
+
+    if (
       !safeId(id) ||
       !["link", "verify"].includes(action)
     ) {
@@ -492,10 +748,6 @@ export async function POST(req: Request) {
         "Invalid order."
       );
     }
-
-    const code = fingerprint(
-      JSON.stringify([uid, project])
-    );
 
     const key = merchant(code);
 
@@ -511,13 +763,23 @@ export async function POST(req: Request) {
       async tx => {
         const {
           root
-        } = await orderAccess(
-          db,
-          tx,
-          uid,
-          uid,
-          project
-        );
+        } = action === "verify"
+          ? await productionAccess(
+              db,
+              tx,
+              uid,
+              uid,
+              project,
+              "write",
+              "shop"
+            )
+          : await orderAccess(
+              db,
+              tx,
+              uid,
+              uid,
+              project
+            );
 
         const order = root
           .collection("orders")
@@ -564,7 +826,27 @@ export async function POST(req: Request) {
           };
         }
 
-        /* ONLY CONFIRMED ORDERS QUALIFY */
+        /* ==================================
+           ENFORCE MERCHANT ACTIVATION
+           ================================== */
+
+        const connection = await tx.get(
+          db.doc(
+            "shopMerchantConnections/" + code
+          )
+        );
+
+        if (
+          connection.get("enabled") !== true ||
+          connection.get("keyId") !== fingerprint(key)
+        ) {
+          throw new Blocked(
+            "Activate merchant payments in the customer portal first.",
+            409
+          );
+        }
+
+        /* CHECK ORDER ELIGIBILITY */
 
         if (
           detail.get("status") !== "confirmed" ||
@@ -667,7 +949,7 @@ export async function POST(req: Request) {
         }
 
         /* ==================================
-           CREATE NEW PAYMENT REFERENCE
+           CREATE PAYMENT REFERENCE
            ================================== */
 
         const ref = db.doc(
@@ -724,7 +1006,7 @@ export async function POST(req: Request) {
     );
 
     /* ======================================
-       MANUAL VERIFICATION REQUEST
+       MANUAL PAYMENT VERIFICATION
        ====================================== */
 
     if (action === "verify") {
@@ -757,7 +1039,9 @@ export async function POST(req: Request) {
         }
       );
 
-      if (data.reference !== state.reference) {
+      if (
+        data.reference !== state.reference
+      ) {
         throw new Blocked(
           "Invalid transaction reference.",
           502
