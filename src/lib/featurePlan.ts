@@ -5,6 +5,11 @@ import {
   type Feature
 } from "./projectFinance";
 
+/* ==========================================
+   STOCKAI-PRO
+   WEBSITE AND PRODUCT FEATURE PLANNING
+   ========================================== */
+
 type Brief = {
   version: number;
   fingerprint: string;
@@ -48,6 +53,10 @@ const external = "External service";
 
 const custom = "Custom development";
 
+/* ==========================================
+   FINANCIAL FEATURE IDENTIFIERS
+   ========================================== */
+
 export const financeId = (
   key: Feature
 ) =>
@@ -57,6 +66,10 @@ export const financeId = (
 
 export const financeIds =
   options.map(financeId);
+
+/* ==========================================
+   VALIDATE QUOTED FINANCIAL MODULES
+   ========================================== */
 
 export function quotedFinance(
   ids: string[]
@@ -71,10 +84,8 @@ export function quotedFinance(
 
   if (
     set.size !== ids.length ||
-
     (
       selected.length &&
-
       (
         !set.has("ledger") ||
         !set.has("auth")
@@ -88,6 +99,10 @@ export function quotedFinance(
 
   return selected;
 }
+
+/* ==========================================
+   FINANCIAL FEATURE RULE GENERATOR
+   ========================================== */
 
 function finance(
   key: Feature,
@@ -115,7 +130,14 @@ function finance(
   ];
 }
 
+/* ==========================================
+   COMPLETE FEATURE RECOGNITION REGISTRY
+   ========================================== */
+
 const rules: Record<string, Rule> = {
+
+  /* AI ASSISTANT */
+
   ai: [
     "AI assistant",
 
@@ -127,6 +149,8 @@ const rules: Record<string, Rule> = {
 
     "Token usage"
   ],
+
+  /* VOICE INTERACTION */
 
   voice: [
     "Voice interaction",
@@ -142,6 +166,8 @@ const rules: Record<string, Rule> = {
     ["ai"]
   ],
 
+  /* USER AUTHENTICATION */
+
   auth: [
     "User access",
 
@@ -154,6 +180,8 @@ const rules: Record<string, Rule> = {
     "Authentication usage"
   ],
 
+  /* DOCUMENT AND FILE STORAGE */
+
   files: [
     "Document storage",
 
@@ -165,6 +193,8 @@ const rules: Record<string, Rule> = {
 
     "Storage and transfer"
   ],
+
+  /* DOCUMENT PROCESSING */
 
   documents: [
     "PDF processing",
@@ -180,6 +210,8 @@ const rules: Record<string, Rule> = {
     ["files", "auth"]
   ],
 
+  /* GENERAL LEDGER */
+
   ledger: finance(
     "ledger",
 
@@ -187,6 +219,8 @@ const rules: Record<string, Rule> = {
 
     "FinanceAI book and account mapping"
   ),
+
+  /* MANAGEMENT REPORTING */
 
   reports: finance(
     "reports",
@@ -196,6 +230,8 @@ const rules: Record<string, Rule> = {
     "Confirm reporting periods and account mappings"
   ),
 
+  /* CUSTOMER INVOICING */
+
   invoices: finance(
     "invoices",
 
@@ -203,6 +239,8 @@ const rules: Record<string, Rule> = {
 
     "Confirm customer accounts and invoice numbering"
   ),
+
+  /* SUPPLIER MANAGEMENT */
 
   suppliers: finance(
     "suppliers",
@@ -212,6 +250,8 @@ const rules: Record<string, Rule> = {
     "Confirm supplier accounts and expense approvals"
   ),
 
+  /* PRODUCT AND JOB COSTING */
+
   costing: finance(
     "costing",
 
@@ -219,6 +259,8 @@ const rules: Record<string, Rule> = {
 
     "Confirm cost inputs and allocation rules"
   ),
+
+  /* PAYROLL */
 
   payroll: finance(
     "payroll",
@@ -228,6 +270,8 @@ const rules: Record<string, Rule> = {
     "Check jurisdiction, payroll permissions and rules"
   ),
 
+  /* BANKING AND RECONCILIATION */
+
   bank: finance(
     "bank",
 
@@ -235,6 +279,8 @@ const rules: Record<string, Rule> = {
 
     "Confirm statement formats and matching rules"
   ),
+
+  /* TAX MANAGEMENT */
 
   tax: finance(
     "tax",
@@ -244,6 +290,8 @@ const rules: Record<string, Rule> = {
     "Confirm jurisdiction, tax periods and review permissions"
   ),
 
+  /* STOCK MANAGEMENT */
+
   stock: finance(
     "inventory",
 
@@ -251,6 +299,8 @@ const rules: Record<string, Rule> = {
 
     "Confirm stock locations and valuation rules"
   ),
+
+  /* ONLINE PAYMENT SERVICES */
 
   payments: [
     "Online payments",
@@ -264,6 +314,8 @@ const rules: Record<string, Rule> = {
     "Transaction fees"
   ],
 
+  /* E-COMMERCE */
+
   shop: [
     "Online shop",
 
@@ -275,6 +327,8 @@ const rules: Record<string, Rule> = {
 
     "Hosting and order volume"
   ],
+
+  /* AUTOMATED EMAIL DELIVERY */
 
   email: [
     "Email delivery",
@@ -288,6 +342,8 @@ const rules: Record<string, Rule> = {
     "Message volume"
   ],
 
+  /* WHATSAPP MESSAGING */
+
   messaging: [
     "WhatsApp messaging",
 
@@ -300,6 +356,8 @@ const rules: Record<string, Rule> = {
     "Message fees"
   ],
 
+  /* MAPS AND LOCATION SERVICES */
+
   maps: [
     "Mapping",
 
@@ -311,6 +369,8 @@ const rules: Record<string, Rule> = {
 
     "Map and routing requests"
   ],
+
+  /* VEHICLE TRACKING */
 
   tracking: [
     "Vehicle tracking",
@@ -326,6 +386,8 @@ const rules: Record<string, Rule> = {
     ["maps", "auth"]
   ],
 
+  /* BOOKINGS AND RESERVATIONS */
+
   booking: [
     "Bookings",
 
@@ -337,6 +399,8 @@ const rules: Record<string, Rule> = {
 
     "Check calendar service fees"
   ],
+
+  /* MULTI-CURRENCY SUPPORT */
 
   currency: [
     "Currency management",
@@ -352,6 +416,8 @@ const rules: Record<string, Rule> = {
     ["ledger"]
   ],
 
+  /* DOMAIN REGISTRATION */
+
   domain: [
     "New domain enquiry",
 
@@ -365,6 +431,28 @@ const rules: Record<string, Rule> = {
   ]
 };
 
+/* ==========================================
+   INFORMATIONAL WEBSITE CONTACT DETAILS
+
+   Recognise explicit requests to display
+   an email address as website content.
+
+   Genuine sending, automation and provider
+   requests retain their integration checks.
+   ========================================== */
+
+function displayOnlyEmail(
+  part: string
+) {
+  return /^(?:please\s+)?(?:show|display|list|publish)\s+(?:(?:our|my|the|a)\s+)?(?:(?:business|company|contact|support)\s+)?e-?mail(?:\s+address)?(?:\s+(?:on|in)\s+(?:the\s+)?(?:contact page|home page|homepage|footer|header|website|site))?$/.test(
+    part.trim()
+  );
+}
+
+/* ==========================================
+   GENERATE CUSTOMER FEATURE PLAN
+   ========================================== */
+
 export function featurePlan(
   b: Brief
 ) {
@@ -376,6 +464,10 @@ export function featurePlan(
 
   const reviewLinks =
     new Set<string>();
+
+  /* ========================================
+     REGISTER FEATURES AND DEPENDENCIES
+     ======================================== */
 
   function add(
     id: string,
@@ -401,10 +493,14 @@ export function featurePlan(
         dep,
 
         "Dependency of " +
-        rules[id][0]
+          rules[id][0]
       );
     }
   }
+
+  /* ========================================
+     MANDATORY STOCKAI-CORE FEATURES
+     ======================================== */
 
   add(
     "ai",
@@ -415,6 +511,10 @@ export function featurePlan(
     "voice",
     "Platform requirement"
   );
+
+  /* ========================================
+     CUSTOMER REQUIREMENT RECOGNITION
+     ======================================== */
 
   function scan(
     raw: string,
@@ -437,6 +537,8 @@ export function featurePlan(
       return;
     }
 
+    /* RETAIN EXPLICIT INTEGRATION REQUESTS */
+
     if (integration) {
       reviewLinks.add(raw);
     }
@@ -446,6 +548,10 @@ export function featurePlan(
         /[.;\n]+/
       )
     ) {
+      /* ====================================
+         IDENTIFY EXCLUSIONS AND CONDITIONS
+         ==================================== */
+
       if (
         /\b(no|not|without|exclude|except|never|avoid|optional|unsure|later|don['’]t|doesn['’]t)\b/.test(
           part
@@ -464,10 +570,35 @@ export function featurePlan(
         continue;
       }
 
+      /* ====================================
+         MATCH FEATURE REQUIREMENTS
+         ==================================== */
+
       for (
         const [id, rule] of
         Object.entries(rules)
       ) {
+        /* ==================================
+           INFORMATIONAL EMAIL ADDRESS
+
+           Only applies to ordinary website
+           content requests.
+
+           Explicit integration requests
+           remain subject to verification.
+           ================================== */
+
+        if (
+          id === "email" &&
+          b.answers.engine === "website" &&
+          !integration &&
+          displayOnlyEmail(part)
+        ) {
+          continue;
+        }
+
+        /* PRESERVE SUPPLIER INVOICE LOGIC */
+
         const input =
           id === "invoices"
 
@@ -484,6 +615,10 @@ export function featurePlan(
       }
     }
   }
+
+  /* ========================================
+     PROCESS CUSTOMER BRIEF ANSWERS
+     ======================================== */
 
   for (
     const [key, value] of
@@ -504,6 +639,10 @@ export function featurePlan(
     }
   }
 
+  /* ========================================
+     PROCESS ACCEPTED AI RECOMMENDATIONS
+     ======================================== */
+
   b.source.options.forEach(
     (item, i) => {
       if (
@@ -521,6 +660,10 @@ export function featurePlan(
       }
     }
   );
+
+  /* ========================================
+     PROCESS FOLLOW-UP QUESTIONS
+     ======================================== */
 
   b.source.followups.forEach(
     (item, i) => {
@@ -552,11 +695,19 @@ export function featurePlan(
     }
   );
 
+  /* ========================================
+     DOMAIN VERIFICATION
+     ======================================== */
+
   if (found.has("domain")) {
     checks.add(
       "New-domain checkout remains disabled."
     );
   }
+
+  /* ========================================
+     CUSTOMER APPROVAL VERIFICATION
+     ======================================== */
 
   if (
     b.status !== "Customer confirmed"
@@ -566,11 +717,19 @@ export function featurePlan(
     );
   }
 
+  /* ========================================
+     EXTERNAL PROVIDER VERIFICATION
+     ======================================== */
+
   if (reviewLinks.size) {
     checks.add(
       "Verify the listed integrations and provider terms."
     );
   }
+
+  /* ========================================
+     PREPARE COMPLETE FEATURE REGISTER
+     ======================================== */
 
   const items = Array.from(
     found,
@@ -613,6 +772,10 @@ export function featurePlan(
       };
     }
   );
+
+  /* ========================================
+     RETURN FEATURE PLAN
+     ======================================== */
 
   return {
     version: b.version,
