@@ -8,8 +8,7 @@ import {
 
 /* ==========================================
    STOCKAI-PRO
-   WEBSITE STOREFRONT GENERATION
-   AND PRODUCTION CONNECTION
+   AUTOMATED WEBSITE SERVICE CONNECTIONS
    ========================================== */
 
 const service =
@@ -25,14 +24,12 @@ const marker =
   "data-stockai-catalogue";
 
 /* ==========================================
-   REUSABLE SHOP PREVIEW COMPONENTS
+   REUSABLE WEBSITE PREVIEW COMPONENTS
    ========================================== */
 
 export function storeTemplate(
   path: string
 ) {
-  /* PREVIEW PRODUCT CATALOGUE */
-
   if (path === service) {
     return [
       "export function catalogue() {",
@@ -44,8 +41,6 @@ export function storeTemplate(
       ""
     ].join("\n");
   }
-
-  /* READ-ONLY PREVIEW CATALOGUE ENDPOINT */
 
   if (path === endpoint) {
     return [
@@ -65,11 +60,33 @@ export function storeTemplate(
     ].join("\n");
   }
 
+  /* BOOKING PREVIEW SERVICE */
+
+  if (
+    path ===
+      "src/server/features/booking.ts"
+  ) {
+    return (
+      "export function availableTimes() { return []; }\n"
+    );
+  }
+
+  /* BOOKING PREVIEW ENDPOINT */
+
+  if (
+    path ===
+      "src/app/api/features/booking/route.ts"
+  ) {
+    return (
+      "export async function GET() { return Response.json({ slots: [], ordering: false }); }\n"
+    );
+  }
+
   return null;
 }
 
 /* ==========================================
-   CONNECT APPROVED CUSTOMER STOREFRONT
+   AUTOMATIC CUSTOMER WEBSITE CONNECTION
    ========================================== */
 
 export function bindStore(
@@ -77,44 +94,11 @@ export function bindStore(
 
   source: Record<string, any>,
 
-  approved?: boolean
+  approved?: string[]
 ) {
   const text = files.get(layout) ?? "";
 
-  const present =
-    files.has(service) ||
-    files.has(endpoint) ||
-    text.includes(marker);
-
-  /* ========================================
-     PRESERVE INFORMATIONAL WEBSITES
-     ======================================== */
-
-  if (!present && !approved) {
-    return;
-  }
-
-  /* ========================================
-     VERIFY APPROVED SHOP COMPONENTS
-     ======================================== */
-
-  if (
-    approved === false ||
-
-    files.get(service) !==
-      storeTemplate(service) ||
-
-    files.get(endpoint) !==
-      storeTemplate(endpoint)
-  ) {
-    throw Error(
-      "Unverified storefront"
-    );
-  }
-
-  /* ========================================
-     VERIFY CUSTOMER AND PROJECT IDENTITY
-     ======================================== */
+  const actions: string[] = [];
 
   const {
     owner,
@@ -123,7 +107,120 @@ export function bindStore(
     receipt
   } = source;
 
+  const id = hash(
+    JSON.stringify([
+      "live",
+      owner,
+      project,
+      job,
+      receipt
+    ])
+  );
+
+  /* ========================================
+     IDENTIFY APPROVED WEBSITE SERVICES
+     ======================================== */
+
+  for (const key of ["shop", "booking"]) {
+    const a =
+      "src/server/features/" +
+      key +
+      ".ts";
+
+    const b =
+      "src/app/api/features/" +
+      key +
+      "/route.ts";
+
+    const present =
+      files.has(a) ||
+      files.has(b);
+
+    if (
+      approved &&
+      approved.includes(key) !== present
+    ) {
+      throw Error(
+        "Website scope mismatch"
+      );
+    }
+
+    if (!present) {
+      continue;
+    }
+
+    if (
+      files.get(a) !== storeTemplate(a) ||
+      files.get(b) !== storeTemplate(b)
+    ) {
+      throw Error(
+        "Unverified " + key + " template"
+      );
+    }
+
+    const path =
+      key === "shop"
+        ? "shop"
+        : "book";
+
+    const label =
+      key === "shop"
+        ? "View catalogue"
+        : "Book an appointment";
+
+    /* CREATE INACTIVE SERVICE LOCATION */
+
+    actions.push(
+      '<span data-stockai-action="' +
+      key +
+      '" data-release="' +
+      id +
+      '" data-path="' +
+      path +
+      '" data-label="' +
+      label +
+      '" />'
+    );
+
+    /* REMOVE DEMONSTRATION PRODUCT DATA */
+
+    files.set(
+      a,
+
+      key === "shop"
+
+        ? "export function catalogue() { return []; }\n"
+
+        : storeTemplate(a)!
+    );
+
+    /* DISABLE GENERATED PREVIEW ENDPOINTS */
+
+    files.set(
+      b,
+
+      "export async function GET() { return new Response(null, { status: 404 }); }\n"
+    );
+  }
+
+  /* ========================================
+     PRESERVE INFORMATIONAL WEBSITES
+     ======================================== */
+
   if (
+    !actions.length &&
+    !text.includes(marker)
+  ) {
+    return;
+  }
+
+  /* ========================================
+     VERIFY CUSTOMER RELEASE IDENTITY
+     ======================================== */
+
+  if (
+    !actions.length ||
+
     typeof owner !== "string" ||
 
     !owner ||
@@ -142,53 +239,31 @@ export function bindStore(
           job,
           "live"
         ])
-      )
+      ) ||
+
+    (
+      source.reviewId !== undefined &&
+      source.reviewId !== id
+    )
   ) {
     throw Error(
-      "Invalid storefront scope"
+      "Invalid release"
     );
   }
 
   /* ========================================
-     GENERATE VERIFIED LIVE RELEASE ID
-     ======================================== */
-
-  const id = hash(
-    JSON.stringify([
-      "live",
-      owner,
-      project,
-      job,
-      receipt
-    ])
-  );
-
-  if (
-    source.reviewId !== undefined &&
-    source.reviewId !== id
-  ) {
-    throw Error(
-      "Storefront release mismatch"
-    );
-  }
-
-  /* ========================================
-     PREVENT UNAPPROVED SHOP REFERENCES
+     PREVENT UNAPPROVED SERVICE CONNECTIONS
      ======================================== */
 
   for (
     const [path, code] of files
   ) {
-    if (
-      !path.startsWith("src/") ||
-      path === service ||
-      path === endpoint
-    ) {
+    if (!path.startsWith("src/")) {
       continue;
     }
 
     if (
-      /features\/shop\b|\/shop\/|\bExample product\b/i.test(
+      /features\/(shop|booking)\b|\/(shop|book)\/|\bExample product\b|data-stockai-action/i.test(
         code
       ) ||
 
@@ -198,13 +273,13 @@ export function bindStore(
       )
     ) {
       throw Error(
-        "Unexpected store reference"
+        "Unexpected website action"
       );
     }
   }
 
   /* ========================================
-     ANALYSE APPROVED WEBSITE LAYOUT
+     ANALYSE WEBSITE LAYOUT STRUCTURE
      ======================================== */
 
   const tree = ts.createSourceFile(
@@ -219,20 +294,25 @@ export function bindStore(
     ts.ScriptKind.TSX
   );
 
+  const bodies: ts.JsxElement[] = [];
+
   const slots:
     ts.JsxSelfClosingElement[] = [];
 
   function visit(node: ts.Node) {
     if (
+      ts.isJsxElement(node) &&
+
+      node.openingElement
+        .tagName.getText(tree) === "body"
+    ) {
+      bodies.push(node);
+    }
+
+    if (
       ts.isJsxSelfClosingElement(node) &&
 
-      node.tagName.getText(tree) ===
-        "span" &&
-
-      ts.isJsxElement(node.parent) &&
-
-      node.parent.openingElement
-        .tagName.getText(tree) === "nav" &&
+      node.tagName.getText(tree) === "span" &&
 
       node.attributes.properties.length === 1
     ) {
@@ -265,60 +345,90 @@ export function bindStore(
   visit(tree);
 
   /* ========================================
-     VERIFY UNIQUE NAVIGATION CONNECTION
+     VERIFY UNAMBIGUOUS WEBSITE STRUCTURE
      ======================================== */
 
   if (
-    slots.length !== 1 ||
+    bodies.length !== 1 ||
 
-    text.split(marker).length !== 2
+    slots.length > 1 ||
+
+    text.split(marker).length !==
+      slots.length + 1
   ) {
     throw Error(
-      "Expected one navigation catalogue slot"
+      "Ambiguous website layout"
     );
   }
+
+  const body = bodies[0];
 
   const slot = slots[0];
 
   /* ========================================
-     GENERATE CUSTOMER CATALOGUE LINK
+     AUTOMATIC NAVIGATION DETECTION
      ======================================== */
 
-  const link =
-    '<a href="https://www.stockai-pro.co.za/shop/' +
-    id +
-    '" rel="noreferrer">View catalogue</a>';
+  const nav = body.children.find(
+    (node): node is ts.JsxElement =>
+      ts.isJsxElement(node) &&
 
-  /* PRESERVE EXISTING WEBSITE LAYOUT */
+      node.openingElement
+        .tagName.getText(tree) === "nav"
+  );
+
+  if (
+    slot &&
+    (
+      !ts.isJsxElement(slot.parent) ||
+
+      slot.parent.openingElement
+        .tagName.getText(tree) !== "nav" ||
+
+      slot.pos < body.openingElement.end ||
+
+      slot.end > body.closingElement.pos
+    )
+  ) {
+    throw Error(
+      "Invalid catalogue placement"
+    );
+  }
+
+  /* ========================================
+     DETERMINE AUTOMATIC INSERTION POSITION
+     ======================================== */
+
+  const start = slot
+    ? slot.getStart(tree)
+
+    : nav
+      ? nav.closingElement.getStart(tree)
+
+      : body.openingElement.end;
+
+  const links = actions.join(" ");
+
+  /* CREATE NAVIGATION WHEN REQUIRED */
+
+  const insert =
+    slot || nav
+
+      ? links
+
+      : '<nav aria-label="Online services">' +
+        links +
+        "</nav>";
+
+  /* PRESERVE THE APPROVED WEBSITE CONTENT */
 
   files.set(
     layout,
 
-    text.slice(
-      0,
-      slot.getStart(tree)
-    ) +
+    text.slice(0, start) +
 
-    link +
+    insert +
 
-    text.slice(slot.end)
-  );
-
-  /* ========================================
-     REMOVE PREVIEW PRODUCT INFORMATION
-     ======================================== */
-
-  files.set(
-    service,
-
-    "export function catalogue() { return []; }\n"
-  );
-
-  /* DISABLE THE GENERATED PREVIEW ENDPOINT */
-
-  files.set(
-    endpoint,
-
-    "export async function GET() { return new Response(null, { status: 404 }); }\n"
+    text.slice(slot?.end ?? start)
   );
 }
