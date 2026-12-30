@@ -25,13 +25,9 @@ import {
 
 type Profile = {
   version: string;
-
   billingName: string;
-
   billingAddress: string;
-
   vatRegistered: boolean | null;
-
   vatNumber: string;
 };
 
@@ -69,7 +65,11 @@ export default function WebsiteBilling() {
 
   if (
     !user?.emailVerified ||
-    path !== "/customer-portal"
+
+    (
+      path !== "/customer-portal" &&
+      path !== "/brief"
+    )
   ) {
     return null;
   }
@@ -385,8 +385,6 @@ function Editor({
             </fieldset>
           </form>
         )}
-
-        {/* CUSTOMER FEEDBACK */}
 
         <p
           className="
