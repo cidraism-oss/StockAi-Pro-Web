@@ -37,14 +37,13 @@ function reply(
     status,
 
     headers: {
-      "Cache-Control": "private, no-store"
+      "Cache-Control":
+        "private, no-store"
     }
   });
 }
 
-export async function POST(
-  req: Request
-) {
+export async function POST(req: Request) {
   try {
     const user = await identity(req);
 
@@ -52,10 +51,7 @@ export async function POST(
       throw new AccessDenied();
     }
 
-    const {
-      db,
-      uid
-    } = user;
+    const { db, uid } = user;
 
     const b = await readJson(
       req,
@@ -69,7 +65,6 @@ export async function POST(
 
     if (
       !safeId(project) ||
-
       ![
         "load",
         "publish",
@@ -81,212 +76,207 @@ export async function POST(
       );
     }
 
-    const result =
-      await db.runTransaction(
-        async tx => {
+    const result = await db.runTransaction(
+      async (tx) => {
+        /* VERIFY CUSTOMER WEBSITE ACCESS */
 
-          /* VERIFY CUSTOMER WEBSITE ACCESS */
+        const { root } = await productionAccess(
+          db,
+          tx,
+          uid,
+          uid,
+          project,
+          action === "load"
+            ? "read"
+            : "write",
+          "shop"
+        );
 
-          const {
-            root
-          } = await productionAccess(
-            db,
-            tx,
-            uid,
-            uid,
-            project,
+        /* IDENTIFY ACTIVE WEBSITE RELEASE */
 
-            action === "load"
-              ? "read"
-              : "write",
+        const release = (
+          await tx.get(root)
+        ).get("activeReviewId");
 
-            "shop"
+        const ref = db.doc(
+          "coreWebsiteConversionPlans/" +
+          release
+        );
+
+        const plan = await tx.get(ref);
+
+        if (
+          plan.get("owner") !== uid ||
+          plan.get("project") !== project
+        ) {
+          throw new AccessDenied();
+        }
+
+        const old =
+          plan.get("publicCatalogue");
+
+        const version =
+          old?.version ?? 0;
+
+        const current = {
+          release,
+
+          version,
+
+          enabled:
+            old?.enabled === true,
+
+          title:
+            old?.title ?? "",
+
+          productIds:
+            old?.productIds ?? []
+        };
+
+        /* RETURN EXISTING PUBLICATION */
+
+        if (action === "load") {
+          return current;
+        }
+
+        /* PREVENT CONCURRENT OVERWRITES */
+
+        if (
+          b.release !== release ||
+
+          b.version !== version ||
+
+          !Number.isSafeInteger(version) ||
+
+          version >= Number.MAX_SAFE_INTEGER
+        ) {
+          throw new Blocked(
+            "Publication changed. Refresh first.",
+            409
           );
+        }
 
-          /* IDENTIFY ACTIVE WEBSITE RELEASE */
+        const enabled =
+          action === "publish";
 
-          const release = (
-            await tx.get(root)
-          ).get("activeReviewId");
+        const title = enabled
+          ? b.title
+          : current.title;
 
-          const ref = db.doc(
-            "coreWebsiteConversionPlans/" +
-            release
-          );
+        const ids = enabled
+          ? b.productIds
+          : current.productIds;
 
-          const old = (
-            await tx.get(ref)
-          ).get("publicCatalogue");
+        /* VALIDATE SELECTED PRODUCTS */
 
-          const version =
-            old?.version ?? 0;
-
-          const current = {
-            release,
-
-            version,
-
-            enabled:
-              old?.enabled === true,
-
-            title:
-              old?.title ?? "",
-
-            productIds:
-              old?.productIds ?? []
-          };
-
-          /* RETURN EXISTING PUBLICATION */
-
-          if (action === "load") {
-            return current;
-          }
-
-          /* PREVENT CONCURRENT OVERWRITES */
-
+        if (enabled) {
           if (
-            b.release !== release ||
+            typeof title !== "string" ||
 
-            b.version !== version ||
+            !title.trim() ||
 
-            !Number.isSafeInteger(version) ||
+            title.length > 160 ||
 
-            version >= Number.MAX_SAFE_INTEGER
+            !Array.isArray(ids) ||
+
+            !ids.length ||
+
+            ids.length > 100 ||
+
+            !ids.every(safeId) ||
+
+            new Set(ids).size !== ids.length
           ) {
             throw new Blocked(
-              "Publication changed. Refresh first.",
-              409
+              "Enter a title and select 1 to 100 products."
             );
           }
 
-          const enabled =
-            action === "publish";
-
-          const title = enabled
-            ? b.title
-            : current.title;
-
-          const ids = enabled
-            ? b.productIds
-            : current.productIds;
-
-          /* VALIDATE SELECTED PRODUCTS */
-
-          if (enabled) {
-            if (
-              typeof title !== "string" ||
-
-              !title.trim() ||
-
-              title.length > 160 ||
-
-              !Array.isArray(ids) ||
-
-              !ids.length ||
-
-              ids.length > 100 ||
-
-              !ids.every(safeId) ||
-
-              new Set(ids).size !== ids.length
-            ) {
-              throw new Blocked(
-                "Enter a title and select 1 to 100 products."
-              );
-            }
-
-            const docs = await tx.getAll(
-              ...ids.map(id =>
+          const docs = await tx.getAll(
+            ...ids.map(
+              (id) =>
                 root
                   .collection("catalogue")
                   .doc(id)
-              )
-            );
+            )
+          );
 
-            for (const d of docs) {
-              if (!d.exists) {
-                throw new Blocked(
-                  "A product was removed. Refresh first.",
-                  409
-                );
-              }
+          for (const d of docs) {
+            if (!d.exists) {
+              throw new Blocked(
+                "A product was removed. Refresh first.",
+                409
+              );
+            }
 
-              const {
+            const {
+              name,
+              sku,
+              priceMinor,
+              currency
+            } = d.data()!;
+
+            validateRecord(
+              "catalogue",
+              {
                 name,
                 sku,
                 priceMinor,
                 currency
-              } = d.data()!;
-
-              validateRecord(
-                "catalogue",
-
-                {
-                  name,
-                  sku,
-                  priceMinor,
-                  currency
-                }
-              );
-            }
+              }
+            );
           }
-
-          /* SAVE PUBLIC CATALOGUE SETTINGS */
-
-          const publication = {
-            enabled,
-
-            title: title.trim(),
-
-            productIds: ids,
-
-            version: version + 1
-          };
-
-          tx.update(
-            ref,
-
-            {
-              publicCatalogue:
-                publication
-            }
-          );
-
-          /* RECORD PUBLICATION HISTORY */
-
-          tx.create(
-            root
-              .collection("auditEvents")
-              .doc(),
-
-            {
-              actor: uid,
-
-              action: enabled
-                ? "catalogue_published"
-                : "catalogue_hidden",
-
-              target:
-                "shop/" + release,
-
-              version:
-                publication.version,
-
-              createdAt:
-                FieldValue.serverTimestamp()
-            }
-          );
-
-          return {
-            release,
-
-            ...publication
-          };
         }
-      );
+
+        /* SAVE PUBLIC CATALOGUE SETTINGS */
+
+        const publication = {
+          enabled,
+
+          title: title.trim(),
+
+          productIds: ids,
+
+          version: version + 1
+        };
+
+        tx.update(ref, {
+          publicCatalogue: publication
+        });
+
+        /* RECORD PUBLICATION HISTORY */
+
+        tx.create(
+          root
+            .collection("auditEvents")
+            .doc(),
+
+          {
+            actor: uid,
+
+            action: enabled
+              ? "catalogue_published"
+              : "catalogue_hidden",
+
+            target:
+              "shop/" + release,
+
+            version:
+              publication.version,
+
+            createdAt:
+              FieldValue.serverTimestamp()
+          }
+        );
+
+        return {
+          release,
+          ...publication
+        };
+      }
+    );
 
     return reply(result);
-
   } catch (e) {
     if (e instanceof AccessDenied) {
       return reply(
