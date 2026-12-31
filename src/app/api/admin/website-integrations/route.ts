@@ -1,4 +1,16 @@
 import {
+  registrarControls
+} from "@/lib/domainsRegistrar";
+
+import {
+  postFinance
+} from "@/lib/financePosting";
+
+import {
+  hash
+} from "@/lib/previewAccess.mjs";
+
+import {
   FieldPath,
   type DocumentSnapshot
 } from "firebase-admin/firestore";
@@ -43,7 +55,8 @@ function reply(
     status,
 
     headers: {
-      "Cache-Control": "private, no-store"
+      "Cache-Control":
+        "private, no-store"
     }
   });
 }
@@ -54,9 +67,7 @@ function reply(
 
 type Check = {
   domain: string;
-
   checkedAt: number;
-
   passed: boolean;
 };
 
@@ -91,7 +102,6 @@ async function checkSender(): Promise<Check> {
   ) {
     throw new Blocked(
       "Check the Resend key and sender address.",
-
       503
     );
   }
@@ -137,7 +147,6 @@ async function checkSender(): Promise<Check> {
     ) {
       throw new Blocked(
         "Resend did not allow domain lookup. Check the key permissions.",
-
         503
       );
     }
@@ -145,7 +154,6 @@ async function checkSender(): Promise<Check> {
     if (!res.ok) {
       throw new Blocked(
         "Resend is unavailable. Please retry later.",
-
         503
       );
     }
@@ -171,11 +179,11 @@ async function checkSender(): Promise<Check> {
       return {
         domain,
 
-        checkedAt: Date.now(),
+        checkedAt:
+          Date.now(),
 
         passed:
           match.status === "verified" &&
-
           match.capabilities?.sending ===
             "enabled"
       };
@@ -187,7 +195,8 @@ async function checkSender(): Promise<Check> {
       return {
         domain,
 
-        checkedAt: Date.now(),
+        checkedAt:
+          Date.now(),
 
         passed: false
       };
@@ -200,9 +209,7 @@ async function checkSender(): Promise<Check> {
 
     if (
       data.has_more !== true ||
-
       typeof cursor !== "string" ||
-
       !cursor
     ) {
       break;
@@ -216,7 +223,6 @@ async function checkSender(): Promise<Check> {
 
   throw new Blocked(
     "Domain lookup incomplete. Review the sender in Resend.",
-
     503
   );
 }
@@ -227,9 +233,7 @@ async function checkSender(): Promise<Check> {
 
 function describe(
   job: DocumentSnapshot,
-
   design: DocumentSnapshot,
-
   review: DocumentSnapshot
 ) {
   const b = job.data();
@@ -291,11 +295,8 @@ function describe(
 
   const services: {
     id: string;
-
     title: string;
-
     setup: string;
-
     state: string;
   }[] = [];
 
@@ -326,13 +327,11 @@ function describe(
       Array.isArray(
         a.design.integrations
       )
-
         ? a.design.integrations.find(
             (i: {
               id: string;
             }) => i?.id === item.id
           )
-
         : undefined;
 
     const state = current
@@ -427,12 +426,361 @@ async function handle(req: Request) {
     ) {
       return reply(
         {
-          error: "Owner access required."
+          error:
+            "Owner access required."
         },
-
         403
       );
     }
+
+    /* ======================================
+       MERCHANT PAYSTACK ONBOARDING
+       ====================================== */
+
+    if (
+      new URL(req.url)
+        .searchParams.get("section") ===
+        "merchants"
+    ) {
+      const ref = user.db.doc(
+        "settings/shopOnboarding"
+      );
+
+      const ready =
+        /^[a-f0-9]{64}$/i.test(
+          process.env.SHOP_KEY_ENCRYPTION_SECRET ??
+          ""
+        ) &&
+
+        !!process.env.PAYSTACK_SECRET_KEY &&
+
+        !!process.env.RESEND_API_KEY &&
+
+        !!process.env.RESEND_FROM &&
+
+        /^https:\/\/[a-z0-9.-]+\/?$/i.test(
+          process.env.STOCKAI_PAYMENT_ORIGIN ??
+          ""
+        );
+
+      if (req.method === "GET") {
+        return reply({
+          enabled:
+            (await ref.get())
+              .get("enabled") === true,
+
+          ready
+        });
+      }
+
+      const {
+        enabled
+      } = await readJson(
+        req,
+        512
+      );
+
+      if (
+        typeof enabled !== "boolean" ||
+
+        (enabled && !ready)
+      ) {
+        throw new Blocked(
+          "Configure merchant key storage, platform payment key, mail and HTTPS origin first.",
+          409
+        );
+      }
+
+      await ref.set({
+        enabled,
+
+        updatedAt:
+          Date.now(),
+
+        updatedBy:
+          user.uid
+      });
+
+      return reply({
+        enabled,
+        ready
+      });
+    }
+
+    /* ======================================
+       DOMAIN REGISTRAR MANAGEMENT
+       ====================================== */
+
+    if (
+      new URL(req.url)
+        .searchParams.get("section") ===
+        "registrar"
+    ) {
+      return reply(
+        await registrarControls(
+          user.db,
+
+          user.uid,
+
+          req
+        )
+      );
+    }
+
+    /* ======================================
+       WEBSITE FINANCIAL RECEIPTS
+       ====================================== */
+
+    if (
+      new URL(req.url)
+        .searchParams.get("section") ===
+        "receipts"
+    ) {
+      const {
+        db,
+        uid
+      } = user;
+
+      const events = db.collection(
+        "financeBooks/stockai/verifiedEvents"
+      );
+
+      /* RETRIEVE PENDING WEBSITE PAYMENTS */
+
+      if (req.method === "GET") {
+        const rows = await events
+          .where(
+            "reviewStatus",
+            "==",
+            "pending"
+          )
+          .where(
+            "product",
+            "==",
+            "website"
+          )
+          .limit(50)
+          .get();
+
+        return reply({
+          rows: rows.docs.map(doc => {
+            const {
+              invoiceNumber,
+              reference,
+              cents,
+              vatCents,
+              taxMode,
+              at,
+              deferred
+            } = doc.data();
+
+            return {
+              id: doc.id,
+
+              invoiceNumber,
+
+              reference,
+
+              cents,
+
+              vatCents,
+
+              taxMode,
+
+              at,
+
+              deferred
+            };
+          })
+        });
+      }
+
+      /* VERIFY OWNER POSTING INSTRUCTION */
+
+      const body = await readJson(
+        req,
+        4096
+      );
+
+      if (
+        !/^website-[a-f0-9]{64}$/.test(
+          body.id
+        ) ||
+
+        typeof body.deferred !==
+          "boolean" ||
+
+        body.confirm !== true
+      ) {
+        throw new Blocked(
+          "Review the invoice and choose a posting option."
+        );
+      }
+
+      const ref = events.doc(
+        body.id
+      );
+
+      /* RECONCILE THE VERIFIED PAYMENT */
+
+      await db.runTransaction(
+        async tx => {
+          const e = (
+            await tx.get(ref)
+          ).data();
+
+          if (
+            !e ||
+
+            e.reviewStatus !== "pending" ||
+
+            e.product !== "website" ||
+
+            e.provider !== "paystack" ||
+
+            e.kind !== "charge" ||
+
+            e.mode !== "live" ||
+
+            e.currency !== "ZAR" ||
+
+            e.status !== "success" ||
+
+            !e.verified ||
+
+            !valid(e.agreementId) ||
+
+            !/^coreWebsiteInvoices\/[a-f0-9]{64}$/.test(
+              e.invoicePath
+            ) ||
+
+            body.id !==
+              "website-" +
+              hash(e.reference) ||
+
+            [
+              "invoiceNumber",
+              "reference",
+              "cents",
+              "vatCents",
+              "taxMode",
+              "at"
+            ].some(
+              k => body[k] !== e[k]
+            ) ||
+
+            (
+              e.taxReviewed &&
+              e.deferred !== body.deferred
+            )
+          ) {
+            throw new Blocked(
+              "Reload and check the payment details.",
+              409
+            );
+          }
+
+          /* VERIFY ORIGINAL INVOICE AND PAYMENT */
+
+          const [
+            invoice,
+            payment
+          ] = await tx.getAll(
+            db.doc(e.invoicePath),
+
+            db.doc(
+              "coreWebsitePayments/" +
+              e.agreementId
+            )
+          );
+
+          if (
+            invoice.get("financeEventId") !==
+              ref.id ||
+
+            invoice.get("number") !==
+              e.invoiceNumber ||
+
+            invoice.get("paymentReference") !==
+              e.reference ||
+
+            invoice.get("total") !==
+              e.cents ||
+
+            invoice.get("taxMode") !==
+              e.taxMode ||
+
+            (invoice.get("vat") ?? 0) !==
+              e.vatCents ||
+
+            invoice.get("paidAt") !==
+              e.at ||
+
+            payment
+              .get("verifiedAt")
+              ?.toMillis() !== e.at ||
+
+            payment.get("state") !==
+              "verified" ||
+
+            payment.get("mode") !==
+              "live" ||
+
+            payment.get("reference") !==
+              e.reference ||
+
+            payment.get("amount") !==
+              e.cents ||
+
+            payment.get("uid") !==
+              invoice.get("owner")
+          ) {
+            throw new Blocked(
+              "Invoice and payment require reconciliation.",
+              409
+            );
+          }
+
+          /* SAVE OWNER ACCOUNTING APPROVAL */
+
+          if (!e.taxReviewed) {
+            tx.update(ref, {
+              taxReviewed: true,
+
+              reviewedBy: uid,
+
+              reviewedAt:
+                Date.now(),
+
+              deferred:
+                body.deferred
+            });
+          }
+        }
+      );
+
+      /* POST VERIFIED FINANCIAL EVENT */
+
+      const result = await postFinance(
+        db,
+        ref.id
+      );
+
+      await ref.update({
+        reviewStatus: "posted",
+
+        postedAt:
+          Date.now()
+      });
+
+      return reply({
+        status: result.status
+      });
+    }
+
+    /* ======================================
+       EXISTING WEBSITE INTEGRATION REVIEWS
+       ====================================== */
 
     const jobs = user.db.collection(
       "coreBuildJobs"
@@ -466,7 +814,6 @@ async function handle(req: Request) {
           {
             error: "Invalid page."
           },
-
           400
         );
       }
@@ -512,7 +859,6 @@ async function handle(req: Request) {
       /* RETRIEVE CUSTOMER ARCHITECTURES */
 
       const records = rows.length
-
         ? await user.db.getAll(
             ...rows.flatMap(
               row => [
@@ -524,7 +870,6 @@ async function handle(req: Request) {
               ]
             )
           )
-
         : [];
 
       const items = rows
@@ -556,15 +901,10 @@ async function handle(req: Request) {
 
     const {
       job,
-
       digest,
-
       service,
-
       state,
-
       version,
-
       action
     } = await readJson(
       req,
@@ -581,7 +921,6 @@ async function handle(req: Request) {
 
       (
         checking
-
           ? service !== "email"
 
           : action !== undefined ||
@@ -610,9 +949,7 @@ async function handle(req: Request) {
     if (checking) {
       const [
         build,
-
         design,
-
         prior
       ] = await user.db.getAll(
         ref,
@@ -626,7 +963,9 @@ async function handle(req: Request) {
 
       const item = describe(
         build,
+
         design,
+
         prior
       );
 
@@ -643,7 +982,6 @@ async function handle(req: Request) {
       ) {
         throw new Blocked(
           "Refresh the project before checking email.",
-
           409
         );
       }
@@ -662,9 +1000,7 @@ async function handle(req: Request) {
         async tx => {
           const [
             build,
-
             design,
-
             prior
           ] = await tx.getAll(
             ref,
@@ -678,7 +1014,9 @@ async function handle(req: Request) {
 
           const item = describe(
             build,
+
             design,
+
             prior
           );
 
@@ -693,7 +1031,6 @@ async function handle(req: Request) {
           ) {
             throw new Blocked(
               "The design or review changed. Refresh before saving.",
-
               409
             );
           }
@@ -708,7 +1045,6 @@ async function handle(req: Request) {
           if (!selected) {
             throw new Blocked(
               "Service is outside this design.",
-
               400
             );
           }
@@ -731,11 +1067,10 @@ async function handle(req: Request) {
             ) {
               selected.state =
                 check.passed
-
                   ? "testing"
-
                   : "provider";
             }
+
           } else {
             selected.state = state;
           }
@@ -752,18 +1087,22 @@ async function handle(req: Request) {
             {
               job,
 
-              project: item.project,
+              project:
+                item.project,
 
               owner:
                 build.get("scope.owner"),
 
               digest,
 
-              version: item.version,
+              version:
+                item.version,
 
-              updatedAt: Date.now(),
+              updatedAt:
+                Date.now(),
 
-              updatedBy: user.uid,
+              updatedBy:
+                user.uid,
 
               senderCheck:
                 item.senderCheck,
@@ -786,11 +1125,13 @@ async function handle(req: Request) {
     return reply({
       item: result
     });
+
   } catch (error) {
     if (error instanceof Blocked) {
       return reply(
         {
-          error: error.message
+          error:
+            error.message
         },
 
         error.status
