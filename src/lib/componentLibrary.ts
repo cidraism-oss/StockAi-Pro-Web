@@ -1,16 +1,7 @@
 import "server-only";
 
-import {
-  platformTemplate
-} from "./websiteProviderScope";
-
-import {
-  storeTemplate
-} from "./websiteStorefront";
-
-import {
-  createHash
-} from "node:crypto";
+import { platformTemplate } from "./websiteProviderScope";
+import { storeTemplate } from "./websiteStorefront";
 
 import {
   FieldValue,
@@ -18,12 +9,19 @@ import {
   type Transaction
 } from "firebase-admin/firestore";
 
+import { demoSource } from "./demoAssistant";
+
 import {
-  demoSource
-} from "./demoAssistant";
+  digest,
+  type Scope
+} from "./knowledgePrivacy";
+
+import {
+  readComponent
+} from "./codeKnowledge";
 
 /* ==========================================
-   VERSIONED WEBSITE COMPONENT LIBRARY
+   STOCKAI-CORE COMPONENT LIBRARY
    ========================================== */
 
 function component(
@@ -32,21 +30,13 @@ function component(
   content: object
 ) {
   const source =
-    JSON.stringify(
-      content,
-      null,
-      2
-    ) + "\n";
+    JSON.stringify(content, null, 2) + "\n";
 
-  const id = createHash("sha256")
-    .update(
-      JSON.stringify([
-        path,
-        purpose,
-        source
-      ])
-    )
-    .digest("hex");
+  const id = digest([
+    path,
+    purpose,
+    source
+  ]);
 
   return Object.freeze({
     id,
@@ -57,20 +47,17 @@ function component(
 }
 
 /* ==========================================
-   APPROVED WEBSITE CONFIGURATION
+   APPROVED WEBSITE CONFIGURATION TEMPLATES
    ========================================== */
 
 export const library = Object.freeze([
   component(
     "package.json",
-
     "Next.js dependencies and build scripts",
 
     {
       name: "stockai-website-demo",
-
       private: true,
-
       version: "1.0.0",
 
       scripts: {
@@ -97,7 +84,6 @@ export const library = Object.freeze([
 
   component(
     "tsconfig.json",
-
     "Strict TypeScript settings",
 
     {
@@ -111,23 +97,14 @@ export const library = Object.freeze([
         ],
 
         strict: true,
-
         noEmit: true,
-
         skipLibCheck: true,
-
         esModuleInterop: true,
-
         module: "esnext",
-
         moduleResolution: "bundler",
-
         resolveJsonModule: true,
-
         isolatedModules: true,
-
         jsx: "preserve",
-
         incremental: true,
 
         plugins: [
@@ -137,7 +114,9 @@ export const library = Object.freeze([
         ],
 
         paths: {
-          "@/*": ["./src/*"]
+          "@/*": [
+            "./src/*"
+          ]
         }
       },
 
@@ -156,40 +135,35 @@ export const library = Object.freeze([
 ]);
 
 /* ==========================================
-   APPROVED COMPONENT VERIFICATION
+   VERIFY APPROVED TEMPLATE VERSIONS
    ========================================== */
 
 export async function templatesReady(
   db: Firestore,
   tx: Transaction
 ) {
-  const versions = db.collection(
-    "coreLibraryVersions"
-  );
+  const versions =
+    db.collection("coreLibraryVersions");
 
   const records = await tx.getAll(
     ...library.map(
-      template =>
-        versions.doc(template.id)
+      t => versions.doc(t.id)
     )
   );
 
   return library.every(
-    template =>
+    t =>
       records.some(
-        record =>
-          record.id === template.id &&
-
-          record.get("active") === true &&
-
-          record.get("path") ===
-            template.path
+        r =>
+          r.id === t.id &&
+          r.get("active") === true &&
+          r.get("path") === t.path
       )
   );
 }
 
 /* ==========================================
-   GENERATION INPUT
+   COMPONENT GENERATION INPUT
    ========================================== */
 
 type Input = {
@@ -212,26 +186,33 @@ type Input = {
 };
 
 /* ==========================================
-   REUSE APPROVED WEBSITE COMPONENTS
+   AUTOMATIC INTERNAL COMPONENT RETRIEVAL
+
+   Trusted scope must originate from an
+   authorised server-side worker.
    ========================================== */
 
 export async function reuse(
   db: Firestore,
-  input: unknown
-) {
-  const data =
-    input as Input | null;
 
-  const file =
-    data?.file;
+  input: unknown,
+
+  trusted?: {
+    scope: Scope;
+    key: string;
+  }
+) {
+  const data = input as Input | null;
+
+  const file = data?.file;
 
   const item = library.find(
-    template =>
-      template.path === file?.path
+    t => t.path === file?.path
   );
 
   if (
     !file ||
+    typeof file.path !== "string" ||
 
     !Array.isArray(data?.paths) ||
 
@@ -241,13 +222,9 @@ export async function reuse(
 
     !data.paths.includes(file.path) ||
 
-    !Array.isArray(
-      data.dependencies
-    ) ||
+    !Array.isArray(data.dependencies) ||
 
-    !Array.isArray(
-      file.dependsOn
-    )
+    !Array.isArray(file.dependsOn)
   ) {
     if (item) {
       throw Error(
@@ -258,28 +235,26 @@ export async function reuse(
     return null;
   }
 
-  /* LOCAL REUSE REQUIRES NO AI TOKENS */
+  /* INTERNAL REUSE INCURS NO EXTERNAL TOKENS */
 
   const local = (
     source: string
   ) => ({
     incoming: 0,
-
     outgoing: 0,
 
     value: {
       path: file.path,
-
       source
     }
   });
 
   /* ========================================
-     NATIVE AND MANAGED COMPONENTS
+     NATIVE AND APPROVED LEARNED COMPONENTS
      ======================================== */
 
   if (!item) {
-    const source =
+    const native =
       platformTemplate(
         file.path,
         data.requirements
@@ -292,13 +267,35 @@ export async function reuse(
         data.pages
       );
 
+    if (native !== null) {
+      return local(native);
+    }
+
+    if (
+      !trusted ||
+
+      !/^src\/(?:app|components)\/[a-zA-Z0-9_/-]+\.tsx$/.test(
+        file.path
+      )
+    ) {
+      return null;
+    }
+
+    const source =
+      await readComponent(
+        db,
+        trusted.scope,
+        file.path,
+        trusted.key
+      );
+
     return source === null
       ? null
       : local(source);
   }
 
   /* ========================================
-     VERIFY TEMPLATE DEPENDENCIES
+     VERIFY CONFIGURATION DEPENDENCIES
      ======================================== */
 
   const deps = data.dependencies;
@@ -332,9 +329,9 @@ export async function reuse(
     item.purpose !== file.purpose ||
 
     !library.every(
-      template =>
+      t =>
         data.paths!.filter(
-          path => path === template.path
+          p => p === t.path
         ).length === 1
     )
   ) {
@@ -344,7 +341,7 @@ export async function reuse(
   }
 
   /* ========================================
-     RECORD APPROVED COMPONENT REUSE
+     RECORD VALIDATED TEMPLATE REUSE
      ======================================== */
 
   return db.runTransaction(
@@ -363,17 +360,12 @@ export async function reuse(
         ).doc(item.id),
 
         {
-          uses:
-            FieldValue.increment(1),
-
-          lastUse:
-            Date.now()
+          uses: FieldValue.increment(1),
+          lastUse: Date.now()
         }
       );
 
-      return local(
-        item.source
-      );
+      return local(item.source);
     }
   );
 }
