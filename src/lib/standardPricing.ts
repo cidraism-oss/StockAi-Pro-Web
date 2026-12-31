@@ -13,6 +13,10 @@ import {
   classify
 } from "./quotes";
 
+/* ==========================================
+   STANDARD PRICING TYPES
+   ========================================== */
+
 type Plan = ReturnType<
   typeof featurePlan
 >;
@@ -31,6 +35,10 @@ type Policy = {
   minMarginBps?: number;
 };
 
+/* ==========================================
+   STANDARD PRODUCT DESCRIPTIONS
+   ========================================== */
+
 const descriptions: Record<
   string,
   string
@@ -47,6 +55,10 @@ const descriptions: Record<
   business:
     "Business suite limited to the listed standard modules"
 };
+
+/* ==========================================
+   AUTOMATIC QUOTATION ELIGIBILITY
+   ========================================== */
 
 export function eligibility(
   b: Brief,
@@ -78,6 +90,10 @@ export function eligibility(
   const modules =
     policy?.modules ?? [];
 
+  /* ========================================
+     COMPILE CONFIRMED CUSTOMER REQUIREMENTS
+     ======================================== */
+
   const text = [
     ...Object.values(
       b.answers
@@ -99,6 +115,10 @@ export function eligibility(
     .join(" ")
     .toLowerCase();
 
+  /* ========================================
+     IDENTIFY NON-STANDARD REQUIREMENTS
+     ======================================== */
+
   const unusual =
     /custom|bespoke|api\b|sync|migration|offline|marketplace|multi[- ]tenant|real[- ]time|payment|checkout|e-?commerce|subscription|biometric|patient|medical|new domain|domain registration|third[- ]party|automation|integrat|dashboard|database|portal|workflow|booking|upload|payroll|webhook/;
 
@@ -113,6 +133,7 @@ export function eligibility(
   ) {
     reason =
       "Engine requires individual pricing";
+
   } else if (
     plan.checks.length ||
 
@@ -122,11 +143,22 @@ export function eligibility(
   ) {
     reason =
       "Resolve integration or scope checks";
+
   } else if (
-    unusual.test(text)
+    unusual.test(
+      plan.registrationRequested
+
+        ? text.replace(
+            /new domain|domain registration/g,
+            ""
+          )
+
+        : text
+    )
   ) {
     reason =
       "Check non-standard requirements";
+
   } else if (
     !Array.isArray(modules) ||
 
@@ -146,6 +178,7 @@ export function eligibility(
   ) {
     reason =
       "Verify additional modules or providers";
+
   } else if (
     !Number.isSafeInteger(maxPages) ||
 
@@ -165,6 +198,10 @@ export function eligibility(
     reason
   };
 }
+
+/* ==========================================
+   STANDARD PACKAGE ASSESSMENT
+   ========================================== */
 
 export function assess(
   b: Brief,
@@ -187,7 +224,9 @@ export function assess(
     reason
   } = eligibility(
     b,
+
     plan,
+
     policy
   );
 
@@ -212,8 +251,13 @@ export function assess(
 
     rationale:
       "Customer confirmed standard package. " +
+
       summary
   };
+
+  /* ========================================
+     WEBSITE PAGE AND DOMAIN VALIDATION
+     ======================================== */
 
   if (plan.engine === "website") {
     const {
@@ -240,6 +284,8 @@ export function assess(
         "Verify pages and domain"
       );
     }
+
+    /* VERIFY PAGE COUNT AGAINST INTERVIEW */
 
     const counts = Object
       .values(b.answers)
@@ -281,6 +327,10 @@ export function assess(
   return assessment;
 }
 
+/* ==========================================
+   QUOTATION APPROVAL AND PROFITABILITY
+   ========================================== */
+
 export function approval(
   result: ReturnType<
     typeof priceBrief
@@ -308,9 +358,12 @@ export function approval(
     threshold
   );
 
+  /* ========================================
+     MINIMUM MARGIN CALCULATION
+     ======================================== */
+
   function low(
     price: number,
-
     cost: number
   ) {
     return (
@@ -328,11 +381,15 @@ export function approval(
 
   const warnings: string[] = [];
 
+  /* INDIVIDUAL QUOTATION THRESHOLD */
+
   if (decision === "pending") {
     warnings.push(
       "Individual build exceeds threshold"
     );
   }
+
+  /* ONCE-OFF BUILD PROFITABILITY */
 
   if (
     low(
@@ -345,6 +402,8 @@ export function approval(
       "Build margin below minimum"
     );
   }
+
+  /* RECURRING MONTHLY PROFITABILITY */
 
   if (
     low(
@@ -361,9 +420,7 @@ export function approval(
   return {
     status:
       warnings.length
-
         ? "pending"
-
         : "automatic",
 
     warnings
