@@ -1,39 +1,31 @@
 import {
+  demoSource,
+  brainPath,
+  apiPath
+} from "./demoAssistant";
+
+import {
+  widget,
+  widgetPath
+} from "./voiceWidget";
+
+import {
   supports,
   platformTemplate
 } from "./websiteProviderScope";
 
-import {
-  bindStore
-} from "./websiteStorefront";
-
-import {
-  websiteCapability
-} from "./websiteCapabilities";
-
-import {
-  databasePlan
-} from "./databasePlan";
-
-import {
-  financialModule
-} from "./databaseSchema";
-
-import {
-  hash
-} from "./previewAccess.mjs";
-
-import {
-  verifySource
-} from "./releaseSource.mjs";
+import { bindStore } from "./websiteStorefront";
+import { websiteCapability } from "./websiteCapabilities";
+import { databasePlan } from "./databasePlan";
+import { financialModule } from "./databaseSchema";
+import { hash } from "./previewAccess.mjs";
+import { verifySource } from "./releaseSource.mjs";
 
 type Design = {
+  screens?: unknown;
   requirements?: unknown;
-
   engine: string;
-
   domain: string;
-
   needsReview: boolean;
 
   modules: {
@@ -68,60 +60,40 @@ export function productionPlan(
 
   if (
     mode !== "live" ||
-
     format !== "approved-source-v1" ||
-
     design.engine !== "website" ||
-
     design.needsReview !== false ||
-
     ![
       "existing",
       "subdomain"
     ].includes(design.domain)
   ) {
-    throw Error(
-      "Unapproved design"
-    );
+    throw Error("Unapproved design");
   }
 
   const ids = design.modules.map(
-    (module) => module.id
+    module => module.id
   );
 
   const a = design.assistant;
 
   if (
     !ids.includes("ai") ||
-
     !ids.includes("voice") ||
-
     a.enabled !== true ||
-
     a.voice !== true ||
-
     a.microphone !== "opt-in" ||
-
     a.textFallback !== true
   ) {
-    throw Error(
-      "Assistant scope changed"
-    );
+    throw Error("Assistant scope changed");
   }
 
   const database = databasePlan({
     owner,
-
     project,
-
-    mode:
-      "live",
-
-    delivery:
-      "production",
-
-    approvedIds:
-      ids
+    mode: "live",
+    delivery: "production",
+    approvedIds: ids
   });
 
   const entries = verifySource(
@@ -150,10 +122,7 @@ export function productionPlan(
 
     offset += size;
 
-    files.set(
-      path,
-      text
-    );
+    files.set(path, text);
 
     if (!path.startsWith("src/")) {
       continue;
@@ -163,28 +132,32 @@ export function productionPlan(
       /^src\/(?:server\/features\/(\w+)\.ts|app\/api\/features\/(\w+)\/route\.ts)$/
     );
 
-    const id =
-      feature?.[1] ??
-      feature?.[2];
-
     if (
-      id &&
-      !ids.includes(id)
+      !feature &&
+      /^(?:src\/server\/features|src\/app\/api\/features)\//.test(
+        path
+      )
     ) {
-      throw Error(
-        "Unapproved feature"
-      );
+      throw Error("Unexpected feature path");
     }
 
+    const id = feature?.[1] ?? feature?.[2];
+
     if (
       id &&
-      financialModule(id)
+      (
+        !ids.includes(id) ||
+        id === "ai" ||
+        id === "voice"
+      )
     ) {
+      throw Error("Unapproved feature");
+    }
+
+    if (id && financialModule(id)) {
       changes.push({
         path,
-
-        reason:
-          "finance_demo"
+        reason: "finance_demo"
       });
     } else if (
       /\b(?:mock|fixtures?|synthetic|localhost|127\.0\.0\.1|__Host-preview|STOCKAI_PREVIEW_DOMAIN)\b|\/_open\b|["']?\bdemo["']?\s*:\s*true\b|\bfunction\s+preview\s*\(/i.test(
@@ -193,53 +166,33 @@ export function productionPlan(
     ) {
       changes.push({
         path,
-
-        reason:
-          "review_demo_code"
+        reason: "review_demo_code"
       });
     }
   }
 
   for (const id of ids) {
-    if (
-      id === "ai" ||
-      id === "voice"
-    ) {
+    if (id === "ai" || id === "voice") {
       continue;
     }
 
     if (
       !files.has(
-        "src/server/features/" +
-        id +
-        ".ts"
+        "src/server/features/" + id + ".ts"
       ) ||
-
       !files.has(
-        "src/app/api/features/" +
-        id +
-        "/route.ts"
+        "src/app/api/features/" + id + "/route.ts"
       )
     ) {
-      throw Error(
-        "Missing module source"
-      );
+      throw Error("Missing module source");
     }
   }
 
-  bindStore(
-    files,
-    source,
-    ids
-  );
+  bindStore(files, source, ids);
 
   for (const module of design.modules) {
     if (
-      ![
-        "shop",
-        "booking"
-      ].includes(module.id) &&
-
+      !["shop", "booking"].includes(module.id) &&
       websiteCapability(
         module.id,
         module.kind
@@ -261,106 +214,85 @@ export function productionPlan(
 
   const external = design.modules
     .filter(
-      (module) =>
+      module =>
         module.kind === "External service"
     )
-    .map(
-      (module) => module.id
-    )
+    .map(module => module.id)
     .sort();
 
   if (
     JSON.stringify(external) !==
     JSON.stringify(
       design.integrations
-        .map(
-          (item) => item.id
-        )
+        .map(item => item.id)
         .sort()
     )
   ) {
-    throw Error(
-      "Integration scope changed"
-    );
+    throw Error("Integration scope changed");
   }
 
-  const managed = external.filter(
-    (id) => {
-      if (
-        !supports(
-          id,
+  const managed = external.filter(id => {
+    if (!supports(id, design.requirements)) {
+      return false;
+    }
+
+    if (
+      id === "payments" &&
+      !ids.includes("shop")
+    ) {
+      return false;
+    }
+
+    return [
+      "src/server/features/" + id + ".ts",
+      "src/app/api/features/" + id + "/route.ts"
+    ].every(
+      path =>
+        files.get(path) ===
+        platformTemplate(
+          path,
           design.requirements
         )
-      ) {
-        return false;
-      }
-
-      if (
-        id === "payments" &&
-        !ids.includes("shop")
-      ) {
-        return false;
-      }
-
-      return [
-        "src/server/features/" +
-          id +
-          ".ts",
-
-        "src/app/api/features/" +
-          id +
-          "/route.ts"
-      ].every(
-        (path) =>
-          files.get(path) ===
-          platformTemplate(
-            path,
-            design.requirements
-          )
-      );
-    }
-  );
+    );
+  });
 
   const required = new Set([
     "FIREBASE_ADMIN_PROJECT_ID",
     "FIREBASE_ADMIN_CLIENT_EMAIL",
-    "FIREBASE_ADMIN_PRIVATE_KEY",
-    "OPENAI_API_KEY"
+    "FIREBASE_ADMIN_PRIVATE_KEY"
   ]);
 
+  const directory =
+    Array.isArray(design.screens) &&
+    files.get(widgetPath) === widget &&
+    files.get(apiPath) ===
+      demoSource(apiPath, design.screens) &&
+    files.get(brainPath) ===
+      demoSource(brainPath, design.screens);
+
+  if (!directory) {
+    required.add("OPENAI_API_KEY");
+  }
+
   if (ids.includes("files")) {
-    required.add(
-      "FIREBASE_STORAGE_BUCKET"
-    );
+    required.add("FIREBASE_STORAGE_BUCKET");
   }
 
   if (
     ids.includes("payments") &&
     !managed.includes("payments")
   ) {
-    required.add(
-      "PAYSTACK_SECRET_KEY"
-    );
+    required.add("PAYSTACK_SECRET_KEY");
   }
 
   if (ids.includes("email")) {
-    required.add(
-      "RESEND_API_KEY"
-    );
-
-    required.add(
-      "RESEND_FROM"
-    );
+    required.add("RESEND_API_KEY");
+    required.add("RESEND_FROM");
   }
 
   if (managed.includes("email")) {
-    required.add(
-      "CRON_SECRET"
-    );
-
-    required.add(
-      "WEBSITE_ENQUIRY_MAIL_ENABLED"
-    );
+    required.add("CRON_SECRET");
+    required.add("WEBSITE_ENQUIRY_MAIL_ENABLED");
   }
 
   return {
@@ -368,101 +300,64 @@ export function productionPlan(
 
     ...(
       managed.length
-        ? {
-            managedServices:
-              managed
-          }
+        ? { managedServices: managed }
         : {}
     ),
 
-    root:
-      database.root,
+    root: database.root,
+    modules: database.approved,
 
-    modules:
-      database.approved,
-
-    collections:
-      database.collections.map(
-        (collection) => ({
-          name:
-            collection.name,
-
-          service:
-            collection.service,
-
-          appendOnly:
-            collection.appendOnly,
-
-          index:
-            collection.index
-        })
-      ),
+    collections: database.collections.map(
+      collection => ({
+        name: collection.name,
+        service: collection.service,
+        appendOnly: collection.appendOnly,
+        index: collection.index
+      })
+    ),
 
     databasePolicy: {
-      default:
-        "deny",
-
-      clientAccess:
-        false,
-
-      importDemoData:
-        false
+      default: "deny",
+      clientAccess: false,
+      importDemoData: false
     },
 
-    domain:
-      design.domain,
+    domain: design.domain,
 
     changes,
 
-    finance:
-      ids
-        .filter(financialModule)
-        .sort(),
+    finance: ids
+      .filter(financialModule)
+      .sort(),
 
-    integrations:
-      external
-        .filter(
-          (id) => !managed.includes(id)
-        )
-        .map(
-          (id) => ({
-            id,
+    integrations: external
+      .filter(id => !managed.includes(id))
+      .map(id => ({
+        id,
+        state: "needs_project_verification",
+        liveAccess: false
+      })),
 
-            state:
-              "needs_project_verification",
-
-            liveAccess:
-              false
-          })
-        ),
-
-    missingSettings:
-      [...required]
-        .sort()
-        .filter(
-          (key) =>
-            key === "WEBSITE_ENQUIRY_MAIL_ENABLED"
-              ? env[key] !== "true"
-              : !env[key]?.trim()
-        ),
+    missingSettings: [...required]
+      .sort()
+      .filter(
+        key =>
+          key === "WEBSITE_ENQUIRY_MAIL_ENABLED"
+            ? env[key] !== "true"
+            : !env[key]?.trim()
+      ),
 
     assistant: {
-      scope:
-        "project",
-
-      microphone:
-        "opt-in",
-
-      textFallback:
-        true,
+      scope: "project",
+      microphone: "opt-in",
+      textFallback: true,
 
       allowedActions: [
         "explain",
         "draft"
       ],
 
-      requireLiveBinding:
-        true
+      requireLiveBinding: true
     },
 
     requiredChecks: [
@@ -474,13 +369,12 @@ export function productionPlan(
       "production_tests"
     ],
 
-    sourceDigest:
-      source.digest,
+    sourceDigest: source.digest,
 
-    manifestDigest:
-      hash(JSON.stringify(entries)),
+    manifestDigest: hash(
+      JSON.stringify(entries)
+    ),
 
-    deploymentAuthorised:
-      false
+    deploymentAuthorised: false
   };
 }
