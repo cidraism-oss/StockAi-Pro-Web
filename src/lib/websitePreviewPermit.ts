@@ -6,6 +6,10 @@ import type {
 } from "firebase-admin/firestore";
 
 import {
+  description
+} from "./domainQuote";
+
+import {
   AccessDenied,
   checkAccount
 } from "./productionAccess";
@@ -43,6 +47,9 @@ type PreviewQuote = {
 
   domain: string;
 
+  registration?:
+    import("./domainQuote").Registration;
+
   price: number;
 
   monthly: number;
@@ -66,11 +73,8 @@ const lifetime =
 
 export function previewSources(
   db: Firestore,
-
   uid: string,
-
   id: string,
-
   version: number
 ) {
   if (
@@ -122,17 +126,11 @@ export function previewSources(
 
 export async function reservePreview(
   db: Firestore,
-
   tx: Transaction,
-
   uid: string,
-
   id: string,
-
   version: number,
-
   terms: PreviewQuote,
-
   before: FirebaseFirestore.DocumentSnapshot[]
 ) {
   const {
@@ -182,15 +180,10 @@ export async function reservePreview(
 
   const [
     platform,
-
     flags,
-
     agreement,
-
     prior,
-
     active,
-
     job
   ] = await tx.getAll(
     db.doc(
@@ -268,13 +261,9 @@ export async function reservePreview(
 
   const [
     head,
-
     brief,
-
     quote,
-
     ticket,
-
     rights
   ] = docs;
 
@@ -413,24 +402,57 @@ export async function reservePreview(
      VERIFY COMMERCIAL AMOUNTS
      ======================================== */
 
+  if (
+    terms.registration ||
+    quote.get("registration")
+  ) {
+    const q = terms.registration;
+
+    const saved =
+      quote.get("registration");
+
+    if (
+      !q ||
+
+      !saved ||
+
+      terms.domain !== "existing" ||
+
+      q.host !== saved.host ||
+
+      q.price !== saved.price ||
+
+      q.version !== saved.version ||
+
+      q.renewal !== saved.renewal ||
+
+      !terms.lines.some(
+        l =>
+          l.label === description(q) &&
+          l.price === q.price
+      )
+    ) {
+      throw new Blocked(
+        "Domain quote changed. Refresh the preview.",
+        409
+      );
+    }
+  }
+
   const prices = terms.lines.map(
     l => l.price
   );
 
   const subtotal = prices.reduce(
     (sum, n) => sum + n,
-
     0
   );
 
   if (
     ![
       ...prices,
-
       subtotal,
-
       terms.price,
-
       terms.monthly
     ].every(
       n =>
@@ -450,13 +472,9 @@ export async function reservePreview(
 
   const text =
     terms.scope +
-
     "\nConfirmed website: " +
-
     terms.pages +
-
     " pages, domain: " +
-
     terms.domain;
 
   if (text.length > 12000) {
@@ -476,7 +494,6 @@ export async function reservePreview(
 
   const [
     request,
-
     purchase
   ] = await tx.getAll(
     link,
@@ -548,10 +565,8 @@ export async function reservePreview(
         409
       );
     }
-
   } else if (
     active.exists &&
-
     (
       !Number.isSafeInteger(
         active.get("expires")
@@ -632,7 +647,6 @@ export async function reservePreview(
 
   if (
     prior.exists &&
-
     prior.get("state") !== "reserved"
   ) {
     throw new Blocked(
@@ -662,7 +676,6 @@ export async function reservePreview(
   if (!prior.exists) {
     tx.create(
       permit,
-
       {
         id,
 
@@ -692,7 +705,6 @@ export async function reservePreview(
 
     tx.set(
       slot,
-
       {
         owner: uid,
 
@@ -701,11 +713,9 @@ export async function reservePreview(
         expires
       }
     );
-
   } else {
     tx.update(
       permit,
-
       {
         terms
       }
@@ -718,7 +728,6 @@ export async function reservePreview(
 
   tx.create(
     link,
-
     {
       ...scope,
 
@@ -745,7 +754,6 @@ export async function reservePreview(
     db.doc(
       "coreBuildJobs/" + id
     ),
-
     {
       engine: "website",
 
@@ -812,7 +820,6 @@ export async function reservePreview(
       /*
         Financial requirements remain
         recorded in the preview request.
-
         Live financial records must not
         be provisioned by an unpaid preview.
       */
