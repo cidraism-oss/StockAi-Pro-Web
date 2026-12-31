@@ -1,14 +1,6 @@
-import {
-  randomUUID
-} from "node:crypto";
-
-import {
-  execFileSync
-} from "node:child_process";
-
-import {
-  pathToFileURL
-} from "node:url";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 import {
   access,
@@ -23,45 +15,22 @@ import {
   productionFiles
 } from "./productionSource.mjs";
 
-/* ==========================================
-   STOCKAI CORE
-   PRODUCTION QUALITY CONTROL WORKER
-   ========================================== */
-
-const waiting =
-  "awaiting_production_checks";
-
-const running =
-  "production_checking";
-
-const passed =
-  "production_checks_passed";
+const waiting = "awaiting_production_checks";
+const running = "production_checking";
+const passed = "production_checks_passed";
 
 const fields = [
   "reviewId",
-
   "owner",
-
   "project",
-
   "job",
-
   "mode",
-
   "receipt",
-
   "base",
-
   "digest",
-
   "approvedAt",
-
   "createdAt"
 ];
-
-/* ==========================================
-   VERIFY PRODUCTION RELEASE AUTHORITY
-   ========================================== */
 
 async function authorised(
   db,
@@ -69,23 +38,16 @@ async function authorised(
   id,
   d
 ) {
-  /* VERIFY RELEASE IDENTITY */
-
   if (
     d.mode !== "live" ||
-
     d.reviewId !== id ||
 
     id !== hash(
       JSON.stringify([
         "live",
-
         d.owner,
-
         d.project,
-
         d.job,
-
         d.receipt
       ])
     )
@@ -93,41 +55,26 @@ async function authorised(
     return null;
   }
 
-  /* VERIFY CURRENT CUSTOMER ACCESS */
-
   const p = await access(
     db,
-
     tx,
-
     d.job,
-
     d.owner
   );
 
   if (
     !p ||
-
     p.mode !== "live" ||
-
     p.project !== d.project ||
-
     p.receipt !== d.receipt
   ) {
     return null;
   }
 
-  /* ========================================
-     RETRIEVE RELEASE AUTHORITIES
-     ======================================== */
-
   const [
     review,
-
     release,
-
     link,
-
     agreement
   ] = await tx.getAll(
     db.doc(
@@ -140,9 +87,7 @@ async function authorised(
 
     db.doc(
       "coreProductLinks/" +
-      hash(
-        "website-demo-v1:" + d.job
-      )
+      hash("website-demo-v1:" + d.job)
     ),
 
     db.doc(
@@ -152,23 +97,16 @@ async function authorised(
 
   const s = release.data();
 
-  /* ========================================
-     FINAL CUSTOMER AND PAYMENT VALIDATION
-     ======================================== */
-
   if (
     !s ||
+    s.format !== "approved-source-v1" ||
 
     fields.some(
-      field =>
-        s[field] !== d[field]
+      field => s[field] !== d[field]
     ) ||
 
-    review.get("state") !==
-      "approved" ||
-
-    review.get("createdAt") !==
-      d.approvedAt ||
+    review.get("state") !== "approved" ||
+    review.get("createdAt") !== d.approvedAt ||
 
     [
       "owner",
@@ -177,31 +115,15 @@ async function authorised(
       "mode",
       "receipt"
     ].some(
-      field =>
-        review.get(field) !==
-          d[field]
+      field => review.get(field) !== d[field]
     ) ||
 
-    agreement.get(
-      "paymentStatus"
-    ) !== "verified" ||
-
-    link.get("source") !==
-      d.base ||
-
-    link.get("permission") !==
-      "directory" ||
-
-    !Array.isArray(
-      link.get("pages")
-    ) ||
-
-    !Number.isInteger(
-      s.count
-    ) ||
-
+    agreement.get("paymentStatus") !== "verified" ||
+    link.get("source") !== d.base ||
+    link.get("permission") !== "directory" ||
+    !Array.isArray(link.get("pages")) ||
+    !Number.isInteger(s.count) ||
     s.count < 1 ||
-
     s.count > 20
   ) {
     return null;
@@ -209,21 +131,11 @@ async function authorised(
 
   return {
     source: s,
-
-    pages:
-      link.get("pages"),
-
-    ref:
-      release.ref,
-
-    version:
-      release.updateTime
+    pages: link.get("pages"),
+    ref: release.ref,
+    version: release.updateTime
   };
 }
-
-/* ==========================================
-   PROCESS ONE PRODUCTION QUALITY JOB
-   ========================================== */
 
 export async function checkOne(
   db,
@@ -233,581 +145,334 @@ export async function checkOne(
 ) {
   signal.throwIfAborted();
 
+  if (
+    typeof image !== "string" ||
+    !/^[a-f0-9]{64}$/.test(image)
+  ) {
+    throw Error("Invalid runner image");
+  }
+
   const queue = db.collection(
     "coreWebsitePublishQueue"
   );
 
   const token = randomUUID();
 
-  /* ========================================
-     CLAIM PRODUCTION CHECK
-     ======================================== */
+  const claim = await db.runTransaction(
+    async tx => {
+      const now = Date.now();
 
-  const claim =
-    await db.runTransaction(
-      async tx => {
-        const now = Date.now();
+      const [flags, platform] = await tx.getAll(
+        db.doc("settings/coreEngines"),
+        db.doc("settings/platform")
+      );
 
-        const [
-          flags,
-
-          platform
-        ] = await tx.getAll(
-          db.doc(
-            "settings/coreEngines"
-          ),
-
-          db.doc(
-            "settings/platform"
-          )
-        );
-
-        /* CHECK PLATFORM OPERATING STATUS */
-
-        if (
-          !flags.get("core") ||
-
-          !flags.get("website") ||
-
-          platform.get("maintenance") ||
-
-          platform.get("demosPaused")
-        ) {
-          return {
-            state: "disabled"
-          };
-        }
-
-        /* ==================================
-           RECOVER INTERRUPTED QUALITY CHECKS
-           ================================== */
-
-        const old = await tx.get(
-          queue
-
-            .where(
-              "status",
-
-              "==",
-
-              running
-            )
-
-            .where(
-              "leaseUntil",
-
-              "<=",
-
-              now
-            )
-
-            .orderBy("leaseUntil")
-
-            .limit(1)
-        );
-
-        /* RETRIEVE NEXT AVAILABLE WEBSITE */
-
-        const batch = old.empty
-          ? await tx.get(
-              queue
-
-                .where(
-                  "status",
-
-                  "==",
-
-                  waiting
-                )
-
-                .limit(1)
-            )
-          : old;
-
-        const row = batch.docs[0];
-
-        if (!row) {
-          return {
-            state: "idle"
-          };
-        }
-
-        const d = row.data();
-
-        /* VERIFY PRODUCTION ELIGIBILITY */
-
-        const auth = await authorised(
-          db,
-
-          tx,
-
-          row.id,
-
-          d
-        );
-
-        /* PREVENT UNLIMITED RETRIES */
-
-        if (
-          !auth ||
-
-          !Number.isInteger(
-            d.attempts
-          ) ||
-
-          d.attempts < 0 ||
-
-          d.attempts >= 3
-        ) {
-          tx.update(
-            row.ref,
-
-            {
-              status: "held",
-
-              reason:
-                "authority_or_attempt_limit",
-
-              token: null,
-
-              leaseUntil: null,
-
-              updated: now
-            }
-          );
-
-          return {
-            state: "held"
-          };
-        }
-
-        /* ==================================
-           RESERVE QUALITY CHECK WORKER
-           ================================== */
-
-        const leaseUntil =
-          now + 480000;
-
-        tx.update(
-          row.ref,
-
-          {
-            status: running,
-
-            attempts:
-              d.attempts + 1,
-
-            token,
-
-            leaseUntil,
-
-            updated: now
-          }
-        );
-
-        return {
-          state: running,
-
-          ...auth,
-
-          d,
-
-          task: row.ref,
-
-          leaseUntil
-        };
+      if (
+        flags.get("core") !== true ||
+        flags.get("website") !== true ||
+        platform.get("maintenance") ||
+        platform.get("demosPaused")
+      ) {
+        return { state: "disabled" };
       }
-    );
 
-  if (
-    claim.state !== running
-  ) {
+      const old = await tx.get(
+        queue
+          .where("status", "==", running)
+          .where("leaseUntil", "<=", now)
+          .orderBy("leaseUntil")
+          .limit(1)
+      );
+
+      const batch = old.empty
+        ? await tx.get(
+            queue
+              .where("status", "==", waiting)
+              .limit(1)
+          )
+        : old;
+
+      const row = batch.docs[0];
+
+      if (!row) {
+        return { state: "idle" };
+      }
+
+      const d = {
+        ...row.data()
+      };
+
+      const auth = await authorised(
+        db,
+        tx,
+        row.id,
+        d
+      );
+
+      if (
+        !auth ||
+        !Number.isInteger(d.attempts) ||
+        d.attempts < 0 ||
+        d.attempts >= 3
+      ) {
+        tx.update(row.ref, {
+          status: "held",
+          reason: "authority_or_attempt_limit",
+          token: null,
+          leaseUntil: null,
+          updated: now
+        });
+
+        return { state: "held" };
+      }
+
+      const leaseUntil = now + 480000;
+
+      tx.update(row.ref, {
+        status: running,
+        attempts: d.attempts + 1,
+        token,
+        leaseUntil,
+        updated: now
+      });
+
+      return {
+        state: running,
+        ...auth,
+        d,
+        task: row.ref,
+        leaseUntil
+      };
+    }
+  );
+
+  if (claim.state !== running) {
     return claim;
   }
 
-  /* ========================================
-     RECONSTRUCT AND TEST WEBSITE
-     ======================================== */
-
-  let outcome =
-    "runner_error";
+  let outcome = "runner_error";
 
   let parts;
 
   try {
-    /* RETRIEVE APPROVED RELEASE CHUNKS */
-
     parts = await db.getAll(
       ...Array.from(
-        {
-          length:
-            claim.source.count
-        },
+        { length: claim.source.count },
 
         (_, i) =>
           claim.ref
-
             .collection("chunks")
-
             .doc(String(i))
       )
     );
 
-    outcome =
-      "source_review";
-
-    /* VERIFY WEBSITE SOURCE */
+    outcome = "source_review";
 
     const files = productionFiles(
       claim.source,
 
       parts.map(
-        part =>
-          part.get("data")
+        part => part.get("data")
       ),
 
       claim.pages,
-
       api
     );
 
-    outcome =
-      "runner_error";
-
-    /* ======================================
-       ESTABLISH TESTING TIME LIMIT
-       ====================================== */
+    outcome = "runner_error";
 
     const timeout = Math.max(
       1,
-
-      claim.leaseUntil -
-        Date.now() -
-        15000
+      claim.leaseUntil - Date.now() - 15000
     );
 
     const stop = AbortSignal.any([
       signal,
-
       AbortSignal.timeout(timeout)
     ]);
 
-    /* ======================================
-       ISOLATED TYPESCRIPT, BUILD AND TESTS
-       ====================================== */
+    stop.throwIfAborted();
 
-    const result =
-      await api.isolatedCheck(
-        image,
-
-        claim.d.base
-      )({
-        files,
-
-        digest:
-          claim.d.digest,
-
-        signal:
-          stop
-      });
+    const result = await api.isolatedCheck(
+      image,
+      claim.d.base
+    )({
+      files,
+      digest: claim.d.digest,
+      signal: stop
+    });
 
     stop.throwIfAborted();
 
-    /* VERIFY TEST RESULT IDENTITY */
-
     outcome =
-      result.digest ===
-        claim.d.digest &&
-
+      result.digest === claim.d.digest &&
       result.passed === true &&
-
-      Array.isArray(
-        result.errors
-      ) &&
-
+      Array.isArray(result.errors) &&
       result.errors.length === 0
-
         ? "passed"
-
         : "checks_failed";
-
   } catch {
     signal.throwIfAborted();
   }
 
-  /* ========================================
-     FINAL TRANSACTIONAL QUALITY DECISION
-     ======================================== */
+  return db.runTransaction(async tx => {
+    const row = await tx.get(claim.task);
 
-  return db.runTransaction(
-    async tx => {
-      const row =
-        await tx.get(claim.task);
+    const d = row.data();
 
-      const d = row.data();
+    if (
+      !d ||
+      d.status !== running ||
+      d.token !== token ||
+      d.attempts !== claim.d.attempts + 1 ||
+      d.leaseUntil !== claim.leaseUntil ||
+      d.leaseUntil <= Date.now()
+    ) {
+      return { state: "lost" };
+    }
 
-      /* PREVENT STALE WORKER APPROVAL */
+    let reason = outcome;
+
+    const current = await authorised(
+      db,
+      tx,
+      row.id,
+      d
+    );
+
+    if (
+      !current ||
+
+      fields.some(
+        field => d[field] !== claim.d[field]
+      ) ||
+
+      !current.version.isEqual(claim.version) ||
+
+      JSON.stringify(current.pages) !==
+        JSON.stringify(claim.pages)
+    ) {
+      reason = "authority_changed";
+    }
+
+    if (reason === "passed") {
+      const latest = await tx.getAll(
+        ...parts.map(part => part.ref)
+      );
 
       if (
-        !d ||
-
-        d.status !== running ||
-
-        d.token !== token ||
-
-        d.leaseUntil !==
-          claim.leaseUntil ||
-
-        d.leaseUntil <= Date.now()
-      ) {
-        return {
-          state: "lost"
-        };
-      }
-
-      let reason = outcome;
-
-      /* RECHECK CUSTOMER, PAYMENT AND SOURCE */
-
-      const current =
-        await authorised(
-          db,
-
-          tx,
-
-          row.id,
-
-          d
-        );
-
-      if (
-        !current ||
-
-        fields.some(
-          field =>
-            d[field] !== claim.d[field]
-        ) ||
-
-        !current.version.isEqual(
-          claim.version
-        ) ||
-
-        JSON.stringify(
-          current.pages
-        ) !== JSON.stringify(
-          claim.pages
+        latest.some(
+          (part, i) =>
+            !part.updateTime?.isEqual(
+              parts[i].updateTime
+            )
         )
       ) {
-        reason =
-          "authority_changed";
+        reason = "source_changed";
       }
-
-      /* ====================================
-         CONFIRM SOURCE REMAINED UNCHANGED
-         ==================================== */
-
-      if (reason === "passed") {
-        const latest =
-          await tx.getAll(
-            ...parts.map(
-              part => part.ref
-            )
-          );
-
-        if (
-          latest.some(
-            (part, i) =>
-              !part.updateTime?.isEqual(
-                parts[i].updateTime
-              )
-          )
-        ) {
-          reason =
-            "source_changed";
-        }
-      }
-
-      signal.throwIfAborted();
-
-      const now = Date.now();
-
-      if (
-        now >= claim.leaseUntil
-      ) {
-        return {
-          state: "lost"
-        };
-      }
-
-      /* ====================================
-         DETERMINE NEXT WORKFLOW STAGE
-         ==================================== */
-
-      const status =
-        reason === "passed"
-
-          ? passed
-
-          : reason === "runner_error" &&
-
-            d.attempts < 3
-
-            ? waiting
-
-            : "held";
-
-      /* RECORD PERMANENT QUALITY HISTORY */
-
-      tx.create(
-        claim.task
-
-          .collection(
-            "productionChecks"
-          )
-
-          .doc(token),
-
-        {
-          image,
-
-          reason,
-
-          digest:
-            claim.d.digest,
-
-          receipt:
-            claim.d.receipt,
-
-          checkedAt:
-            now
-        }
-      );
-
-      /* UPDATE PRODUCTION WORKFLOW */
-
-      tx.update(
-        claim.task,
-
-        {
-          status,
-
-          reason,
-
-          updated: now,
-
-          token: null,
-
-          leaseUntil: null,
-
-          productionCheck: token,
-
-          checkedDigest:
-            status === passed
-              ? d.digest
-              : null
-        }
-      );
-
-      return {
-        state: status
-      };
     }
-  );
-}
 
-/* ==========================================
-   START DEDICATED QUALITY CONTROL SERVICE
-   ========================================== */
+    signal.throwIfAborted();
+
+    const now = Date.now();
+
+    if (now >= claim.leaseUntil) {
+      return { state: "lost" };
+    }
+
+    const status =
+      reason === "passed"
+        ? passed
+        : reason === "runner_error" &&
+          d.attempts < 3
+          ? waiting
+          : "held";
+
+    tx.create(
+      claim.task
+        .collection("productionChecks")
+        .doc(token),
+
+      {
+        image,
+        reason,
+        digest: claim.d.digest,
+        receipt: claim.d.receipt,
+        checkedAt: now
+      }
+    );
+
+    tx.update(claim.task, {
+      status,
+      reason,
+      updated: now,
+      token: null,
+      leaseUntil: null,
+      productionCheck: token,
+
+      checkedDigest:
+        status === passed
+          ? d.digest
+          : null
+    });
+
+    return { state: status };
+  });
+}
 
 async function start(
   image,
   signal
 ) {
-  /* VERIFY ISOLATED LINUX ENVIRONMENT */
-
   if (
     process.platform !== "linux" ||
-
     !process.getuid?.() ||
-
-    !/^[a-f0-9]{64}$/.test(
-      image ?? ""
-    )
+    !/^[a-f0-9]{64}$/.test(image ?? "")
   ) {
-    throw Error(
-      "Invalid runner"
-    );
+    throw Error("Invalid runner");
   }
 
   const inspect = (...args) =>
     execFileSync(
       "/usr/bin/podman",
-
       args,
-
       {
         encoding: "utf8",
-
         timeout: 15000,
 
         env: {
-          PATH:
-            "/usr/bin:/bin",
-
-          HOME:
-            process.env.HOME,
-
+          PATH: "/usr/bin:/bin",
+          HOME: process.env.HOME,
           XDG_RUNTIME_DIR:
             process.env.XDG_RUNTIME_DIR
         }
       }
     ).trim();
 
-  /* VERIFY ROOTLESS CONTAINER OPERATION */
-
   if (
     inspect(
       "info",
-
       "--format",
-
       "{{.Host.Security.Rootless}}"
     ) !== "true" ||
 
     inspect(
       "image",
-
       "inspect",
-
       "--format",
-
       "{{.Id}}",
-
       image
-    ).replace(
-      /^sha256:/,
-
-      ""
-    ) !== image
+    ).replace(/^sha256:/, "") !== image
   ) {
-    throw Error(
-      "Unverified runner"
-    );
+    throw Error("Unverified runner");
   }
-
-  /* ========================================
-     LOAD EXISTING STOCKAI CORE SERVICES
-     ======================================== */
 
   const {
     poll,
-
     preflight
   } = await loadService();
 
-  const {
-    database
-  } = await import(
+  const { database } = await import(
     "../src/lib/store.ts"
   );
 
@@ -833,13 +498,7 @@ async function start(
     )
   };
 
-  /* VERIFY TEST RUNNER BEFORE ACCEPTING JOBS */
-
-  await preflight(
-    image,
-
-    signal
-  );
+  await preflight(image, signal);
 
   const db = database();
 
@@ -850,56 +509,34 @@ async function start(
       () =>
         checkOne(
           db,
-
           image,
-
           signal,
-
           api
         )
     );
-
   } finally {
     await db.terminate();
   }
 }
 
-/* ==========================================
-   SERVICE STARTUP AND GRACEFUL SHUTDOWN
-   ========================================== */
-
 if (
   process.argv[1] &&
-
   pathToFileURL(
     process.argv[1]
   ).href === import.meta.url
 ) {
-  const stop =
-    new AbortController();
+  const stop = new AbortController();
 
-  const drain = () =>
-    stop.abort();
+  const drain = () => stop.abort();
 
-  process.once(
-    "SIGINT",
-
-    drain
-  );
-
-  process.once(
-    "SIGTERM",
-
-    drain
-  );
+  process.once("SIGINT", drain);
+  process.once("SIGTERM", drain);
 
   try {
     await start(
       process.argv[2],
-
       stop.signal
     );
-
   } catch {
     if (!stop.signal.aborted) {
       console.error(
