@@ -53,6 +53,7 @@ export async function GET(req: Request) {
 
   if (
     !secret ||
+
     req.headers.get("authorization") !==
       "Bearer " + secret
   ) {
@@ -84,9 +85,7 @@ export async function GET(req: Request) {
        ====================================== */
 
     let query = db
-      .collection(
-        "coreWebsiteReviews"
-      )
+      .collection("coreWebsiteReviews")
       .where(
         "state",
         "==",
@@ -179,6 +178,7 @@ export async function GET(req: Request) {
           purchase === "waiting"
         ) {
           counts.blocked++;
+
           continue;
         }
 
@@ -250,9 +250,13 @@ export async function GET(req: Request) {
                 const domain =
                   await websiteDomain(
                     db,
+
                     row.get("job"),
+
                     row.get("owner"),
+
                     undefined,
+
                     row.id
                   );
 
@@ -261,13 +265,69 @@ export async function GET(req: Request) {
                    ========================== */
 
                 if (
+                  domain.state ===
+                    "pending_dns" &&
+
+                  domain.kind ===
+                    "existing" &&
+
+                  domain.host &&
+
+                  domain.txt
+                ) {
+                  const reg = db.doc(
+                    "coreDomainRegistrations/" +
+                    row.get("job")
+                  );
+
+                  await db.runTransaction(
+                    async (tx) => {
+                      const r = (
+                        await tx.get(reg)
+                      ).data();
+
+                      if (
+                        r?.managed &&
+
+                        r.owner ===
+                          row.get("owner") &&
+
+                        r.status ===
+                          "registered" &&
+
+                        r.registration.host ===
+                          domain.host &&
+
+                        !r.dnsStatus &&
+
+                        !r.dnsDue
+                      ) {
+                        tx.update(
+                          reg,
+                          {
+                            dnsStatus:
+                              "queued",
+
+                            dnsDue:
+                              Date.now()
+                          }
+                        );
+                      }
+                    }
+                  );
+                }
+
+                if (
                   domain.state === "verified"
                 ) {
                   const routeState =
                     await queueWebsiteRouting(
                       db,
+
                       row.id,
+
                       row.get("job"),
+
                       row.get("owner")
                     );
 
