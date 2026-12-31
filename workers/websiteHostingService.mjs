@@ -35,7 +35,11 @@ import {
   runPrivate
 } from "./websiteRuntime.mjs";
 
-const valid = x =>
+import {
+  publicLinks
+} from "../src/lib/socialLinks.ts";
+
+const valid = (x) =>
   typeof x === "string" &&
   /^[a-f0-9]{64}$/.test(x);
 
@@ -46,7 +50,11 @@ const endpoint =
    WEBSITE SERVICE VISIBILITY
    ========================================== */
 
-async function visibility(db, api, id) {
+async function visibility(
+  db,
+  api,
+  id
+) {
   const flags = {
     shop: false,
     booking: false
@@ -54,7 +62,7 @@ async function visibility(db, api, id) {
 
   try {
     const result = await db.runTransaction(
-      async tx => {
+      async (tx) => {
         const plan = await tx.get(
           db.doc(
             "coreWebsiteConversionPlans/" + id
@@ -71,7 +79,10 @@ async function visibility(db, api, id) {
         };
 
         for (
-          const key of ["shop", "booking"]
+          const key of [
+            "shop",
+            "booking"
+          ]
         ) {
           if (
             !plan.get("modules")?.includes(key)
@@ -100,16 +111,19 @@ async function visibility(db, api, id) {
             }
 
             if (key === "shop") {
-              const pub = plan.get(
-                "publicCatalogue"
-              );
+              const pub =
+                plan.get("publicCatalogue");
 
               status.shop =
                 pub?.enabled === true &&
-                !!pub.title?.trim() &&
-                Array.isArray(pub.productIds) &&
-                pub.productIds.length > 0;
 
+                !!pub.title?.trim() &&
+
+                Array.isArray(
+                  pub.productIds
+                ) &&
+
+                pub.productIds.length > 0;
             } else {
               const slots = root
                 .collection("_releases")
@@ -137,11 +151,45 @@ async function visibility(db, api, id) {
           }
         }
 
+        try {
+          const {
+            root
+          } = await api.productionAccess(
+            db,
+            tx,
+            owner,
+            owner,
+            project,
+            "read",
+            "ai"
+          );
+
+          if (
+            (await tx.get(root))
+              .get("activeReviewId") === id
+          ) {
+            const social = await tx.get(
+              root
+                .collection("_system")
+                .doc("social-v1")
+            );
+
+            status.links = publicLinks(
+              social.get("links")
+            );
+          }
+        } catch {
+          status.links = [];
+        }
+
         return status;
       }
     );
 
-    Object.assign(flags, result);
+    Object.assign(
+      flags,
+      result
+    );
   } catch {
     /* Unavailable services remain hidden. */
   }
@@ -153,6 +201,7 @@ async function visibility(db, api, id) {
 
     body: Buffer.from(
       JSON.stringify(flags)
+        .replaceAll("<", "\\u003c")
     )
   };
 }
@@ -161,11 +210,17 @@ async function visibility(db, api, id) {
    LIVE CUSTOMER WEBSITE CONNECTIONS
    ========================================== */
 
-function contactLink(page, id) {
+function contactLink(
+  page,
+  id
+) {
   if (
     !valid(id) ||
+
     page.status !== 200 ||
+
     page.type !== "text/html" ||
+
     !Buffer.isBuffer(page.body)
   ) {
     return page;
@@ -175,6 +230,7 @@ function contactLink(page, id) {
 
   if (
     !Buffer.from(html).equals(page.body) ||
+
     !/<\/head>/i.test(html)
   ) {
     return page;
@@ -182,32 +238,90 @@ function contactLink(page, id) {
 
   const script = `<script>
 window.addEventListener("load", function() {
-  const nodes = [...document.querySelectorAll('[data-stockai-action][data-release="${id}"]')];
+  const nodes = [
+    ...document.querySelectorAll(
+      '[data-stockai-action][data-release="${id}"]'
+    )
+  ];
 
-  if (!nodes.length) return;
+  const profiles = document.createElement("nav");
+
+  profiles.setAttribute(
+    "aria-label",
+    "Social links"
+  );
+
+  profiles.style.cssText =
+    "display:flex;gap:12px;flex-wrap:wrap;justify-content:center;padding:16px";
+
+  let last = "";
 
   let seq = 0;
 
   async function update() {
     const n = ++seq;
+
     let flags = {};
 
     try {
-      const res = await fetch("/stockai-services", {
-        cache: "no-store",
-        signal: AbortSignal.timeout(6000)
-      });
+      const res = await fetch(
+        "/stockai-services",
+        {
+          cache: "no-store",
 
-      if (res.ok) flags = await res.json();
+          signal:
+            AbortSignal.timeout(6000)
+        }
+      );
+
+      if (res.ok) {
+        flags = await res.json();
+      }
     } catch {}
 
     if (seq !== n) return;
+
+    const links = Array.isArray(flags?.links)
+      ? flags.links
+      : [];
+
+    const snapshot = JSON.stringify(links);
+
+    if (snapshot !== last) {
+      last = snapshot;
+
+      profiles.replaceChildren();
+
+      for (const item of links) {
+        const a = document.createElement("a");
+
+        a.href = item.url;
+
+        a.target = "_blank";
+
+        a.rel = "noopener noreferrer";
+
+        a.textContent = item.label;
+
+        a.style.cssText =
+          "display:inline-block;border:1px solid currentColor;border-radius:8px;padding:8px 14px;color:inherit";
+
+        profiles.appendChild(a);
+      }
+    }
+
+    if (!links.length) {
+      profiles.remove();
+    } else if (!profiles.isConnected) {
+      document.body.appendChild(profiles);
+    }
 
     for (const node of nodes) {
       const key = node.dataset.stockaiAction;
 
       if (flags?.[key] !== true) {
         node.replaceChildren();
+
         continue;
       }
 
@@ -221,6 +335,7 @@ window.addEventListener("load", function() {
         "/${id}";
 
       link.textContent = node.dataset.label;
+
       link.rel = "noreferrer";
 
       node.appendChild(link);
@@ -229,51 +344,87 @@ window.addEventListener("load", function() {
 
   update();
 
-  window.addEventListener("pageshow", e => {
-    if (e.persisted) update();
-  });
+  window.addEventListener(
+    "pageshow",
+    e => {
+      if (e.persisted) update();
+    }
+  );
 
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) update();
-  });
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (!document.hidden) update();
+    }
+  );
 
-  setInterval(() => {
-    if (!document.hidden) update();
-  }, 60000);
+  setInterval(
+    () => {
+      if (!document.hidden) update();
+    },
+    60000
+  );
 });
 
-document.addEventListener("click", function(event) {
-  if (!(event.target instanceof Element) ||
-      !event.target.closest('aside[aria-label="CORE"] button[aria-expanded]')) return;
+document.addEventListener(
+  "click",
+  function(event) {
+    if (
+      !(event.target instanceof Element) ||
+      !event.target.closest(
+        'aside[aria-label="CORE"] button[aria-expanded]'
+      )
+    ) {
+      return;
+    }
 
-  requestAnimationFrame(function() {
-    const panel = document.querySelector('aside[aria-label="CORE"] > section');
+    requestAnimationFrame(function() {
+      const panel = document.querySelector(
+        'aside[aria-label="CORE"] > section'
+      );
 
-    if (!panel || panel.querySelector("[data-stockai-enquiry]")) return;
+      if (
+        !panel ||
+        panel.querySelector("[data-stockai-enquiry]")
+      ) {
+        return;
+      }
 
-    const a = document.createElement("a");
+      const a = document.createElement("a");
 
-    a.dataset.stockaiEnquiry = "1";
-    a.href = "https://www.stockai-pro.co.za/enquiry/${id}";
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    a.textContent = "Contact this business";
-    a.style.cssText = "display:block;color:#67e8f9;text-decoration:underline;padding:8px";
+      a.dataset.stockaiEnquiry = "1";
 
-    panel.appendChild(a);
-  });
-}, true);
+      a.href =
+        "https://www.stockai-pro.co.za/enquiry/${id}";
+
+      a.target = "_blank";
+
+      a.rel = "noopener noreferrer";
+
+      a.textContent = "Contact this business";
+
+      a.style.cssText =
+        "display:block;color:#67e8f9;text-decoration:underline;padding:8px";
+
+      panel.appendChild(a);
+    });
+  },
+  true
+);
 </script>`;
 
   const body = Buffer.from(
     html.replace(
       /<\/head>/i,
-      tag => script + tag
+      (tag) => script + tag
     )
   );
 
   return body.length <= 4194304
-    ? { ...page, body }
+    ? {
+        ...page,
+        body
+      }
     : page;
 }
 
@@ -296,14 +447,17 @@ async function verifyDirectory(
           config.secret
       },
 
-      cache: "no-store",
+      cache:
+        "no-store",
 
-      redirect: "error",
+      redirect:
+        "error",
 
-      signal: AbortSignal.any([
-        signal,
-        AbortSignal.timeout(5000)
-      ])
+      signal:
+        AbortSignal.any([
+          signal,
+          AbortSignal.timeout(5000)
+        ])
     }
   );
 
@@ -322,9 +476,7 @@ async function verifyDirectory(
 
   const parts = [];
 
-  for await (
-    const part of response.body
-  ) {
+  for await (const part of response.body) {
     size += part.length;
 
     if (size > 262144) {
@@ -349,8 +501,11 @@ async function verifyDirectory(
 
   if (
     data.protocol !== 1 ||
+
     data.product !== config.id ||
+
     data.release !== config.release ||
+
     !equal(data.pages, pages)
   ) {
     throw Error(
@@ -371,7 +526,10 @@ export async function hostConnected(
   api,
   attach = () => {}
 ) {
-  if (!valid(id) || !valid(image)) {
+  if (
+    !valid(id) ||
+    !valid(image)
+  ) {
     throw Error(
       "Invalid hosting identity"
     );
@@ -382,12 +540,14 @@ export async function hostConnected(
   );
 
   const ready = await db.runTransaction(
-    async tx => {
+    async (tx) => {
       const row = await tx.get(ref);
 
       if (
         !row.exists ||
+
         row.get("public") !== false ||
+
         row.get("plan.target.image") !== image
       ) {
         return false;
@@ -414,11 +574,19 @@ export async function hostConnected(
         return false;
       }
 
-      tx.update(ref, {
-        state: "queued",
-        leaseUntil: 0,
-        token: null
-      });
+      tx.update(
+        ref,
+        {
+          state:
+            "queued",
+
+          leaseUntil:
+            0,
+
+          token:
+            null
+        }
+      );
 
       return true;
     }
@@ -446,12 +614,20 @@ export async function hostConnected(
   try {
     return await runPrivate(
       db,
+
       id,
+
       image,
+
       signal,
+
       api,
 
-      async (pinned, snapshot, active) => {
+      async (
+        pinned,
+        snapshot,
+        active
+      ) => {
         let token;
 
         /* RUNTIME AUTHORISATION */
@@ -467,12 +643,16 @@ export async function hostConnected(
             link
           );
 
-          const current = row.get("token");
+          const current =
+            row.get("token");
 
           if (
             !current ||
 
-            (token && token !== current) ||
+            (
+              token &&
+              token !== current
+            ) ||
 
             (
               !token &&
@@ -485,7 +665,8 @@ export async function hostConnected(
             ].includes(row.get("state")) ||
 
             !(
-              row.get("leaseUntil") > Date.now()
+              row.get("leaseUntil") >
+              Date.now()
             ) ||
 
             row.get("public") !== false ||
@@ -537,14 +718,13 @@ export async function hostConnected(
           detach = await attach({
             id,
 
-            signal: active,
+            signal:
+              active,
 
-            page: async path => {
+            page: async (path) => {
               await guard();
 
-              if (
-                path === "/stockai-services"
-              ) {
+              if (path === "/stockai-services") {
                 return visibility(
                   db,
                   api,
@@ -558,7 +738,7 @@ export async function hostConnected(
               );
             },
 
-            assistant: async message => {
+            assistant: async (message) => {
               await guard();
 
               return ask(message);
@@ -609,10 +789,16 @@ export async function hostConnected(
 
 if (
   process.argv[1] &&
-  pathToFileURL(process.argv[1]).href ===
-    import.meta.url
+  pathToFileURL(
+    process.argv[1]
+  ).href === import.meta.url
 ) {
-  const [, , image, id] = process.argv;
+  const [
+    ,
+    ,
+    image,
+    id
+  ] = process.argv;
 
   const stop = new AbortController();
 
@@ -631,8 +817,11 @@ if (
   try {
     if (
       !valid(image) ||
+
       !valid(id) ||
+
       process.platform !== "linux" ||
+
       !process.getuid?.()
     ) {
       throw Error(
@@ -643,16 +832,22 @@ if (
     const inspect = (...args) =>
       execFileSync(
         "/usr/bin/podman",
-        args,
-        {
-          encoding: "utf8",
 
-          timeout: 15000,
+        args,
+
+        {
+          encoding:
+            "utf8",
+
+          timeout:
+            15000,
 
           env: {
-            PATH: "/usr/bin:/bin",
+            PATH:
+              "/usr/bin:/bin",
 
-            HOME: process.env.HOME,
+            HOME:
+              process.env.HOME,
 
             XDG_RUNTIME_DIR:
               process.env.XDG_RUNTIME_DIR
@@ -673,7 +868,10 @@ if (
         "--format",
         "{{.Id}}",
         image
-      ).replace(/^sha256:/, "") !== image
+      ).replace(
+        /^sha256:/,
+        ""
+      ) !== image
     ) {
       throw Error(
         "Unverified host"
@@ -688,7 +886,9 @@ if (
       "../src/lib/productionAccess.ts"
     );
 
-    const { database } = await import(
+    const {
+      database
+    } = await import(
       "../src/lib/store.ts"
     );
 
@@ -702,19 +902,22 @@ if (
     while (
       !stop.signal.aborted &&
 
-      await hostConnected(
-        db,
-        id,
-        image,
-        stop.signal,
-        api
+      (
+        await hostConnected(
+          db,
+          id,
+          image,
+          stop.signal,
+          api
+        )
       )
     ) {
       await sleep(
         1000,
         undefined,
         {
-          signal: stop.signal
+          signal:
+            stop.signal
         }
       );
     }
