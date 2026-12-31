@@ -11,6 +11,10 @@ import {
   validate
 } from "./chatPricing";
 
+/* ==========================================
+   STOCKAI-PRO CUSTOMER AI CREDIT WALLET
+   ========================================== */
+
 type Mode = "test" | "live";
 
 type Event =
@@ -52,12 +56,14 @@ const taskId = (
   ref: string
 ) =>
   hash(
-    JSON.stringify([
-      uid,
-      mode,
-      ref
-    ])
+    JSON.stringify([uid, mode, ref])
   );
+
+const chatId = /^chat-[a-f0-9]{64}$/;
+
+/* ==========================================
+   CUSTOMER WALLET REFERENCE
+   ========================================== */
 
 export function wallet(
   db: Firestore,
@@ -66,16 +72,22 @@ export function wallet(
 ) {
   if (
     !uid ||
+    uid.includes("/") ||
     !["test", "live"].includes(mode)
   ) {
     throw Error("Invalid wallet");
   }
 
-  return db.collection("coreCreditAccounts")
+  return db
+    .collection("coreCreditAccounts")
     .doc(uid)
     .collection("wallets")
     .doc(mode);
 }
+
+/* ==========================================
+   POST CUSTOMER CREDIT TRANSACTION
+   ========================================== */
 
 export function postCredit(
   db: Firestore,
@@ -83,13 +95,7 @@ export function postCredit(
   mode: Mode,
   e: Event
 ) {
-  return apply(
-    db,
-    uid,
-    mode,
-    e,
-    false
-  );
+  return apply(db, uid, mode, e, false);
 }
 
 async function apply(
@@ -104,14 +110,20 @@ async function apply(
   const profile =
     db.collection("customers").doc(uid);
 
-  if (!e.ref || e.ref.length > 256) {
+  if (
+    typeof e.ref !== "string" ||
+    !e.ref.trim() ||
+    e.ref.length > 256 ||
+    !["topup", "reserve", "settle"].includes(
+      e.action
+    )
+  ) {
     throw Error("Invalid reference");
   }
 
   const key = hash(e.ref);
 
-  const ledger =
-    root.collection("entries");
+  const ledger = root.collection("entries");
 
   const entry =
     ledger.doc(e.action + "-" + key);
@@ -119,12 +131,11 @@ async function apply(
   const hold =
     ledger.doc("reserve-" + key);
 
-  const task =
-    db.collection("coreCreditRecovery")
-      .doc(taskId(uid, mode, e.ref));
+  const task = db
+    .collection("coreCreditRecovery")
+    .doc(taskId(uid, mode, e.ref));
 
-  const chat =
-    /^chat-[a-f0-9]{64}$/.test(e.ref);
+  const chat = chatId.test(e.ref);
 
   const value = amount(
     e.action === "topup"
@@ -134,293 +145,312 @@ async function apply(
         : e.cost
   );
 
-  return db.runTransaction(
-    async tx => {
-      const [
-        account,
-        customer,
-        old
-      ] = await tx.getAll(
-        root,
-        profile,
-        entry
-      );
+  return db.runTransaction(async tx => {
+    const [
+      account,
+      customer,
+      old
+    ] = await tx.getAll(
+      root,
+      profile,
+      entry
+    );
 
-      if (!customer.exists) {
-        throw Error("Unknown customer");
-      }
+    if (!customer.exists) {
+      throw Error("Unknown customer");
+    }
 
-      if (old.exists) {
-        if (recovery) return 0;
+    /* PREVENT DUPLICATE TRANSACTIONS */
 
-        if (old.get("value") !== value) {
-          throw Error(
-            "Reference amount changed"
-          );
-        }
-
-        return old.get("delta") as number;
-      }
+    if (old.exists) {
+      if (recovery) return 0;
 
       if (
-        !account.exists &&
-        mode === "live" &&
-        (
-          (customer.get("aiCreditBalance") ?? 0) !== 0 ||
-          (customer.get("aiCreditsUsed") ?? 0) !== 0
-        )
+        old.get("value") !== value ||
+        old.get("ref") !== e.ref ||
+        old.get("action") !== e.action ||
+        !Number.isSafeInteger(old.get("delta"))
       ) {
-        throw Error(
-          "Reconcile previous credits first"
-        );
+        throw Error("Reference amount changed");
       }
 
-      let available =
-        amount(account.get("available") ?? 0);
+      return old.get("delta") as number;
+    }
 
-      let held =
-        amount(account.get("held") ?? 0);
+    /* PROTECT EXISTING CUSTOMER BALANCES */
 
-      let used =
-        amount(account.get("used") ?? 0);
+    if (
+      !account.exists &&
+      mode === "live" &&
+      (
+        (customer.get("aiCreditBalance") ?? 0) !== 0 ||
+        (customer.get("aiCreditsUsed") ?? 0) !== 0
+      )
+    ) {
+      throw Error("Reconcile previous credits first");
+    }
 
-      let provider =
-        amount(account.get("provider") ?? 0);
+    let available = amount(
+      account.get("available") ?? 0
+    );
 
-      let delta = 0;
-      let charge = 0;
-      let markup = 10;
+    let held = amount(
+      account.get("held") ?? 0
+    );
 
-      let carry = amount(
-        account.get("markupCarry") ??
-        ((provider % 10) * 10 + 50) % 100
-      );
+    let used = amount(
+      account.get("used") ?? 0
+    );
 
-      if (carry > 99) {
-        throw Error(
-          "Invalid rounding balance"
-        );
+    let provider = amount(
+      account.get("provider") ?? 0
+    );
+
+    let delta = 0;
+    let charge = 0;
+    let markup = 10;
+
+    let carry = amount(
+      account.get("markupCarry") ??
+      ((provider % 10) * 10 + 50) % 100
+    );
+
+    if (carry > 99) {
+      throw Error("Invalid rounding balance");
+    }
+
+    const at = Date.now();
+
+    /* ======================================
+       CUSTOMER CREDIT TOP-UP
+       ====================================== */
+
+    if (e.action === "topup") {
+      if (!value) {
+        throw Error("Empty top-up");
       }
 
-      const at = Date.now();
+      delta = value;
+    }
 
-      if (e.action === "topup") {
-        if (!value) {
-          throw Error("Empty top-up");
-        }
+    /* ======================================
+       RESERVE CUSTOMER CREDITS
+       ====================================== */
 
-        delta = value;
-      } else if (e.action === "reserve") {
-        if (!value) {
-          throw Error("Empty reservation");
-        }
+    else if (e.action === "reserve") {
+      if (!value) {
+        throw Error("Empty reservation");
+      }
 
-        if (chat) {
-          const ticket =
-            await tx.get(
-              root.collection("assistantRequests")
-                .doc(e.ref)
-            );
+      if (chat) {
+        const ticket = await tx.get(
+          root.collection("assistantRequests")
+            .doc(e.ref)
+        );
 
-          if (
-            ticket.get("state") !== "running" ||
-            !Number.isSafeInteger(ticket.get("at")) ||
-            at - ticket.get("at") >= 180000
-          ) {
-            throw Error("Inactive request");
-          }
-
-          const pricing =
-            validate(ticket.get("pricing"));
-
-          if (
-            !pricing.enabled ||
-            value !== pricing.provider
-          ) {
-            throw Error(
-              "Invalid reservation"
-            );
-          }
-
-          markup = pricing.markup;
-
-          tx.create(task, {
-            uid,
-            mode,
-            ref: e.ref,
-            due: at + 180000
-          });
-        }
-
-        const limit =
-          amount(ceiling(value, markup));
-
-        if (available < limit) {
-          throw Error(
-            "Insufficient credits"
-          );
-        }
-
-        held = amount(held + limit);
-
-        delta = -limit;
-      } else {
-        const pending =
-          await tx.get(hold);
+        const start = ticket.get("at");
 
         if (
-          !pending.exists ||
-          pending.get("closed") ||
-          pending.get("ref") !== e.ref ||
-          value > amount(pending.get("value"))
+          ticket.get("state") !== "running" ||
+          !Number.isSafeInteger(start) ||
+          start > at ||
+          at - start >= 180000
         ) {
-          throw Error("Check reservation");
+          throw Error("Inactive request");
         }
 
-        const reserved =
-          amount(-pending.get("delta"));
+        const pricing = validate(
+          ticket.get("pricing")
+        );
 
-        const next =
-          amount(provider + value);
-
-        markup =
-          amount(pending.get("markup") ?? 10);
-
-        if (markup > 100) {
-          throw Error("Invalid markup");
+        if (
+          !pricing.enabled ||
+          value !== pricing.provider
+        ) {
+          throw Error("Invalid reservation");
         }
 
-        const extra =
-          amount(value * markup + carry);
+        markup = pricing.markup;
 
-        charge =
-          amount(value + Math.floor(extra / 100));
-
-        carry = extra % 100;
-
-        delta =
-          amount(reserved - charge);
-
-        held =
-          amount(held - reserved);
-
-        used =
-          amount(used + charge);
-
-        provider = next;
-
-        if (chat) {
-          const ticket =
-            root.collection("assistantRequests")
-              .doc(e.ref);
-
-          const [
-            request,
-            queue
-          ] = await tx.getAll(
-            ticket,
-            task
-          );
-
-          const state =
-            request.get("state");
-
-          if (recovery) {
-            if (
-              !queue.exists ||
-              amount(queue.get("due")) > at
-            ) {
-              return 0;
-            }
-
-            if (
-              value ||
-              ![
-                "running",
-                "failed",
-                "ready"
-              ].includes(state)
-            ) {
-              throw Error(
-                "Check interrupted request"
-              );
-            }
-
-            tx.update(ticket, {
-              state: "failed",
-              recoveredAt: at,
-              priorState: state
-            });
-          } else if (
-            state === "ready"
-              ? request.get("cost") !== value
-              : state !== "failed" || value !== 0
-          ) {
-            throw Error(
-              "Unverified settlement"
-            );
-          }
-
-          tx.delete(task);
-        }
-
-        tx.update(hold, {
-          closed: true,
-          closedAt: at
+        tx.create(task, {
+          uid,
+          mode,
+          ref: e.ref,
+          due: at + 180000
         });
       }
 
-      available =
-        amount(available + delta);
-
-      tx.create(entry, {
-        action: e.action,
-        ref: e.ref,
-        value,
-        delta,
-        charge,
-        available,
-        at,
-        recovery,
-        markup
-      });
-
-      tx.set(
-        root,
-
-        {
-          available,
-          held,
-          used,
-          provider,
-          markupCarry: carry,
-          at
-        },
-
-        { merge: true }
+      const limit = amount(
+        ceiling(value, markup)
       );
 
-      if (mode === "live") {
-        tx.update(profile, {
-          aiCreditBalance: available,
-          aiCreditsUsed: used
-        });
+      if (available < limit) {
+        throw Error("Insufficient credits");
       }
 
-      return delta;
+      held = amount(held + limit);
+      delta = -limit;
     }
-  );
+
+    /* ======================================
+       SETTLE CUSTOMER CREDIT USAGE
+       ====================================== */
+
+    else {
+      const pending = await tx.get(hold);
+
+      if (
+        !pending.exists ||
+        pending.get("closed") ||
+        pending.get("ref") !== e.ref ||
+        pending.get("action") !== "reserve" ||
+        value > amount(pending.get("value"))
+      ) {
+        throw Error("Check reservation");
+      }
+
+      const reserved = amount(
+        -pending.get("delta")
+      );
+
+      markup = amount(
+        pending.get("markup") ?? 10
+      );
+
+      if (markup > 100) {
+        throw Error("Invalid markup");
+      }
+
+      const extra = amount(
+        value * markup + carry
+      );
+
+      charge = amount(
+        value + Math.floor(extra / 100)
+      );
+
+      carry = extra % 100;
+
+      delta = amount(reserved - charge);
+      held = amount(held - reserved);
+      used = amount(used + charge);
+      provider = amount(provider + value);
+
+      if (chat) {
+        const ticket = root
+          .collection("assistantRequests")
+          .doc(e.ref);
+
+        const [
+          request,
+          queue
+        ] = await tx.getAll(
+          ticket,
+          task
+        );
+
+        const state = request.get("state");
+
+        if (recovery) {
+          if (
+            !queue.exists ||
+            amount(queue.get("due")) > at
+          ) {
+            return 0;
+          }
+
+          if (
+            value ||
+            !["running", "failed", "ready"].includes(state) ||
+            queue.get("uid") !== uid ||
+            queue.get("mode") !== mode ||
+            queue.get("ref") !== e.ref
+          ) {
+            throw Error("Check interrupted request");
+          }
+
+          tx.update(ticket, {
+            state: "failed",
+            recoveredAt: at,
+            priorState: state
+          });
+        } else if (
+          state === "ready"
+            ? request.get("cost") !== value
+            : state !== "failed" || value !== 0
+        ) {
+          throw Error("Unverified settlement");
+        }
+
+        tx.delete(task);
+      }
+
+      tx.update(hold, {
+        closed: true,
+        closedAt: at
+      });
+    }
+
+    /* ======================================
+       UPDATE CREDIT ACCOUNT AND AUDIT TRAIL
+       ====================================== */
+
+    available = amount(available + delta);
+
+    tx.create(entry, {
+      action: e.action,
+      ref: e.ref,
+      value,
+      delta,
+      charge,
+      available,
+      at,
+      recovery,
+      markup,
+      heldAfter: held,
+      usedAfter: used,
+      providerAfter: provider
+    });
+
+    tx.set(
+      root,
+      {
+        available,
+        held,
+        used,
+        provider,
+        markupCarry: carry,
+        at
+      },
+      {
+        merge: true
+      }
+    );
+
+    if (mode === "live") {
+      tx.update(profile, {
+        aiCreditBalance: available,
+        aiCreditsUsed: used
+      });
+    }
+
+    return delta;
+  });
 }
+
+/* ==========================================
+   AUTOMATIC CREDIT RECOVERY
+   ========================================== */
 
 export async function recoverCredits(
   db: Firestore
 ) {
-  const tasks =
-    await db.collection("coreCreditRecovery")
-      .where("due", "<=", Date.now())
-      .orderBy("due")
-      .limit(25)
-      .get();
+  const tasks = await db
+    .collection("coreCreditRecovery")
+    .where("due", "<=", Date.now())
+    .orderBy("due")
+    .limit(25)
+    .get();
 
   const result = {
     released: 0,
@@ -438,25 +468,22 @@ export async function recoverCredits(
 
       if (
         taskId(uid, mode, ref) !== doc.id ||
-        !/^chat-[a-f0-9]{64}$/.test(ref)
+        !chatId.test(ref)
       ) {
-        throw Error(
-          "Invalid recovery task"
-        );
+        throw Error("Invalid recovery task");
       }
 
-      const delta =
-        await apply(
-          db,
-          uid,
-          mode,
-          {
-            action: "settle",
-            ref,
-            cost: 0
-          },
-          true
-        );
+      const delta = await apply(
+        db,
+        uid,
+        mode,
+        {
+          action: "settle",
+          ref,
+          cost: 0
+        },
+        true
+      );
 
       if (delta > 0) {
         result.released++;
@@ -471,7 +498,6 @@ export async function recoverCredits(
           due: Date.now() + 900000,
           review: true
         },
-
         {
           lastUpdateTime: doc.updateTime
         }
