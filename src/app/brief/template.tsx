@@ -29,6 +29,8 @@ type Line = {
 };
 
 type Estimate = {
+  suffixes?: string[];
+  registrationRequested?: boolean;
   id: string;
   version: number;
   status: string;
@@ -76,6 +78,9 @@ type Review = Partial<Amounts> & {
   mode?: string;
   pages?: number;
   domain?: string;
+  registration?: {
+    host: string;
+  };
   websiteTerms?: string;
   lines?: Line[];
   adjustment?: number;
@@ -115,8 +120,7 @@ async function call(
 
       headers: {
         Authorization:
-          "Bearer " +
-          (await user.getIdToken()),
+          "Bearer " + (await user.getIdToken()),
 
         "Content-Type":
           "application/json"
@@ -131,8 +135,7 @@ async function call(
   const data = await res.json();
 
   if (
-    clientAuth()?.currentUser?.uid !==
-    user.uid
+    clientAuth()?.currentUser?.uid !== user.uid
   ) {
     throw Error("Sign in again.");
   }
@@ -167,9 +170,7 @@ function Terms({
 
       <p>
         Shared technical statistics ·{" "}
-        {rights.share
-          ? "Allowed"
-          : "Excluded"}
+        {rights.share ? "Allowed" : "Excluded"}
       </p>
 
       {rights.detail && (
@@ -185,8 +186,7 @@ function Terms({
       )}
 
       <p>
-        Once-off rights fee ·{" "}
-        {zar(rights.fee)}
+        Once-off rights fee · {zar(rights.fee)}
       </p>
     </div>
   );
@@ -285,19 +285,17 @@ function WebsiteOffer({
           </p>
 
           <p>
-            Once-off website build ·{" "}
-            {zar(price)}
+            Once-off website build · {zar(price)}
           </p>
 
           <p>
-            Monthly service ·{" "}
-            {zar(monthly)}
+            Monthly service · {zar(monthly)}
           </p>
 
           <p>
-            Acceptance records your agreement
-            and closes preview access.
-            Payment follows separately.
+            Acceptance records your agreement and
+            closes preview access. Payment follows
+            separately.
           </p>
 
           <label className="block">
@@ -308,10 +306,9 @@ function WebsiteOffer({
                 agree(e.target.checked)
               }
             />{" "}
-
-            I accept the approved website,
-            scope, ownership declaration and
-            both charges above.
+            I accept the approved website, scope,
+            ownership declaration and both charges
+            above.
           </label>
 
           <button
@@ -372,8 +369,7 @@ function Checkout({
     if (
       active.current ||
       verified ||
-      clientAuth()?.currentUser?.uid !==
-        user.uid
+      clientAuth()?.currentUser?.uid !== user.uid
     ) {
       return;
     }
@@ -393,8 +389,7 @@ function Checkout({
 
           action,
 
-          confirm:
-            action === "start"
+          confirm: action === "start"
         }
       );
 
@@ -410,6 +405,7 @@ function Checkout({
 
       if (result.verified === true) {
         paid(true);
+
         return;
       }
 
@@ -429,8 +425,7 @@ function Checkout({
       /* ONLY ALLOW THE EXPECTED PAYSTACK HOST */
 
       if (
-        url.origin !==
-          "https://checkout.paystack.com" ||
+        url.origin !== "https://checkout.paystack.com" ||
         url.username ||
         url.password ||
         url.pathname === "/"
@@ -473,13 +468,13 @@ function Checkout({
       </h3>
 
       <p>
-        Paystack collects the once-off build
-        fee only. Monthly billing is separate.
+        Paystack collects the once-off build fee
+        only. Monthly billing is separate.
       </p>
 
       <p>
-        Already paid? Check payment status
-        before opening checkout again.
+        Already paid? Check payment status before
+        opening checkout again.
       </p>
 
       <button
@@ -550,8 +545,11 @@ function Acceptance({
       const result = await call(
         user,
 
-        "accept" +
-          (body ? "" : "?id=" + id),
+        "accept" + (
+          body
+            ? ""
+            : "?id=" + id
+        ),
 
         body
           ? {
@@ -600,27 +598,20 @@ function Acceptance({
           receipt.status ===
             "Awaiting verified payment"
         ) && (
-          <h3>
-            {receipt.status}
-          </h3>
+          <h3>{receipt.status}</h3>
         )}
 
         <p>
-          Project reference ·{" "}
-          {receipt.project}
+          Project reference · {receipt.project}
         </p>
 
         <p>
           {new Date(
             receipt.acceptedAt
           ).toLocaleString()}
-
           {" · "}
-
           {zar(receipt.price)} once
-
           {" · "}
-
           {zar(receipt.monthly)} monthly
         </p>
 
@@ -654,8 +645,7 @@ function Acceptance({
         className="text-cyan-200 underline"
         onClick={() => review()}
       >
-        Review IP requirements, final quote
-        or receipt
+        Review IP requirements, final quote or receipt
       </button>
 
       {/* CUSTOMER OWNERSHIP DECLARATION */}
@@ -666,9 +656,8 @@ function Acceptance({
           onSubmit={(e) => {
             e.preventDefault();
 
-            const form = new FormData(
-              e.currentTarget
-            );
+            const form =
+              new FormData(e.currentTarget);
 
             void review({
               action: "declare",
@@ -686,17 +675,15 @@ function Acceptance({
         >
           <h3>
             Confidentiality and ownership
-
             {" · "}
-
             Brief v{data.version}
           </h3>
 
           <p>
-            Choose carefully. This declaration
-            is fixed for this brief version.
-            A change requires a new version.
-            Do not include secrets or source code.
+            Choose carefully. This declaration is
+            fixed for this brief version. A change
+            requires a new version. Do not include
+            secrets or source code.
           </p>
 
           <select
@@ -731,22 +718,20 @@ function Acceptance({
                 type="checkbox"
                 name="share"
               />{" "}
-
-              Allow aggregate technical check
-              and repair statistics to improve
-              similar builds. Optional. This does
-              not share my code or notes.
+              Allow aggregate technical check and
+              repair statistics to improve similar
+              builds. Optional. This does not share
+              my code or notes.
             </label>
           ) : (
             kind && (
               <>
                 <p>
-                  Owner review is required.
-                  Shared learning is excluded.
-                  Approval covers pricing and
-                  scope only. Confirm any
-                  separate ownership terms
-                  before accepting.
+                  Owner review is required. Shared
+                  learning is excluded. Approval
+                  covers pricing and scope only.
+                  Confirm any separate ownership
+                  terms before accepting.
                 </p>
 
                 <textarea
@@ -773,7 +758,6 @@ function Acceptance({
               required
               key={kind}
             />{" "}
-
             I confirm this declaration.
           </label>
 
@@ -787,15 +771,15 @@ function Acceptance({
 
       {data?.state === "pending" && (
         <p>
-          Waiting for owner review.
-          Check again using the review button.
+          Waiting for owner review. Check again
+          using the review button.
         </p>
       )}
 
       {data?.state === "rejected" && (
         <p className="break-words">
-          Declined · {data.reason} Submit a
-          revised brief to change the request.
+          Declined · {data.reason} Submit a revised
+          brief to change the request.
         </p>
       )}
 
@@ -822,13 +806,12 @@ function Acceptance({
             {!!data.pages && (
               <p>
                 {data.pages} pages
-
                 {" · "}
-
-                {data.domain}
-
+                {data.registration
+                  ? "New registration · " +
+                    data.registration.host
+                  : data.domain}
                 {" · "}
-
                 {data.websiteTerms}
               </p>
             )}
@@ -854,9 +837,7 @@ function Acceptance({
 
             <strong>
               {zar(data.price)} once
-
               {" · "}
-
               {zar(data.monthly)} monthly
             </strong>
 
@@ -874,7 +855,9 @@ function Acceptance({
                   accept={(round) =>
                     void review({
                       action: "accept",
+
                       digest: data.digest,
+
                       round
                     })
                   }
@@ -887,9 +870,9 @@ function Acceptance({
                 />
               ) : (
                 <p>
-                  This quote needs review.
-                  Finance modules are unavailable
-                  in unpaid previews.
+                  This quote needs review. Finance
+                  modules are unavailable in unpaid
+                  previews.
                 </p>
               )
             ) : (
@@ -910,7 +893,6 @@ function Acceptance({
                       check(e.target.checked)
                     }
                   />{" "}
-
                   I accept the scope, declaration
                   and displayed charges.
                 </label>
@@ -921,6 +903,7 @@ function Acceptance({
                   onClick={() =>
                     review({
                       action: "accept",
+
                       digest: data.digest
                     })
                   }
@@ -964,6 +947,16 @@ function Pricing({
   const [pages, count] =
     useState("");
 
+  const [name, setName] =
+    useState("");
+
+  const [checked, check] = useState<{
+    token: string;
+    host: string;
+    price: number;
+    renewal: number;
+  }>();
+
   const [domain, select] =
     useState("");
 
@@ -978,11 +971,21 @@ function Pricing({
   ) {
     if (busy) return;
 
+    if (
+      standard &&
+      domain === "new" &&
+      !checked
+    ) {
+      say(
+        "Check availability before requesting a quote."
+      );
+
+      return;
+    }
+
     lock(true);
 
     say("");
-
-    set(undefined);
 
     try {
       set(
@@ -1004,7 +1007,9 @@ function Pricing({
 
                 pages: Number(pages),
 
-                domain
+                domain,
+
+                token: checked?.token
               }
         )
       );
@@ -1012,6 +1017,8 @@ function Pricing({
       count("");
 
       select("");
+
+      check(undefined);
 
       agree(false);
     } catch (e) {
@@ -1040,10 +1047,9 @@ function Pricing({
 
       <p>
         Refresh after saving your brief.
-        Requesting a quote starts no build
-        or payment. Declare any confidential
-        or exclusive requirements before
-        accepting.
+        Requesting a quote starts no build or
+        payment. Declare any confidential or
+        exclusive requirements before accepting.
       </p>
 
       <button
@@ -1084,17 +1090,15 @@ function Pricing({
                 >
                   <p className="text-cyan-200">
                     Standard package
-
                     {" · "}
-
                     {data.summary}
                   </p>
 
                   {website && (
                     <>
                       <label className="block">
-                        Total pages, including
-                        the homepage
+                        Total pages, including the
+                        homepage
 
                         <input
                           type="number"
@@ -1105,10 +1109,22 @@ function Pricing({
                           className={field}
                           onChange={(e) => {
                             count(e.target.value);
+
                             agree(false);
                           }}
                         />
                       </label>
+
+                      {data.registrationRequested &&
+                        !data.suffixes?.length && (
+                          <p>
+                            Your brief requests
+                            registration. Registration
+                            is paused. Revise the
+                            brief to use another
+                            domain option.
+                          </p>
+                        )}
 
                       <select
                         required
@@ -1117,6 +1133,7 @@ function Pricing({
                         className={field}
                         onChange={(e) => {
                           select(e.target.value);
+
                           agree(false);
                         }}
                       >
@@ -1124,14 +1141,108 @@ function Pricing({
                           Choose a domain option
                         </option>
 
-                        <option value="existing">
+                        <option
+                          disabled={
+                            data.registrationRequested
+                          }
+                          value="existing"
+                        >
                           Use my existing domain
                         </option>
 
-                        <option value="subdomain">
+                        <option
+                          disabled={
+                            data.registrationRequested
+                          }
+                          value="subdomain"
+                        >
                           StockAI-Pro subdomain
                         </option>
+
+                        {!!data.suffixes?.length && (
+                          <option value="new">
+                            Register a new domain
+                          </option>
+                        )}
                       </select>
+
+                      {domain === "new" && (
+                        <div>
+                          <label>
+                            Domain name (
+                            {data.suffixes?.join(", ")}
+                            ){" "}
+
+                            <input
+                              required
+                              className={field}
+                              placeholder="business.co.za"
+                              value={name}
+                              onChange={(e) => {
+                                setName(e.target.value);
+
+                                check(undefined);
+
+                                agree(false);
+                              }}
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            className="py-2 text-cyan-200"
+                            onClick={async () => {
+                              lock(true);
+
+                              check(undefined);
+
+                              agree(false);
+
+                              say("");
+
+                              try {
+                                check(
+                                  await call(
+                                    user,
+                                    "domain-quote",
+                                    {
+                                      id: data.id,
+
+                                      host: name
+                                    }
+                                  )
+                                );
+                              } catch (e) {
+                                say(String(e));
+                              } finally {
+                                lock(false);
+                              }
+                            }}
+                          >
+                            Check availability
+                          </button>
+
+                          {checked && (
+                            <p>
+                              {checked.host} · R
+                              {(checked.price / 100)
+                                .toFixed(2)}{" "}
+                              for year one. Renewal
+                              currently R
+                              {(checked.renewal / 100)
+                                .toFixed(2)}{" "}
+                              per year. Request your
+                              quote within 15 minutes.
+                              Availability is checked
+                              again at payment.
+                              Registration follows
+                              payment and completion
+                              of the registrant form.
+                              The name is not reserved.
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
 
@@ -1144,11 +1255,9 @@ function Pricing({
                         agree(e.target.checked)
                       }
                     />{" "}
-
-                    This package covers my
-                    feature requirements.
-                    I need no additional features
-                    or integrations.
+                    This package covers my feature
+                    requirements. I need no additional
+                    features or integrations.
                   </label>
 
                   <button
@@ -1161,9 +1270,9 @@ function Pricing({
               )}
 
               <p>
-                For additional requirements
-                or uncertain costs, request
-                an individual assessment.
+                For additional requirements or
+                uncertain costs, request an
+                individual assessment.
               </p>
 
               <button
@@ -1203,13 +1312,9 @@ function Pricing({
             data.price !== undefined &&
             data.monthly !== undefined && (
               <>
-                <p>
-                  {data.packageText}
-                </p>
+                <p>{data.packageText}</p>
 
-                <p>
-                  Once-off items
-                </p>
+                <p>Once-off items</p>
 
                 {data.lines.map((l, i) => (
                   <p key={i}>
@@ -1223,33 +1328,26 @@ function Pricing({
 
                 {!!adjustment && (
                   <p>
-                    Adjustments including
-                    approved rights fees
-
+                    Adjustments including approved
+                    rights fees
                     {" · "}
-
                     {zar(adjustment)}
                   </p>
                 )}
 
                 <p>
                   Quote at last refresh
-
                   {" · "}
-
                   {zar(data.price)} once
-
                   {" · "}
-
                   {zar(data.monthly)} monthly
                 </p>
 
                 {website && (
                   <p>
-                    Four initial revisions
-                    included. Post-launch
-                    changes cost {zar(2500)}
-                    {" "}per page.
+                    Four initial revisions included.
+                    Post-launch changes cost{" "}
+                    {zar(2500)} per page.
                   </p>
                 )}
 
@@ -1263,7 +1361,8 @@ function Pricing({
             )}
 
           <p>
-            New domain registration is unavailable.
+            New domains are offered when reseller
+            registration is enabled.
           </p>
         </fieldset>
       )}
