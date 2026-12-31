@@ -1,17 +1,22 @@
+/* ==========================================
+   STOCKAI-CORE INTELLIGENT MEMORY SEARCH
+   ========================================== */
+
 export type Note = {
   seq: number;
-
   at: number;
-
   kind: string;
-
   text: string;
 };
+
+/* COMMON LOW-VALUE SEARCH WORDS */
 
 const ignore = new Set(
   "a an the and or is are was were do does did what when how where who my our we i me you can could please tell about of to in on for with"
     .split(" ")
 );
+
+/* NORMALISE SEARCH CONTENT */
 
 function words(
   s: string
@@ -20,11 +25,13 @@ function words(
     s
       .normalize("NFKC")
       .toLowerCase()
-      .match(
-        /[\p{L}\p{N}]+/gu
-      ) ?? []
+      .match(/[\p{L}\p{N}]+/gu) ?? []
   );
 }
+
+/* ==========================================
+   RANK MEMORY RESULTS
+   ========================================== */
 
 export function rankNotes(
   notes: Note[],
@@ -33,19 +40,21 @@ export function rankNotes(
   const all =
     words(question);
 
-  const keys =
-    new Set(
-      all.filter(
-        w => !ignore.has(w)
-      )
-    );
+  const keys = new Set(
+    all.filter(
+      w => !ignore.has(w)
+    )
+  );
 
   if (!keys.size) {
     return [];
   }
 
   const phrase =
-    [...keys].join(" ");
+    " " + all.join(" ") + " ";
+
+  const short =
+    " " + [...keys].join(" ") + " ";
 
   const matches = [];
 
@@ -53,55 +62,63 @@ export function rankNotes(
     const tokens =
       words(note.text);
 
-    const hits =
-      new Set(
-        tokens.filter(
-          t => keys.has(t)
-        )
-      );
+    const hits = new Set(
+      tokens.filter(
+        t => keys.has(t)
+      )
+    );
 
     if (!hits.size) {
       continue;
     }
 
-    const exact = (
-      " " +
-      tokens.join(" ") +
-      " "
-    ).includes(
-      " " +
-      phrase +
-      " "
-    );
+    /* SCORE EXACT AND PARTIAL PHRASES */
+
+    const line =
+      " " + tokens.join(" ") + " ";
 
     const score =
       hits.size * 10 +
-      (exact ? 5 : 0);
 
-    const first =
-      [
-        ...note.text.matchAll(
-          /[\p{L}\p{N}]+/gu
-        )
-      ].find(
-        m =>
-          keys.has(
-            m[0]
-              .normalize("NFKC")
-              .toLowerCase()
-          )
-      )?.index ?? 0;
-
-    const start =
-      Math.max(
-        0,
-
-        Math.min(
-          first - 80,
-
-          note.text.length - 360
-        )
+      (
+        line.includes(phrase)
+          ? 6
+          : line.includes(short)
+            ? 5
+            : 0
       );
+
+    /* LOCATE FIRST RELEVANT MATCH */
+
+    let first = 0;
+
+    for (
+      const m of note.text.matchAll(
+        /[\p{L}\p{N}]+/gu
+      )
+    ) {
+      if (
+        keys.has(
+          m[0]
+            .normalize("NFKC")
+            .toLowerCase()
+        )
+      ) {
+        first = m.index ?? 0;
+        break;
+      }
+    }
+
+    /* EXTRACT RELEVANT MEMORY EXCERPT */
+
+    const start = Math.max(
+      0,
+
+      Math.min(
+        first - 80,
+        note.text.length - 360
+      )
+    );
 
     const excerpt =
       (start ? "…" : "") +
@@ -124,15 +141,20 @@ export function rankNotes(
     });
   }
 
+  /* RETURN FIVE HIGHEST RANKED RESULTS */
+
   return matches
     .sort(
       (a, b) =>
         b.score - a.score ||
-
         b.note.seq - a.note.seq
     )
     .slice(0, 5);
 }
+
+/* ==========================================
+   CONTROLLED HISTORICAL MEMORY SEARCH
+   ========================================== */
 
 export async function scanNotes(
   query: string,
@@ -143,31 +165,33 @@ export async function scanNotes(
     cursor: number
   ) => Promise<{
     rows: Note[];
-
     next: number;
   }>,
 
   previous:
     ReturnType<typeof rankNotes> = []
 ) {
+  if (
+    !Number.isSafeInteger(before) ||
+    before < 0
+  ) {
+    throw Error(
+      "Invalid history cursor."
+    );
+  }
+
   let cursor = before;
-
   let count = 0;
-
   let best = previous;
 
-  for (
-    let i = 0;
-    i < 5;
-    i++
-  ) {
+  /* LIMIT DATABASE READS PER SEARCH */
+
+  for (let i = 0; i < 5; i++) {
     const page =
       await read(cursor);
 
     if (
-      !Number.isSafeInteger(
-        page.next
-      ) ||
+      !Number.isSafeInteger(page.next) ||
 
       page.next < 0 ||
 
@@ -181,33 +205,28 @@ export async function scanNotes(
       );
     }
 
-    const unique =
-      new Map(
-        [
-          ...best.map(
-            h => h.note
-          ),
+    /* PREVENT DUPLICATE MEMORY RESULTS */
 
-          ...page.rows
-        ].map(
-          n => [
-            n.seq,
-            n
-          ]
-        )
-      );
+    const unique = new Map(
+      [
+        ...best.map(h => h.note),
+        ...page.rows
+      ].map(
+        n => [
+          n.seq,
+          n
+        ]
+      )
+    );
 
-    best =
-      rankNotes(
-        [...unique.values()],
-        query
-      );
+    best = rankNotes(
+      [...unique.values()],
+      query
+    );
 
-    count +=
-      page.rows.length;
+    count += page.rows.length;
 
-    cursor =
-      page.next;
+    cursor = page.next;
 
     if (!cursor) {
       break;
