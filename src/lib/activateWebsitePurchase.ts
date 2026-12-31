@@ -45,9 +45,7 @@ export async function activateWebsitePurchase(
 ) {
   /* VERIFY CUSTOMER REVIEW IDENTIFIER */
 
-  if (
-    !/^[a-f0-9]{64}$/.test(reviewId)
-  ) {
+  if (!/^[a-f0-9]{64}$/.test(reviewId)) {
     return "blocked";
   }
 
@@ -61,15 +59,16 @@ export async function activateWebsitePurchase(
         const review = (
           await tx.get(
             db.doc(
-              "coreWebsiteReviews/" +
-              reviewId
+              "coreWebsiteReviews/" + reviewId
             )
           )
         ).data();
 
         if (
           !review ||
+
           review.state !== "approved" ||
+
           review.mode !== "live"
         ) {
           return "blocked";
@@ -88,12 +87,15 @@ export async function activateWebsitePurchase(
 
         if (
           typeof job !== "string" ||
+
           !/^[\w-]{1,100}$/.test(job) ||
 
           typeof owner !== "string" ||
+
           !/^[\w-]{1,128}$/.test(owner) ||
 
           typeof project !== "string" ||
+
           !/^[\w-]{1,128}$/.test(project) ||
 
           !packageId(receipt) ||
@@ -118,8 +120,7 @@ export async function activateWebsitePurchase(
         );
 
         const purchase = db.doc(
-          "appBuilderPurchases/" +
-          project
+          "appBuilderPurchases/" + project
         );
 
         const [
@@ -146,6 +147,7 @@ export async function activateWebsitePurchase(
 
         if (
           b.get("previewDigest") === undefined &&
+
           b.get("previewExpires") === undefined
         ) {
           return prior.exists
@@ -205,13 +207,11 @@ export async function activateWebsitePurchase(
            ==================================== */
 
         const permit = db.doc(
-          "coreWebsitePreviewPermits/" +
-          job
+          "coreWebsitePreviewPermits/" + job
         );
 
         const slot = db.doc(
-          "coreWebsitePreviewSlots/" +
-          owner
+          "coreWebsitePreviewSlots/" + owner
         );
 
         /* ====================================
@@ -250,15 +250,12 @@ export async function activateWebsitePurchase(
           ),
 
           db.doc(
-            "coreDemoDeployments/" +
-            receipt
+            "coreDemoDeployments/" + receipt
           ),
 
           db.doc(
             "coreProductLinks/" +
-            hash(
-              "website-demo-v1:" + job
-            )
+            hash("website-demo-v1:" + job)
           )
         );
 
@@ -266,9 +263,8 @@ export async function activateWebsitePurchase(
 
         const v = permission.data();
 
-        const q = quote.data() as
-          | Quote
-          | undefined;
+        const q =
+          quote.data() as Quote | undefined;
 
         const t = a.terms;
 
@@ -278,9 +274,8 @@ export async function activateWebsitePurchase(
 
         const digest = a.digest;
 
-        const original = b.get(
-          "workflow.receipts.packageDemo"
-        );
+        const original =
+          b.get("workflow.receipts.packageDemo");
 
         const scope = b.get("scope");
 
@@ -309,7 +304,10 @@ export async function activateWebsitePurchase(
 
           deployment.get("receipt") !== receipt ||
 
-          [deployment, link].some(
+          [
+            deployment,
+            link
+          ].some(
             (row) =>
               row.get("job") !== job ||
 
@@ -421,8 +419,7 @@ export async function activateWebsitePurchase(
 
           q.engine !== "website" ||
 
-          quote.get("briefVersion") !==
-            t.version ||
+          quote.get("briefVersion") !== t.version ||
 
           quote.get("briefFingerprint") !==
             a.fingerprint ||
@@ -477,6 +474,7 @@ export async function activateWebsitePurchase(
             q.lines.map(
               (line, i) => ({
                 label: line.label,
+
                 price: prices[i]
               })
             )
@@ -540,6 +538,7 @@ export async function activateWebsitePurchase(
             v.terms,
             {
               ...t,
+
               digest
             }
           ) ||
@@ -549,21 +548,15 @@ export async function activateWebsitePurchase(
           v.expires !==
             b.get("previewExpires") ||
 
-          !Number.isSafeInteger(
-            r.acceptedAt
-          ) ||
+          !Number.isSafeInteger(r.acceptedAt) ||
 
           r.acceptedAt >= v.expires ||
 
-          !Number.isSafeInteger(
-            review.createdAt
-          ) ||
+          !Number.isSafeInteger(review.createdAt) ||
 
-          review.createdAt >
-            r.acceptedAt ||
+          review.createdAt > r.acceptedAt ||
 
-          review.createdAt <
-            v.createdAt ||
+          review.createdAt < v.createdAt ||
 
           !/^[a-f0-9]{40}$/.test(
             review.session
@@ -583,13 +576,11 @@ export async function activateWebsitePurchase(
 
           review.previewDigest !== digest ||
 
-          review.previewVersion !==
-            t.version ||
+          review.previewVersion !== t.version ||
 
           review.approvedRound !== round ||
 
-          approval?.reviewId !==
-            reviewId ||
+          approval?.reviewId !== reviewId ||
 
           approval.receipt !== receipt ||
 
@@ -650,7 +641,6 @@ export async function activateWebsitePurchase(
 
           if (
             receipt !== original ||
-
             revision !== undefined
           ) {
             return "blocked";
@@ -663,9 +653,7 @@ export async function activateWebsitePurchase(
 
             typeof revision !== "string" ||
 
-            !/^[a-f0-9]{64}$/.test(
-              revision
-            )
+            !/^[a-f0-9]{64}$/.test(revision)
           ) {
             return "blocked";
           }
@@ -709,30 +697,68 @@ export async function activateWebsitePurchase(
 
         const now = Date.now();
 
+        if (
+          quote.get("breakdown")?.some(
+            (item: {
+              id: string;
+            }) => item.id === "shop"
+          )
+        ) {
+          tx.create(
+            db.collection(
+              "shopInvitations"
+            ).doc(job),
+
+            {
+              job,
+
+              owner,
+
+              project,
+
+              reference:
+                p.reference,
+
+              due:
+                now
+            }
+          );
+        }
+
         tx.create(
           purchase,
           {
-            ownerUid: owner,
+            ownerUid:
+              owner,
 
-            quoteId: job,
+            quoteId:
+              job,
 
-            mode: "live",
+            mode:
+              "live",
 
-            status: "paid",
+            status:
+              "paid",
 
-            title: q.title,
+            title:
+              q.title,
 
-            productType: "website",
+            productType:
+              "website",
 
-            revisionsUsed: round,
+            revisionsUsed:
+              round,
 
-            revisionLimit: limit,
+            revisionLimit:
+              limit,
 
-            createdAt: new Date(now),
+            createdAt:
+              new Date(now),
 
             reviewId,
 
-            approvedReceipt: receipt,
+            approvedReceipt:
+              receipt,
 
             digest,
 
@@ -803,8 +829,7 @@ export async function activateWebsitePurchase(
 
           reservation.get("id") === job &&
 
-          reservation.get("expires") ===
-            v.expires
+          reservation.get("expires") === v.expires
         ) {
           tx.delete(slot);
         }
