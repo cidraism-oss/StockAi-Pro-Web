@@ -22,13 +22,30 @@ import {
    SCHEDULED WEBSITE PROCESSING JOBS
 
    Each entry contains:
-
    API route name
    Processing interval in seconds
    Whether the route requires live mode
    ========================================== */
 
 export const jobs = [
+  [
+    "shop-mail",
+    60,
+    true
+  ],
+
+  [
+    "merchant-reconciliation",
+    120,
+    true
+  ],
+
+  [
+    "website-onboarding",
+    60,
+    true
+  ],
+
   [
     "website-demos",
     120
@@ -117,11 +134,7 @@ export function route([
   return (
     "/api/cron/" +
     name +
-    (
-      mode
-        ? "?mode=live"
-        : ""
-    )
+    (mode ? "?mode=live" : "")
   );
 }
 
@@ -137,7 +150,6 @@ export async function invoke(
 ) {
   const response = await send(
     origin + route(job),
-
     {
       method: "GET",
 
@@ -149,9 +161,11 @@ export async function invoke(
           "application/json"
       },
 
-      redirect: "error",
+      redirect:
+        "error",
 
-      cache: "no-store",
+      cache:
+        "no-store",
 
       signal:
         AbortSignal.timeout(110000)
@@ -181,8 +195,7 @@ export async function invoke(
      VALIDATE PROCESSING RESULT
      ======================================== */
 
-  const data =
-    await response.json();
+  const data = await response.json();
 
   if (
     !data ||
@@ -225,7 +238,6 @@ async function main() {
     for (const job of jobs) {
       console.log(
         job[1] + "s",
-
         route(job)
       );
     }
@@ -239,7 +251,6 @@ async function main() {
 
   if (
     args.length !== 1 ||
-
     args[0] !== "--live"
   ) {
     throw Error(
@@ -255,8 +266,7 @@ async function main() {
     process.env.CRON_SECRET;
 
   const url = new URL(
-    process.env.STOCKAI_PAYMENT_ORIGIN ||
-    ""
+    process.env.STOCKAI_PAYMENT_ORIGIN || ""
   );
 
   /* ========================================
@@ -285,24 +295,20 @@ async function main() {
      CONTROLLED SCHEDULER SHUTDOWN
      ======================================== */
 
-  const stop =
-    new AbortController();
+  const stop = new AbortController();
 
   setMaxListeners(
     jobs.length + 2,
-
     stop.signal
   );
 
   process.once(
     "SIGTERM",
-
     () => stop.abort()
   );
 
   process.once(
     "SIGINT",
-
     () => stop.abort()
   );
 
@@ -314,14 +320,12 @@ async function main() {
     try {
       await wait(
         ms,
-
         undefined,
-
         {
-          signal: stop.signal
+          signal:
+            stop.signal
         }
       );
-
     } catch (error) {
       if (!stop.signal.aborted) {
         throw error;
@@ -353,9 +357,7 @@ async function main() {
 
         await invoke(
           job,
-
           url.origin,
-
           secret
         );
 
@@ -365,12 +367,9 @@ async function main() {
 
         console.log(
           new Date().toISOString(),
-
           job[0],
-
           "responded"
         );
-
       } catch (error) {
         /* ==================================
            CONTROL REPEATED PROCESSING ERRORS
@@ -378,17 +377,13 @@ async function main() {
 
         failures = Math.min(
           5,
-
           failures + 1
         );
 
         console.error(
           new Date().toISOString(),
-
           job[0],
-
           "failed",
-
           error.name
         );
       }
@@ -404,8 +399,7 @@ async function main() {
         Math.min(
           900,
 
-          job[1] *
-          2 ** failures
+          job[1] * 2 ** failures
         ) * 1000
       );
     }
@@ -423,7 +417,6 @@ async function main() {
       (job, i) =>
         loop(
           job,
-
           i * 3000
         )
     )
