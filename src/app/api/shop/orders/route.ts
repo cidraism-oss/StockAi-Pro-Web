@@ -1,4 +1,9 @@
 import {
+  quote,
+  empty
+} from "@/lib/fulfilment";
+
+import {
   isIP
 } from "node:net";
 
@@ -34,22 +39,24 @@ function reply(
   data: object,
   status = 200
 ) {
-  return Response.json(data, {
-    status,
+  return Response.json(
+    data,
+    {
+      status,
 
-    headers: {
-      "Cache-Control": "private, no-store"
+      headers: {
+        "Cache-Control":
+          "private, no-store"
+      }
     }
-  });
+  );
 }
 
 /* ==========================================
    PUBLIC ORDER PROCESSING
    ========================================== */
 
-export async function POST(
-  req: Request
-) {
+export async function POST(req: Request) {
   try {
     const {
       release,
@@ -57,8 +64,12 @@ export async function POST(
       name,
       email,
       items,
+      choice,
       confirm
-    } = await readJson(req, 32768);
+    } = await readJson(
+      req,
+      32768
+    );
 
     /* ======================================
        VALIDATE ORDER REQUEST
@@ -120,70 +131,61 @@ export async function POST(
        VALIDATE SHOPPING CART CONTENTS
        ====================================== */
 
-    const lines = items.map(item => {
-      if (
-        !safeId(item?.id) ||
+    const lines = items.map(
+      (item) => {
+        if (
+          !safeId(item?.id) ||
 
-        !Number.isSafeInteger(
-          item.quantity
-        ) ||
+          !Number.isSafeInteger(item.quantity) ||
 
-        item.quantity < 1 ||
+          item.quantity < 1 ||
 
-        item.quantity > 9999 ||
+          item.quantity > 9999 ||
 
-        !Number.isSafeInteger(
-          item.priceMinor
-        ) ||
+          !Number.isSafeInteger(item.priceMinor) ||
 
-        item.priceMinor < 0 ||
+          item.priceMinor < 0 ||
 
-        typeof item.currency !== "string" ||
+          typeof item.currency !== "string" ||
 
-        !/^[A-Z]{3}$/.test(
-          item.currency
-        ) ||
+          !/^[A-Z]{3}$/.test(item.currency) ||
 
-        typeof item.name !== "string" ||
+          typeof item.name !== "string" ||
 
-        !item.name.trim() ||
+          !item.name.trim() ||
 
-        item.name.length > 160 ||
+          item.name.length > 160 ||
 
-        typeof item.sku !== "string" ||
+          typeof item.sku !== "string" ||
 
-        !/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(
-          item.sku
-        )
-      ) {
-        throw new Blocked(
-          "Invalid product or quantity."
-        );
+          !/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(
+            item.sku
+          )
+        ) {
+          throw new Blocked(
+            "Invalid product or quantity."
+          );
+        }
+
+        const {
+          id,
+          quantity,
+          priceMinor,
+          currency,
+          name,
+          sku
+        } = item;
+
+        return {
+          id,
+          quantity,
+          priceMinor,
+          currency,
+          name,
+          sku
+        };
       }
-
-      const {
-        id,
-        quantity,
-        priceMinor,
-        currency,
-        name,
-        sku
-      } = item;
-
-      return {
-        id,
-
-        quantity,
-
-        priceMinor,
-
-        currency,
-
-        name,
-
-        sku
-      };
-    });
+    );
 
     const currency =
       lines[0].currency;
@@ -192,11 +194,11 @@ export async function POST(
 
     if (
       new Set(
-        lines.map(l => l.id)
+        lines.map((l) => l.id)
       ).size !== lines.length ||
 
       lines.some(
-        l => l.currency !== currency
+        (l) => l.currency !== currency
       )
     ) {
       throw new Blocked(
@@ -215,7 +217,6 @@ export async function POST(
 
     if (
       process.env.NODE_ENV === "production" &&
-
       (
         !ip ||
         !isIP(ip)
@@ -244,8 +245,16 @@ export async function POST(
     const digest = fingerprint(
       JSON.stringify([
         name.trim(),
+
         email,
-        lines
+
+        lines,
+
+        ...(
+          choice === undefined
+            ? []
+            : [choice]
+        )
       ])
     );
 
@@ -254,7 +263,7 @@ export async function POST(
        ====================================== */
 
     const result = await db.runTransaction(
-      async tx => {
+      async (tx) => {
         const plan = await tx.get(
           db.doc(
             "coreWebsiteConversionPlans/" +
@@ -338,8 +347,7 @@ export async function POST(
 
         if (previous.exists) {
           if (
-            previous.get("digest") !==
-            digest
+            previous.get("digest") !== digest
           ) {
             throw new Blocked(
               "This order reference has already been used.",
@@ -356,7 +364,7 @@ export async function POST(
 
         if (
           lines.some(
-            l => !ids.includes(l.id)
+            (l) => !ids.includes(l.id)
           )
         ) {
           throw new AccessDenied();
@@ -375,9 +383,8 @@ export async function POST(
         const counter =
           await tx.get(limit);
 
-        const minute = Math.floor(
-          Date.now() / 60000
-        );
+        const minute =
+          Math.floor(Date.now() / 60000);
 
         const count =
           counter.get("minute") === minute
@@ -395,14 +402,14 @@ export async function POST(
            VERIFY AUTHORITATIVE PRODUCT DATA
            ================================== */
 
-        const products =
-          await tx.getAll(
-            ...lines.map(l =>
+        const products = await tx.getAll(
+          ...lines.map(
+            (l) =>
               root
                 .collection("catalogue")
                 .doc(l.id)
-            )
-          );
+          )
+        );
 
         const now =
           FieldValue.serverTimestamp();
@@ -436,9 +443,7 @@ export async function POST(
               p.priceMinor * l.quantity;
 
             if (
-              !Number.isSafeInteger(
-                totalMinor
-              )
+              !Number.isSafeInteger(totalMinor)
             ) {
               throw new Blocked(
                 "Order total too large."
@@ -446,18 +451,62 @@ export async function POST(
             }
 
             return {
-              orderId: id,
+              orderId:
+                id,
 
-              productId: doc.id,
+              productId:
+                doc.id,
 
-              quantity: l.quantity,
+              quantity:
+                l.quantity,
 
-              unitMinor: p.priceMinor,
+              unitMinor:
+                p.priceMinor,
 
-              createdAt: now
+              createdAt:
+                now
             };
           }
         );
+
+        /* ==================================
+           VERIFY DELIVERY SETTINGS AND COSTS
+           ================================== */
+
+        const config = await tx.get(
+          root
+            .collection("_system")
+            .doc("fulfilment-v1")
+        );
+
+        let fulfilment;
+
+        try {
+          fulfilment = quote(
+            config.get("settings") ?? empty,
+
+            config.get("version") ?? "",
+
+            choice,
+
+            currency,
+
+            lines
+          );
+        } catch {
+          throw new Blocked(
+            "Check delivery details or refresh for current rates.",
+            409
+          );
+        }
+
+        totalMinor += fulfilment.minor;
+
+        if (!Number.isSafeInteger(totalMinor)) {
+          throw new Blocked(
+            "Order too large."
+          );
+        }
 
         /* ==================================
            UPDATE SUBMISSION COUNTER
@@ -465,11 +514,11 @@ export async function POST(
 
         tx.set(
           limit,
-
           {
             minute,
 
-            count: count + 1
+            count:
+              count + 1
           }
         );
 
@@ -479,16 +528,19 @@ export async function POST(
 
         tx.create(
           order,
-
           {
             customerKey:
               "guest_" + id,
 
             totalMinor,
 
+            deliveryMinor:
+              fulfilment.minor,
+
             currency,
 
-            createdAt: now
+            createdAt:
+              now
           }
         );
 
@@ -498,21 +550,29 @@ export async function POST(
 
         tx.create(
           detail,
-
           {
-            name: name.trim(),
+            name:
+              name.trim(),
 
             email,
+
+            fulfilment,
+
+            receiptLines:
+              lines,
 
             digest,
 
             release,
 
-            status: "requested",
+            status:
+              "requested",
 
-            paymentStatus: "unpaid",
+            paymentStatus:
+              "unpaid",
 
-            createdAt: now
+            createdAt:
+              now
           }
         );
 
@@ -541,7 +601,8 @@ export async function POST(
             .doc("order_" + id),
 
           {
-            actor: "guest",
+            actor:
+              "guest",
 
             action:
               "public_order_requested",
@@ -549,7 +610,8 @@ export async function POST(
             target:
               "orders/" + id,
 
-            createdAt: now
+            createdAt:
+              now
           }
         );
 
@@ -560,12 +622,12 @@ export async function POST(
     );
 
     return reply(result);
-
   } catch (e) {
     if (e instanceof Blocked) {
       return reply(
         {
-          message: e.message
+          message:
+            e.message
         },
         e.status
       );
