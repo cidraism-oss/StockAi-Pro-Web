@@ -1,18 +1,8 @@
 "use client";
 
-import {
-  useEffect,
-  useState
-} from "react";
-
-import {
-  onAuthStateChanged,
-  type User
-} from "firebase/auth";
-
-import {
-  clientAuth
-} from "@/lib/clientAuth";
+import { useEffect, useState } from "react";
+import { onAuthStateChanged, type User } from "firebase/auth";
+import { clientAuth } from "@/lib/clientAuth";
 
 /* ==========================================
    STOCKAI-PRO
@@ -26,6 +16,9 @@ type Project = {
 };
 
 type Row = {
+  review: boolean;
+  courier: string;
+  payment: string;
   id: string;
   date: number;
   customer: string;
@@ -35,6 +28,22 @@ type Row = {
 };
 
 type Detail = {
+  review: boolean;
+  reference: string;
+  courier: string;
+  confirmedAt: number;
+  failures: string[];
+
+  fulfilment?: {
+    method: string;
+    minor: number;
+    address?: string;
+    phone?: string;
+    label?: string;
+    courier?: string;
+    pickup?: string;
+  };
+
   id: string;
   name: string;
   email: string;
@@ -55,28 +64,21 @@ type Detail = {
    INTERNATIONAL CURRENCY FORMATTING
    ========================================== */
 
-function money(
-  n: number,
-  currency: string
-) {
+function money(n: number, currency: string) {
   const fmt = new Intl.NumberFormat(
     "en-ZA",
-
     {
       style: "currency",
-
       currency,
-
-      currencyDisplay: "code"
-    }
+      currencyDisplay: "code",
+    },
   );
 
   return fmt.format(
     n /
-    10 ** (
-      fmt.resolvedOptions()
-        .maximumFractionDigits ?? 2
-    )
+      10 **
+        (fmt.resolvedOptions().maximumFractionDigits ??
+          2),
   );
 }
 
@@ -87,18 +89,12 @@ function money(
 async function request(
   user: User,
   body?: object,
-  payment = false
+  payment = false,
 ) {
-  const token =
-    await user.getIdToken();
+  const token = await user.getIdToken();
 
-  if (
-    clientAuth()?.currentUser?.uid !==
-    user.uid
-  ) {
-    throw Error(
-      "Sign in again."
-    );
+  if (clientAuth()?.currentUser?.uid !== user.uid) {
+    throw Error("Sign in again.");
   }
 
   const res = await fetch(
@@ -107,32 +103,27 @@ async function request(
       : body
         ? "/api/portal/orders/history"
         : "/api/portal",
-
     {
       method: body ? "POST" : "GET",
 
       cache: "no-store",
 
       headers: {
-        Authorization:
-          "Bearer " + token,
-
-        "Content-Type":
-          "application/json"
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
       },
 
       body: body
         ? JSON.stringify(body)
-        : undefined
-    }
+        : undefined,
+    },
   );
 
   const data = await res.json();
 
   if (!res.ok) {
     throw Error(
-      data.message ||
-      "Unable to load orders."
+      data.message || "Unable to load orders.",
     );
   }
 
@@ -144,25 +135,18 @@ async function request(
    ========================================== */
 
 export default function History() {
-  const [user, set] =
-    useState<User | null>(null);
+  const [user, set] = useState<User | null>(null);
 
   useEffect(() => {
     const auth = clientAuth();
 
     if (auth) {
-      return onAuthStateChanged(
-        auth,
-        set
-      );
+      return onAuthStateChanged(auth, set);
     }
   }, []);
 
   return user ? (
-    <Panel
-      key={user.uid}
-      user={user}
-    />
+    <Panel key={user.uid} user={user} />
   ) : (
     <p className="p-6 text-slate-300">
       Sign in to manage orders.
@@ -174,38 +158,26 @@ export default function History() {
    ORDER AND PAYMENT MANAGEMENT PANEL
    ========================================== */
 
-function Panel({
-  user
-}: {
-  user: User;
-}) {
-  const [projects, list] =
-    useState<Project[]>([]);
+function Panel({ user }: { user: User }) {
+  const [projects, list] = useState<Project[]>([]);
 
-  const [project, choose] =
-    useState("");
+  const [project, choose] = useState("");
 
-  const [rows, show] =
-    useState<Row[]>([]);
+  const [rows, show] = useState<Row[]>([]);
 
-  const [after, page] =
-    useState("");
+  const [after, page] = useState("");
 
-  const [detail, open] =
-    useState<Detail>();
+  const [detail, open] = useState<Detail>();
 
-  const [message, say] =
-    useState("");
+  const [message, say] = useState("");
 
-  const [busy, lock] =
-    useState(false);
+  const [busy, lock] = useState(false);
 
-  const [link, display] =
-    useState<{
-      url: string;
-      reference: string;
-      test: boolean;
-    }>();
+  const [link, display] = useState<{
+    url: string;
+    reference: string;
+    test: boolean;
+  }>();
 
   /* ========================================
      LOAD CUSTOMER WEBSITE PROJECTS
@@ -213,16 +185,14 @@ function Panel({
 
   useEffect(() => {
     request(user)
-      .then(d =>
+      .then((d) =>
         list(
           d.projects.filter(
-            (p: Project) => !p.test
-          )
-        )
+            (p: Project) => !p.test,
+          ),
+        ),
       )
-      .catch(e =>
-        say(e.message)
-      );
+      .catch((e) => say(e.message));
   }, [user]);
 
   /* ========================================
@@ -233,7 +203,7 @@ function Panel({
     site: string,
     cursor = "",
     id = "",
-    action = "detail"
+    action = "detail",
   ) {
     if (busy) {
       return;
@@ -254,10 +224,10 @@ function Panel({
       update &&
       !window.confirm(
         "Mark order " +
-        id +
-        " as " +
-        action +
-        "? This does not charge, refund or disable an existing payment link."
+          id +
+          " as " +
+          action +
+          "? This does not charge, refund or disable an existing payment link.",
       )
     ) {
       return;
@@ -268,14 +238,16 @@ function Panel({
     if (
       action === "link" &&
       !window.confirm(
-        "Confirm availability, delivery and the full order amount before preparing checkout. Continue?"
+        "Confirm availability, delivery and the full order amount before preparing checkout. Continue?",
       )
     ) {
       return;
     }
 
     choose(site);
+
     say("");
+
     display(undefined);
 
     if (!id) {
@@ -298,14 +270,11 @@ function Panel({
       if (!id) {
         const data = await request(
           user,
-
           {
             project: site,
-
             action: "list",
-
-            after: cursor
-          }
+            after: cursor,
+          },
         );
 
         show(data.rows);
@@ -326,16 +295,12 @@ function Panel({
       if (payment) {
         const result = await request(
           user,
-
           {
             project: site,
-
             action,
-
-            id
+            id,
           },
-
-          true
+          true,
         );
 
         if (action === "link") {
@@ -351,53 +316,43 @@ function Panel({
 
       const data = await request(
         user,
-
         update
           ? {
               project: site,
-
               action: "update",
-
               id,
-
               expected: detail?.status,
-
-              next: action
+              next: action,
             }
           : {
               project: site,
-
               action: "detail",
-
-              id
-            }
+              id,
+            },
       );
 
-      show(old =>
-        old.map(r =>
+      show((old) =>
+        old.map((r) =>
           r.id === id
             ? {
                 ...r,
-
-                status: data.status
+                status: data.status,
+                payment: data.payment ?? r.payment,
+                courier: data.courier ?? r.courier,
+                review: data.review ?? r.review,
               }
-            : r
-        )
+            : r,
+        ),
       );
 
       if (update) {
         open(undefined);
 
-        say(
-          "Order marked " +
-          data.status +
-          "."
-        );
+        say("Order marked " + data.status + ".");
       } else {
         open({
           ...data,
-
-          id
+          id,
         });
 
         if (
@@ -407,7 +362,6 @@ function Panel({
           display(undefined);
         }
       }
-
     } catch (e) {
       display(undefined);
 
@@ -418,9 +372,8 @@ function Panel({
       say(
         e instanceof Error
           ? e.message
-          : "Refresh orders."
+          : "Refresh orders.",
       );
-
     } finally {
       lock(false);
     }
@@ -469,8 +422,7 @@ function Panel({
       </h1>
 
       <p>
-        Review incoming orders, payments
-        and fulfilment.
+        Review incoming orders, payments and fulfilment.
       </p>
 
       {/* WEBSITE SELECTION */}
@@ -486,19 +438,14 @@ function Panel({
         "
         aria-label="Website"
         value={project}
-        onChange={e =>
-          run(e.target.value)
-        }
+        onChange={(e) => run(e.target.value)}
       >
         <option value="">
           Choose website
         </option>
 
-        {projects.map(p => (
-          <option
-            key={p.id}
-            value={p.id}
-          >
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
             {p.title}
             {" · "}
             {p.id}
@@ -511,9 +458,7 @@ function Panel({
       {project && (
         <button
           className={button}
-          onClick={() =>
-            run(project)
-          }
+          onClick={() => run(project)}
         >
           Refresh newest orders
         </button>
@@ -525,16 +470,14 @@ function Panel({
         role="status"
         className="text-cyan-200"
       >
-        {busy
-          ? "Working…"
-          : message}
+        {busy ? "Working…" : message}
       </p>
 
       {/* ====================================
           ORDER HISTORY RECORDS
           ==================================== */}
 
-      {rows.map(r => (
+      {rows.map((r) => (
         <article
           key={r.id}
           className="
@@ -552,20 +495,25 @@ function Panel({
               text-cyan-200
             "
           >
-            {new Date(
-              r.date
-            ).toLocaleString("en-ZA")}
+            {new Date(r.date).toLocaleString("en-ZA")}
 
             {" · "}
 
-            {money(
-              r.total,
-              r.currency
-            )}
+            {money(r.total, r.currency)}
 
             {" · "}
 
             {r.status}
+
+            {" · "}
+
+            {r.payment}
+
+            {r.review && " · Check Paystack manually"}
+
+            {" "}
+
+            {r.courier}
           </h2>
 
           <p className="break-all">
@@ -585,11 +533,7 @@ function Panel({
             <button
               className={button}
               onClick={() =>
-                run(
-                  project,
-                  "",
-                  r.id
-                )
+                run(project, "", r.id)
               }
             >
               View order
@@ -621,7 +565,9 @@ function Panel({
               {detail.email && (
                 <p className="break-all">
                   {detail.name}
+
                   {" · "}
+
                   {detail.email}
                 </p>
               )}
@@ -635,13 +581,84 @@ function Panel({
                 "
               >
                 Payment {detail.payment}
+
+                {detail.reference && (
+                  <span className="block break-all">
+                    {detail.reference}
+                  </span>
+                )}
+
+                {detail.review && (
+                  <span className="block">
+                    Automatic checks stopped after 24
+                    hours. Check this reference in
+                    Paystack and verify the payment
+                    before fulfilling the order.
+                  </span>
+                )}
+
+                {/* COLLECTION AND DELIVERY */}
+
+                {detail.fulfilment && (
+                  <span className="block">
+                    {detail.fulfilment.method}
+
+                    {" "}
+
+                    {detail.fulfilment.label}
+
+                    {" · Fee "}
+
+                    {money(
+                      detail.fulfilment.minor,
+                      r.currency,
+                    )}
+
+                    {" "}
+
+                    {detail.fulfilment.address}
+
+                    {" "}
+
+                    {detail.fulfilment.phone}
+
+                    {" "}
+
+                    {detail.fulfilment.pickup}
+
+                    {" "}
+
+                    {detail.fulfilment.courier}
+                  </span>
+                )}
+
+                {/* COURIER CONFIRMATION */}
+
+                {detail.courier}
+
+                {" "}
+
+                {detail.confirmedAt
+                  ? new Date(
+                      detail.confirmedAt,
+                    ).toLocaleString("en-ZA")
+                  : ""}
+
+                {/* EMAIL DELIVERY FAILURES */}
+
+                {detail.failures?.length > 0 && (
+                  <span className="block">
+                    Check email manually for{" "}
+                    {detail.failures.join(", ")}
+                  </span>
+                )}
               </p>
 
               {detail.payment ===
                 "paid_after_cancellation" && (
-                <p>
-                  Review this payment in
-                  Paystack immediately.
+                <p className="text-red-300">
+                  Review this payment in Paystack
+                  immediately.
                 </p>
               )}
 
@@ -653,11 +670,10 @@ function Panel({
                   text-slate-300
                 "
               >
-                Current product names and
-                original order prices
+                Products and original order prices
               </p>
 
-              {detail.lines.map(l => (
+              {detail.lines.map((l) => (
                 <p
                   key={l.id}
                   className="
@@ -679,20 +695,23 @@ function Panel({
 
                   {" × "}
 
-                  {money(
-                    l.unit,
-                    r.currency
-                  )}
+                  {money(l.unit, r.currency)}
 
                   {" = "}
 
                   {money(
-                    l.quantity *
-                    l.unit,
-                    r.currency
+                    l.quantity * l.unit,
+                    r.currency,
                   )}
                 </p>
               ))}
+
+              {/* ORDER TOTAL */}
+
+              <p className="font-bold text-cyan-200">
+                Order total{" "}
+                {money(r.total, r.currency)}
+              </p>
 
               {/* ============================
                   ORDER MANAGEMENT ACTIONS
@@ -705,17 +724,12 @@ function Panel({
                   gap-3
                 "
               >
-                {detail.allowed.map(s => (
+                {detail.allowed.map((s) => (
                   <button
                     key={s}
                     className={button}
                     onClick={() =>
-                      run(
-                        project,
-                        "",
-                        r.id,
-                        s
-                      )
+                      run(project, "", r.id, s)
                     }
                   >
                     Mark {s}
@@ -729,7 +743,7 @@ function Panel({
                   r.currency === "ZAR" &&
                   r.total > 0 &&
                   ["pending", "unpaid"].includes(
-                    detail.payment
+                    detail.payment,
                   ) && (
                     <button
                       className={button}
@@ -738,7 +752,7 @@ function Panel({
                           project,
                           "",
                           r.id,
-                          "link"
+                          "link",
                         )
                       }
                     >
@@ -756,7 +770,7 @@ function Panel({
                         project,
                         "",
                         r.id,
-                        "verify"
+                        "verify",
                       )
                     }
                   >
@@ -769,11 +783,7 @@ function Panel({
                 <button
                   className={button}
                   onClick={() =>
-                    run(
-                      project,
-                      "",
-                      r.id
-                    )
+                    run(project, "", r.id)
                   }
                 >
                   Refresh details
@@ -797,9 +807,7 @@ function Panel({
                       : "Copy and send privately to the buyer."}
                   </p>
 
-                  <p>
-                    {link.reference}
-                  </p>
+                  <p>{link.reference}</p>
 
                   <input
                     className="
@@ -810,7 +818,7 @@ function Panel({
                     aria-label="Paystack link"
                     readOnly
                     value={link.url}
-                    onFocus={e =>
+                    onFocus={(e) =>
                       e.target.select()
                     }
                   />
@@ -823,10 +831,9 @@ function Panel({
                           .writeText(link.url);
 
                         say("Link copied.");
-
                       } catch {
                         say(
-                          "Select and copy the link manually."
+                          "Select and copy the link manually.",
                         );
                       }
                     }}
@@ -844,10 +851,9 @@ function Panel({
                   text-slate-300
                 "
               >
-                Changing fulfilment does not
-                charge, refund or close payment
-                links. Check Paystack before
-                shipping or cancelling.
+                Changing fulfilment does not charge,
+                refund or close payment links. Check
+                Paystack before shipping or cancelling.
               </p>
             </div>
           )}
@@ -859,12 +865,7 @@ function Panel({
       {after && (
         <button
           className={button}
-          onClick={() =>
-            run(
-              project,
-              after
-            )
-          }
+          onClick={() => run(project, after)}
         >
           Older orders
         </button>
