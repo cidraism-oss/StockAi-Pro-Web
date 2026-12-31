@@ -1,13 +1,5 @@
 /* ==========================================
-   STOCKAI-PRO
-   WEBSITE CAPABILITY MANAGEMENT
-
-   Central classification of supported
-   website preview functionality.
-   ========================================== */
-
-/* ==========================================
-   EXTERNAL PROVIDER PREVIEW CAPABILITIES
+   STOCKAI-CORE WEBSITE CAPABILITIES
    ========================================== */
 
 const providers = new Set([
@@ -17,10 +9,6 @@ const providers = new Set([
   "payments",
   "files"
 ]);
-
-/* ==========================================
-   NATIVE WEBSITE PREVIEW CAPABILITIES
-   ========================================== */
 
 const native = new Set([
   "shop",
@@ -53,34 +41,28 @@ export function websiteCapability(
 }
 
 /* ==========================================
-   WEBSITE PAGE RECOGNITION
-
-   Supported formats include:
-
-   Pages: Home, About, Services, Contact
-
-   Pages: Home | About | Services | Contact
-
-   Pages:
-   - Home
-   - About
-   - Services
-   - Contact
-
-   Pages:
-   1. Home
-   2. About
-   3. Services
-   4. Contact
+   WEBSITE PAGE RECOGNITION AND VALIDATION
    ========================================== */
 
 export function websitePages(
   product: string,
   count: number
 ) {
+  if (
+    typeof product !== "string" ||
+
+    !Number.isSafeInteger(count) ||
+
+    count < 1 ||
+
+    count > 100
+  ) {
+    return null;
+  }
+
   const lines = product
-    .split(/\r?\n/)
-    .map(line => line.trim())
+    .split(/\r\n?|\n/)
+    .map(s => s.trim())
     .filter(Boolean);
 
   const heading =
@@ -90,24 +72,23 @@ export function websitePages(
     line => heading.test(line)
   );
 
-  /* ========================================
-     SINGLE-PAGE WEBSITE
-     ======================================== */
+  /* SINGLE PAGE WEBSITE */
 
   if (!headings.length) {
-    if (
+    return (
       count === 1 &&
+
       !/\b(?:pages?|sitemap|site map)\b/i.test(
         product
       )
-    ) {
-      return ["Home"];
-    }
 
-    return null;
+        ? ["Home"]
+
+        : null
+    );
   }
 
-  /* PREVENT CONFLICTING PAGE DEFINITIONS */
+  /* REJECT CONFLICTING PAGE DEFINITIONS */
 
   if (headings.length !== 1) {
     return null;
@@ -121,65 +102,64 @@ export function websitePages(
     .match(heading)![1]
     .trim();
 
-  const bullet =
-    /^(?:[-*•]|\d+[.)])\s+(.+)$/;
-
-  /* ========================================
-     EXTRACT INLINE PAGE DEFINITIONS
-     ======================================== */
-
   const names = inline
     ? inline
         .split(/[,;|]/)
-        .map(value => value.trim())
+        .map(s => s.trim())
     : [];
 
-  /* ========================================
-     EXTRACT NUMBERED AND BULLETED PAGES
-     ======================================== */
+  /* NUMBERED AND BULLETED PAGE DEFINITIONS */
 
   for (
     const line of lines.slice(start + 1)
   ) {
-    const match = line.match(bullet);
+    const m = line.match(
+      /^(?:[-*•]|(\d+)[.)])\s+(.+)$/
+    );
 
-    if (!match) {
+    if (!m) {
       break;
     }
 
-    /* PREVENT AMBIGUOUS MIXED FORMATS */
+    if (
+      inline ||
 
-    if (inline) {
+      (
+        m[1] &&
+        Number(m[1]) !== names.length + 1
+      )
+    ) {
       return null;
     }
 
     names.push(
-      match[1].trim()
+      m[2].trim()
     );
   }
 
-  /* ========================================
-     VALIDATE APPROVED PAGE COUNT
-     ======================================== */
+  /* NORMALISE PAGE NAMES */
+
+  const normal = names.map(
+    n =>
+      n
+        .normalize("NFKC")
+        .replace(/\s+/g, " ")
+        .toLowerCase()
+  );
+
+  /* VERIFY PAGE COUNT AND UNIQUENESS */
 
   if (
     names.length !== count ||
 
-    names.some(
-      name =>
-        !name ||
-        name.length > 240 ||
-        /[\x00-\x1f\x7f]/.test(name)
-    ) ||
+    new Set(normal).size !== count ||
 
-    new Set(
-      names.map(
-        name =>
-          name
-            .normalize("NFKC")
-            .toLowerCase()
-      )
-    ).size !== count
+    names.some(
+      n =>
+        !n ||
+        n.length > 240 ||
+        /[\x00-\x1f\x7f]/.test(n)
+    )
   ) {
     return null;
   }
