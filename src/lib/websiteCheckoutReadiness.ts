@@ -29,17 +29,27 @@ import {
   Blocked
 } from "./uploadShield";
 
-/* ==========================================
-   WEBSITE CHECKOUT READINESS
-   ========================================== */
+import {
+  current,
+  description,
+  type Registration
+} from "./domainQuote";
 
 type Approval = {
+  registration?: Registration;
+
   job: string;
+
   owner: string;
+
   project: string;
+
   receipt: string;
+
   digest: string;
+
   domain: string;
+
   round: number;
 };
 
@@ -49,7 +59,6 @@ function requireReady(
   if (!ok) {
     throw new Blocked(
       "We couldn’t confirm the approved website files. Contact support before paying.",
-
       409
     );
   }
@@ -70,13 +79,65 @@ export async function checkWebsiteCheckout(
     round
   } = approval;
 
+  if (approval.registration) {
+    const [
+      cfg,
+      claim,
+      agreement
+    ] = await tx.getAll(
+      db.doc(
+        "settings/domainRegistrar"
+      ),
+
+      db.collection(
+        "coreDomainClaims"
+      ).doc(
+        approval.registration.host
+      ),
+
+      db.doc(
+        "coreAgreements/" + job
+      )
+    );
+
+    try {
+      const r = approval.registration;
+
+      current(
+        cfg.get("config"),
+        r
+      );
+
+      if (
+        domain !== "existing" ||
+
+        claim.exists ||
+
+        !agreement.get("terms.lines")?.some(
+          (l: {
+            label: string;
+            price: number;
+          }) =>
+            l.label === description(r) &&
+            l.price === r.price
+        )
+      ) {
+        throw Error();
+      }
+    } catch {
+      throw new Blocked(
+        "Registration availability or pricing changed. Contact support before payment.",
+        409
+      );
+    }
+  }
+
   const build = db.doc(
     "coreBuildJobs/" + job
   );
 
-  const artifacts = build.collection(
-    "artifacts"
-  );
+  const artifacts =
+    build.collection("artifacts");
 
   const [
     row,
@@ -85,7 +146,9 @@ export async function checkWebsiteCheckout(
   ] = await tx.getAll(
     build,
 
-    artifacts.doc("architecture-v1"),
+    artifacts.doc(
+      "architecture-v1"
+    ),
 
     db.doc(
       "coreDemoDeployments/" + receipt
@@ -104,14 +167,13 @@ export async function checkWebsiteCheckout(
   const original =
     receipts?.packageDemo;
 
-  /* ========================================
-     VERIFY ORIGINAL WEBSITE APPROVAL
-     ======================================== */
-
   requireReady(
     b &&
+
     a &&
+
     d &&
+
     receipts &&
 
     b.status === "completed" &&
@@ -138,10 +200,8 @@ export async function checkWebsiteCheckout(
       original
     ) &&
 
-    (
-      b.previewReceipt ??
-      original
-    ) === receipt &&
+    (b.previewReceipt ?? original) ===
+      receipt &&
 
     a.quoteId === job &&
 
@@ -151,9 +211,7 @@ export async function checkWebsiteCheckout(
 
     a.mode === "live" &&
 
-    /^[a-f0-9]{64}$/.test(
-      a.digest
-    ) &&
+    /^[a-f0-9]{64}$/.test(a.digest) &&
 
     receipts.design ===
       "architecture-v1-" + a.digest &&
@@ -171,23 +229,20 @@ export async function checkWebsiteCheckout(
     d.receipt === receipt
   );
 
-  let ref = artifacts.doc(
-    "package-v1"
-  );
+  let ref =
+    artifacts.doc("package-v1");
 
-  let expected = receipts.tests;
+  let expected =
+    receipts.tests;
 
   const revised =
     receipt !== original;
 
-  /* ========================================
-     VERIFY APPROVED WEBSITE REVISION
-     ======================================== */
-
   if (revised) {
     const rid = d.revisionId;
 
-    const candidate = d.candidateId;
+    const candidate =
+      d.candidateId;
 
     requireReady(
       round > 0 &&
@@ -267,11 +322,9 @@ export async function checkWebsiteCheckout(
         "candidateId",
         "digest"
       ].every(
-        k => delivery.get(k) === d[k]
+        (k) => delivery.get(k) === d[k]
       )
     );
-
-    /* VERIFY REVISION QUALITY TESTS */
 
     const q = (
       await tx.get(
@@ -301,17 +354,12 @@ export async function checkWebsiteCheckout(
 
     expected =
       "checked-v1-" + q.digest;
-
   } else {
     requireReady(
       round === 0 &&
       d.revisionId === undefined
     );
   }
-
-  /* ========================================
-     RETRIEVE APPROVED SOURCE PACKAGE
-     ======================================== */
 
   const s = (
     await tx.get(ref)
@@ -351,18 +399,17 @@ export async function checkWebsiteCheckout(
       },
 
       (_, i) =>
-        ref.collection("chunks")
+        ref
+          .collection("chunks")
           .doc(String(i))
     )
   );
 
   const chunks = parts.map(
-    part => part.get("data")
+    (part) => part.get("data")
   );
 
   try {
-    /* VERIFY APPROVED SOURCE INTEGRITY */
-
     const entries = verifySource(
       s,
       chunks,
@@ -381,8 +428,6 @@ export async function checkWebsiteCheckout(
       format: "approved-source-v1"
     };
 
-    /* RECONSTRUCT PRODUCTION PLAN */
-
     const plan = productionPlan(
       source,
 
@@ -393,42 +438,29 @@ export async function checkWebsiteCheckout(
       process.env
     );
 
-    /* UNRESOLVED EXTERNAL SERVICES */
-
     if (
       plan.finance.length ||
       plan.integrations.length
     ) {
       throw new Blocked(
         "Financial features or external services need review. Contact support before paying.",
-
         409
       );
     }
-
-    /* UNRESOLVED DEMONSTRATION CODE */
 
     if (plan.changes.length) {
       throw new Blocked(
         "The preview still contains demonstration features. Contact support before paying.",
-
         409
       );
     }
 
-    /* REQUIRED PLATFORM SETTINGS */
-
     if (plan.missingSettings.length) {
       throw new Blocked(
         "Website hosting setup is incomplete. Please contact support before paying.",
-
         503
       );
     }
-
-    /* ======================================
-       VERIFY PLATFORM-MANAGED SERVICES
-       ====================================== */
 
     const managed =
       plan.managedServices ?? [];
@@ -443,14 +475,13 @@ export async function checkWebsiteCheckout(
 
       const brief = (
         await tx.get(
-          db.collection("customers")
+          db
+            .collection("customers")
             .doc(owner)
             .collection("interviews")
             .doc("scope")
             .collection("versions")
-            .doc(
-              String(a.design.version)
-            )
+            .doc(String(a.design.version))
         )
       ).data();
 
@@ -464,7 +495,7 @@ export async function checkWebsiteCheckout(
           a.design.version &&
 
         managed.every(
-          id =>
+          (id) =>
             (
               id === "email" ||
               id === "payments"
@@ -472,10 +503,6 @@ export async function checkWebsiteCheckout(
             approvedBrief(id, brief)
         )
       );
-
-      /* ====================================
-         VERIFIED RESEND SENDER
-         ==================================== */
 
       if (managed.includes("email")) {
         const review = (
@@ -488,19 +515,17 @@ export async function checkWebsiteCheckout(
         ).data();
 
         const from =
-          process.env.RESEND_FROM
-            ?.trim() || "";
+          process.env.RESEND_FROM?.trim() || "";
 
         const mailbox =
           from.match(
             /^[^<>\r\n]*<([^<>]+)>$/
           )?.[1] || from;
 
-        const sender = mailbox
-          .match(
+        const sender =
+          mailbox.match(
             /^[^\s@,;<>]+@([a-z0-9.-]+\.[a-z]{2,})$/i
-          )?.[1]
-          ?.toLowerCase();
+          )?.[1]?.toLowerCase();
 
         const check =
           review?.senderCheck;
@@ -520,8 +545,7 @@ export async function checkWebsiteCheckout(
 
           review.digest !== a.digest ||
 
-          review.states?.email !==
-            "testing" ||
+          review.states?.email !== "testing" ||
 
           check?.passed !== true ||
 
@@ -533,33 +557,23 @@ export async function checkWebsiteCheckout(
 
           check.checkedAt > Date.now() ||
 
-          Date.now() -
-            check.checkedAt >
+          Date.now() - check.checkedAt >
             86400000
         ) {
           throw new Blocked(
             "Ask support to recheck the enquiry sender for this design before paying.",
-
             409
           );
         }
       }
     }
 
-    /* ======================================
-       TRIAL PRODUCTION CONVERSION
-       ====================================== */
-
     convertWebsiteSource(
       source,
-
       chunks,
-
       a.design.screens,
-
       original
     );
-
   } catch (error) {
     if (error instanceof Blocked) {
       throw error;
@@ -567,7 +581,6 @@ export async function checkWebsiteCheckout(
 
     throw new Blocked(
       "The approved website needs a production review before payment.",
-
       409
     );
   }
