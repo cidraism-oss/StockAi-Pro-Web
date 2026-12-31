@@ -3,21 +3,10 @@ import {
   type Registration
 } from "@/lib/domainQuote";
 
-import {
-  createHash
-} from "node:crypto";
-
-import {
-  identity
-} from "@/lib/identity";
-
-import {
-  featurePlan
-} from "@/lib/featurePlan";
-
-import {
-  priceBrief
-} from "@/lib/briefPricing";
+import { createHash } from "node:crypto";
+import { identity } from "@/lib/identity";
+import { featurePlan } from "@/lib/featurePlan";
+import { priceBrief } from "@/lib/briefPricing";
 
 import {
   approval,
@@ -26,74 +15,52 @@ import {
 } from "@/lib/standardPricing";
 
 import {
-  total
+  total,
+  cents
 } from "@/lib/quotes";
 
 const send = (
   data: unknown,
   status = 200
 ) =>
-  Response.json(
-    data,
-    {
-      status,
+  Response.json(data, {
+    status,
 
-      headers: {
-        "Cache-Control":
-          "private, no-store"
-      }
+    headers: {
+      "Cache-Control": "private, no-store"
     }
-  );
+  });
 
-const hash = (
-  value: unknown
-) =>
+const hash = (value: unknown) =>
   createHash("sha256")
-    .update(
-      JSON.stringify(value)
-    )
+    .update(JSON.stringify(value))
     .digest("hex");
 
-async function handle(
-  req: Request
-) {
+async function handle(req: Request) {
   try {
     const u = await identity(req);
 
-    if (
-      u?.role !== "customer"
-    ) {
+    if (u?.role !== "customer") {
       return send(
-        {
-          error:
-            "Customer sign-in required."
-        },
+        { error: "Customer sign-in required." },
         403
       );
     }
 
-    const {
-      uid,
-      db
-    } = u;
+    const { uid, db } = u;
 
-    const customer =
-      db.collection(
-        "customers"
-      ).doc(uid);
+    const customer = db
+      .collection("customers")
+      .doc(uid);
 
-    const head =
-      customer.collection(
-        "interviews"
-      ).doc("scope");
+    const head = customer
+      .collection("interviews")
+      .doc("scope");
 
-    const post =
-      req.method === "POST";
+    const post = req.method === "POST";
 
     const body = post
-      ? await req
-          .json()
-          .catch(() => null)
+      ? await req.json().catch(() => null)
       : null;
 
     return await db.runTransaction(
@@ -104,78 +71,50 @@ async function handle(
           latest
         ] = await tx.getAll(
           customer,
-
-          db.collection(
-            "users"
-          ).doc(uid),
-
+          db.collection("users").doc(uid),
           head
         );
 
         if (
           !profile.exists ||
-
-          account.get(
-            "role"
-          ) !== "customer"
+          account.get("role") !== "customer"
         ) {
           return send(
             {
-              error:
-                "Customer account required."
+              error: "Customer account required."
             },
             403
           );
         }
 
-        const version =
-          latest.get("latest");
+        const version = latest.get("latest");
 
         if (
-          !Number.isSafeInteger(
-            version
-          ) ||
-
+          !Number.isSafeInteger(version) ||
           version < 1
         ) {
           return send(
-            {
-              error:
-                "Save a brief first."
-            },
+            { error: "Save a brief first." },
             409
           );
         }
 
         const doc = (
           await tx.get(
-            head.collection(
-              "versions"
-            ).doc(
-              String(version)
-            )
+            head.collection("versions")
+              .doc(String(version))
           )
         ).data();
 
         if (
           !doc ||
-
           doc.owner !== uid ||
-
           doc.version !== version ||
-
           !doc.fingerprint ||
-
           doc.fingerprint !==
-            latest.get(
-              "fingerprint"
-            ) ||
-
-          doc.status !==
-            "Customer confirmed" ||
-
+            latest.get("fingerprint") ||
+          doc.status !== "Customer confirmed" ||
           doc.pending.length ||
-
           doc.scope.length > 12000
         ) {
           return send(
@@ -199,27 +138,25 @@ async function handle(
           post &&
           (
             body?.id !== id ||
-            body.confirm !== true
+            body.confirm !== true ||
+            typeof body.standard !== "boolean"
           )
         ) {
           return send(
             {
-              error:
-                "Reload the latest version."
+              error: "Reload the latest version."
             },
             409
           );
         }
 
-        const quote =
-          db.collection(
-            "coreQuotes"
-          ).doc(id);
+        const quote = db
+          .collection("coreQuotes")
+          .doc(id);
 
-        const request =
-          db.collection(
-            "corePricingRequests"
-          ).doc(id);
+        const request = db
+          .collection("corePricingRequests")
+          .doc(id);
 
         const [
           old,
@@ -228,33 +165,23 @@ async function handle(
           config
         ] = await tx.getAll(
           quote,
-
           request,
-
-          db.doc(
-            "settings/coreRateCard"
-          ),
-
-          db.doc(
-            "settings/coreQuotes"
-          )
+          db.doc("settings/coreRateCard"),
+          db.doc("settings/coreQuotes")
         );
 
         function display(
           q: FirebaseFirestore.DocumentData
         ) {
-          const status =
-            q.status;
+          const status = q.status;
 
           if (
+            q.briefVersion !== version ||
+            q.engine !== doc!.answers.engine ||
             q.customer !== uid ||
-
-            q.briefFingerprint !==
-              doc!.fingerprint
+            q.briefFingerprint !== doc!.fingerprint
           ) {
-            throw Error(
-              "Mismatch"
-            );
+            throw Error("Mismatch");
           }
 
           if (
@@ -277,68 +204,73 @@ async function handle(
             status === "approved" &&
             !decision
           ) {
-            throw Error(
-              "Missing decision"
-            );
+            throw Error("Missing decision");
+          }
+
+          if (
+            !Array.isArray(q.lines) ||
+            !q.lines.length ||
+            !cents(
+              decision
+                ? decision.monthly
+                : q.monthly
+            ) ||
+            (
+              decision &&
+              (
+                !Array.isArray(decision.prices) ||
+                decision.prices.length !==
+                  q.lines.length ||
+                total(decision.prices) !==
+                  decision.total
+              )
+            )
+          ) {
+            throw Error("Invalid quotation");
           }
 
           return send({
             version,
-
             id,
-
             status,
-
-            engine:
-              q.engine,
+            engine: q.engine,
 
             packageText:
               q.packageText ?? "",
 
-            lines:
-              q.lines.map(
-                (
-                  line: {
-                    label: string;
-                    price: number;
-                  },
+            lines: q.lines.map(
+              (
+                line: {
+                  label: string;
+                  price: number;
+                },
+                i: number
+              ) => ({
+                label: line.label,
 
-                  i: number
-                ) => ({
-                  label:
-                    line.label,
+                price: decision
+                  ? decision.prices[i]
+                  : line.price
+              })
+            ),
 
-                  price:
-                    decision
-                      ? decision.prices[i]
-                      : line.price
-                })
-              ),
+            monthly: decision
+              ? decision.monthly
+              : q.monthly,
 
-            monthly:
-              decision
-                ? decision.monthly
-                : q.monthly,
-
-            price:
-              decision
-                ? decision.total
-                : total(
-                    q.lines.map(
-                      (
-                        l: {
-                          price: number;
-                        }
-                      ) => l.price
-                    )
+            price: decision
+              ? decision.total
+              : total(
+                  q.lines.map(
+                    (l: { price: number }) =>
+                      l.price
                   )
+                )
           });
         }
 
         if (old.exists) {
-          return display(
-            old.data()!
-          );
+          return display(old.data()!);
         }
 
         const checking = {
@@ -351,54 +283,52 @@ async function handle(
           return send(checking);
         }
 
-        const brief =
-          doc as Parameters<
-            typeof featurePlan
-          >[0];
+        const brief = doc as Parameters<
+          typeof featurePlan
+        >[0];
 
-        const plan =
-          featurePlan(brief);
+        const plan = featurePlan(brief);
 
         const policy =
-          card.get(
-            "standard"
-          ) ?? {};
+          card.get("standard") ?? {};
 
-        const offer =
-          eligibility(
-            brief,
-            plan,
-            policy
-          );
+        const offer = eligibility(
+          brief,
+          plan,
+          policy
+        );
 
         const rateVersion =
-          card.get(
-            "version"
-          ) ?? 0;
+          card.get("version") ?? 0;
+
+        const registrar = (
+          await tx.get(
+            db.doc("settings/domainRegistrar")
+          )
+        ).get("config");
+
+        const threshold = config.exists
+          ? config.get("threshold")
+          : 1000000;
 
         const key = hash([
           id,
           rateVersion,
           offer,
-          policy
+          policy,
+          threshold,
+          card.get("rates"),
+          registrar?.enabled,
+          registrar?.rates
         ]);
-
-        const registrar = (
-          await tx.get(
-            db.doc(
-              "settings/domainRegistrar"
-            )
-          )
-        ).get("config");
 
         const suffixes: string[] =
           registrar?.enabled &&
           plan.engine === "website" &&
           uid !== process.env.CORE_TEST_CUSTOMER_UID
             ? registrar.rates.map(
-                (r: {
-                  suffix: string;
-                }) => r.suffix
+                (r: { suffix: string }) =>
+                  r.suffix
               )
             : [];
 
@@ -410,23 +340,16 @@ async function handle(
               plan.registrationRequested,
 
             version,
-
             id,
-
             status: "new",
-
-            engine:
-              plan.engine,
-
+            engine: plan.engine,
             key,
 
-            summary:
-              offer.reason
-                ? ""
-                : offer.summary,
+            summary: offer.reason
+              ? ""
+              : offer.summary,
 
-            maxPages:
-              offer.maxPages
+            maxPages: offer.maxPages
           });
         }
 
@@ -442,22 +365,15 @@ async function handle(
 
         const base = {
           customer: uid,
-
           version,
+          fingerprint: doc.fingerprint,
 
-          fingerprint:
-            doc.fingerprint,
+          features: plan.items.map(
+            x => x.id
+          ),
 
-          features:
-            plan.items.map(
-              x => x.id
-            ),
-
-          checks:
-            plan.checks,
-
-          requested:
-            Date.now()
+          checks: plan.checks,
+          requested: Date.now()
         };
 
         let registration:
@@ -497,9 +413,8 @@ async function handle(
 
           const record = (
             await tx.get(
-              db.collection(
-                "coreDomainOffers"
-              ).doc(body.token)
+              db.collection("coreDomainOffers")
+                .doc(body.token)
             )
           ).data();
 
@@ -507,12 +422,12 @@ async function handle(
             !record ||
             record.uid !== uid ||
             record.id !== id ||
-            !(record.expires > Date.now())
+            !Number.isSafeInteger(record.expires) ||
+            record.expires <= Date.now()
           ) {
             return send(
               {
-                error:
-                  "Check this domain again."
+                error: "Check this domain again."
               },
               409
             );
@@ -524,8 +439,7 @@ async function handle(
               record.registration
             ).cost;
 
-            registration =
-              record.registration;
+            registration = record.registration;
           } catch {
             return send(
               {
@@ -538,24 +452,13 @@ async function handle(
         }
 
         let assessment;
-
         let result;
-
         let decision;
-
-        const threshold =
-          config.exists
-            ? config.get(
-                "threshold"
-              )
-            : 1000000;
 
         try {
           assessment = assess(
             brief,
-
             plan,
-
             policy,
 
             registration
@@ -580,52 +483,37 @@ async function handle(
 
           result = priceBrief(
             uid,
-
             version,
-
             doc.fingerprint,
-
             plan,
-
             assessment,
-
             card.get("rates")
           );
 
           decision = approval(
             result,
-
             threshold,
-
             policy.minMarginBps
           );
         } catch (e) {
-          const details =
-            assessment?.pages
-              ? " · " +
-                assessment.pages +
-                " pages · " +
-                assessment.domain
-              : "";
+          const details = assessment?.pages
+            ? " · " +
+              assessment.pages +
+              " pages · " +
+              assessment.domain
+            : "";
 
-          tx.create(
-            request,
+          tx.create(request, {
+            ...base,
+            status: "checking",
 
-            {
-              ...base,
-
-              status:
-                "checking",
-
-              reason:
-                (
-                  e instanceof Error
-                    ? e.message
-                    : "Verify pricing"
-                ) +
-                details
-            }
-          );
+            reason:
+              (
+                e instanceof Error
+                  ? e.message
+                  : "Verify pricing"
+              ) + details
+          });
 
           return send(checking);
         }
@@ -644,62 +532,34 @@ async function handle(
               : {}
           ),
 
-          created:
-            Date.now(),
-
+          created: Date.now(),
           threshold,
-
           status,
 
-          reason:
-            [
-              ...warnings,
-              result.estimate.reason
-            ].join(" | "),
+          reason: [
+            ...warnings,
+            result.estimate.reason
+          ].join(" | "),
 
-          briefVersion:
-            version,
-
-          briefFingerprint:
-            doc.fingerprint,
-
-          currency:
-            "ZAR",
-
-          breakdown:
-            result.rows,
-
+          briefVersion: version,
+          briefFingerprint: doc.fingerprint,
+          currency: "ZAR",
+          breakdown: result.rows,
           rateVersion,
-
-          packageText:
-            assessment.rationale
+          packageText: assessment.rationale
         };
 
-        tx.create(
-          quote,
-          record
-        );
+        tx.create(quote, record);
 
-        tx.create(
-          request,
+        tx.create(request, {
+          ...base,
+          assessment,
+          warnings,
+          status: "priced",
+          quoteId: id
+        });
 
-          {
-            ...base,
-
-            assessment,
-
-            warnings,
-
-            status:
-              "priced",
-
-            quoteId: id
-          }
-        );
-
-        return display(
-          record
-        );
+        return display(record);
       }
     );
   } catch {
