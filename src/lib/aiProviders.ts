@@ -12,6 +12,20 @@ import {
   reuse
 } from "./componentLibrary";
 
+/* ==========================================
+   STOCKAI-PRO
+   STOCKAI-CORE AI PROVIDER MANAGEMENT
+   ========================================== */
+
+export type Task =
+  | "plan"
+  | "review"
+  | "repair";
+
+/* ==========================================
+   EXTERNAL AI PROVIDER CONFIGURATION
+   ========================================== */
+
 export type Route = {
   provider:
     | "openai"
@@ -24,30 +38,66 @@ export type Route = {
   output: number;
 };
 
-export type Task =
-  | "plan"
-  | "review"
-  | "repair";
+/* ==========================================
+   STANDARD AI RESPONSE
+   ========================================== */
+
+export type AIResult = {
+  incoming: number;
+
+  outgoing: number;
+
+  value: unknown;
+};
+
+/* ==========================================
+   RETRIEVE PROVIDER CREDENTIALS
+   ========================================== */
 
 function secret(
   r: Route
 ) {
-  return r.provider === "openai"
-    ? process.env.OPENAI_API_KEY
-    : process.env.ANTHROPIC_API_KEY;
+  if (
+    r.provider === "openai"
+  ) {
+    return process.env.OPENAI_API_KEY;
+  }
+
+  if (
+    r.provider === "anthropic"
+  ) {
+    return process.env.ANTHROPIC_API_KEY;
+  }
+
+  throw Error(
+    "Unsupported AI provider"
+  );
 }
 
-// Rates are ZAR cents per million tokens.
+/* ==========================================
+   AVAILABLE EXTERNAL AI PROVIDERS
+
+   Rates are ZAR cents per million tokens.
+
+   Optional discovery permits independent
+   development without an active provider.
+   ========================================== */
 
 export function routes(
-  task: Task
+  task: Task,
+
+  optional = false
 ): Route[] {
-  const list = JSON.parse(
-    process.env.CORE_AI_ROUTES ?? "{}"
-  )[task];
+  const config = JSON.parse(
+    process.env.CORE_AI_ROUTES || "{}"
+  );
+
+  const list =
+    config?.[task] ?? [];
 
   if (
     !Array.isArray(list) ||
+
     list.length > 2
   ) {
     throw Error(
@@ -58,21 +108,24 @@ export function routes(
   const active = list.filter(
     (r: Route) => {
       if (
-        ![
-          "openai",
-          "anthropic"
-        ].includes(r.provider) ||
+        !r ||
+
         typeof r.model !== "string" ||
+
         !/^[a-zA-Z0-9._:-]{1,120}$/.test(
           r.model
         ) ||
+
         ![
           r.input,
+
           r.output
         ].every(
           n =>
             Number.isSafeInteger(n) &&
+
             n > 0 &&
+
             n <= 100000000
         )
       ) {
@@ -81,11 +134,15 @@ export function routes(
         );
       }
 
-      return !!secret(r);
+      return !!secret(r)?.trim();
     }
   );
 
-  if (!active.length) {
+  if (
+    !optional &&
+
+    !active.length
+  ) {
     throw Error(
       "No configured AI provider"
     );
@@ -94,36 +151,87 @@ export function routes(
   return active;
 }
 
+/* ==========================================
+   DEVELOPMENT POLICY VALIDATION
+   ========================================== */
+
+async function approvedInput(
+  input: string
+) {
+  let data: unknown = input;
+
+  try {
+    data = JSON.parse(input);
+  } catch {}
+
+  if (
+    await screen(
+      database(),
+
+      "provider",
+
+      "worker",
+
+      data
+    ) !== "allow"
+  ) {
+    throw Error(
+      "Build policy check required"
+    );
+  }
+
+  return data;
+}
+
+/* ==========================================
+   INTERNAL WEBSITE COMPONENT REUSE
+
+   Can operate independently of external
+   AI provider credentials.
+   ========================================== */
+
+export async function reuseWebsiteFile(
+  input: string
+): Promise<AIResult | null> {
+  const data =
+    await approvedInput(input);
+
+  return reuse(
+    database(),
+
+    data
+  );
+}
+
+/* ==========================================
+   EXISTING AI REQUEST INTERFACE
+
+   Retains compatibility with existing
+   application and development workers.
+   ========================================== */
+
 export async function requestAI(
   r: Route,
+
   instructions: string,
+
   input: string,
+
   schema: object,
+
   limit: number
-) {
+): Promise<AIResult | null> {
   if (
     !instructions.startsWith(
       "Classify the selected month's question."
     )
   ) {
-    let data: unknown = input;
+    const data =
+      await approvedInput(input);
 
-    try {
-      data = JSON.parse(input);
-    } catch {}
-
-    if (
-      await screen(
-        database(),
-        "provider",
-        "worker",
-        data
-      ) !== "allow"
-    ) {
-      throw Error(
-        "Build policy check required"
-      );
-    }
+    /* ======================================
+       CHECK APPROVED REUSABLE COMPONENTS
+       ====================================== */
 
     if (
       instructions.startsWith(
@@ -132,6 +240,7 @@ export async function requestAI(
     ) {
       const hit = await reuse(
         database(),
+
         data
       );
 
@@ -141,8 +250,69 @@ export async function requestAI(
     }
   }
 
+  return send(
+    r,
+
+    instructions,
+
+    input,
+
+    schema,
+
+    limit
+  );
+}
+
+/* ==========================================
+   EXTERNAL DEVELOPMENT FALLBACK
+
+   Called by the automatic development
+   workflow after internal processing.
+   ========================================== */
+
+export async function externalBuildRequest(
+  r: Route,
+
+  instructions: string,
+
+  input: string,
+
+  schema: object,
+
+  limit: number
+) {
+  await approvedInput(input);
+
+  return send(
+    r,
+
+    instructions,
+
+    input,
+
+    schema,
+
+    limit
+  );
+}
+
+/* ==========================================
+   EXTERNAL AI COMMUNICATION
+   ========================================== */
+
+async function send(
+  r: Route,
+
+  instructions: string,
+
+  input: string,
+
+  schema: object,
+
+  limit: number
+): Promise<AIResult | null> {
   const key =
-    secret(r);
+    secret(r)?.trim();
 
   if (!key) {
     throw Error(
@@ -150,8 +320,22 @@ export async function requestAI(
     );
   }
 
+  if (
+    !Number.isSafeInteger(limit) ||
+
+    limit < 1
+  ) {
+    throw Error(
+      "Invalid token limit"
+    );
+  }
+
   const open =
     r.provider === "openai";
+
+  /* ========================================
+     PROVIDER REQUEST HEADERS
+     ======================================== */
 
   const headers = new Headers({
     "Content-Type":
@@ -161,80 +345,107 @@ export async function requestAI(
   if (open) {
     headers.set(
       "Authorization",
+
       "Bearer " + key
     );
   } else {
     headers.set(
       "x-api-key",
+
       key
     );
 
     headers.set(
       "anthropic-version",
+
       "2023-06-01"
     );
   }
 
-  const payload = open
-    ? {
-        model: r.model,
+  /* ========================================
+     PROVIDER REQUEST STRUCTURE
+     ======================================== */
 
-        store: false,
+  const body = open
+    ? {
+        model:
+          r.model,
+
+        store:
+          false,
 
         input,
 
         instructions,
 
-        max_output_tokens: limit,
+        max_output_tokens:
+          limit,
 
         text: {
           format: {
-            type: "json_schema",
+            type:
+              "json_schema",
 
-            name: "core_output",
+            name:
+              "core_output",
 
-            strict: true,
+            strict:
+              true,
 
             schema
           }
         }
       }
     : {
-        model: r.model,
+        model:
+          r.model,
 
-        system: instructions,
+        system:
+          instructions,
 
-        max_tokens: limit,
+        max_tokens:
+          limit,
 
         messages: [
           {
-            role: "user",
+            role:
+              "user",
 
-            content: input
+            content:
+              input
           }
         ],
 
         output_config: {
           format: {
-            type: "json_schema",
+            type:
+              "json_schema",
 
             schema
           }
         }
       };
 
+  /* ========================================
+     SUBMIT EXTERNAL REQUEST
+     ======================================== */
+
   const res = await fetch(
     open
       ? "https://api.openai.com/v1/responses"
       : "https://api.anthropic.com/v1/messages",
+
     {
-      method: "POST",
+      method:
+        "POST",
 
       headers,
 
-      redirect: "error",
+      redirect:
+        "error",
 
-      cache: "no-store",
+      cache:
+        "no-store",
 
       signal:
         AbortSignal.timeout(
@@ -244,11 +455,17 @@ export async function requestAI(
         ),
 
       body:
-        JSON.stringify(payload)
+        JSON.stringify(body)
     }
   );
 
-  if (res.status === 429) {
+  /* ========================================
+     HANDLE PROVIDER RATE LIMITS
+     ======================================== */
+
+  if (
+    res.status === 429
+  ) {
     return null;
   }
 
@@ -258,33 +475,45 @@ export async function requestAI(
     );
   }
 
+  /* ========================================
+     READ PROVIDER RESPONSE
+     ======================================== */
+
   const data =
     await res.json();
 
-  const usage =
+  const u =
     data.usage;
 
+  /* ========================================
+     VALIDATE TOKEN USAGE
+     ======================================== */
+
   const counts = [
-    usage?.input_tokens,
+    u?.input_tokens,
 
-    usage?.output_tokens,
+    u?.output_tokens,
 
-    ...(
-      open
-        ? []
-        : [
-            usage?.cache_read_input_tokens ?? 0,
+    open
+      ? 0
+      : (
+          u?.cache_read_input_tokens ?? 0
+        ),
 
-            usage?.cache_creation_input_tokens ?? 0
-          ]
-    )
+    open
+      ? 0
+      : (
+          u?.cache_creation_input_tokens ?? 0
+        )
   ];
 
   if (
     !counts.every(
       n =>
         Number.isSafeInteger(n) &&
+
         n >= 0 &&
+
         n < 10000000
     )
   ) {
@@ -293,13 +522,9 @@ export async function requestAI(
     );
   }
 
-  const incoming =
-    counts[0] +
-    (counts[2] ?? 0) +
-    (counts[3] ?? 0);
-
-  const outgoing =
-    counts[1];
+  /* ========================================
+     VERIFY PROVIDER COMPLETION
+     ======================================== */
 
   const complete = open
     ? data.status === "completed"
@@ -318,10 +543,17 @@ export async function requestAI(
 
   let value: unknown = null;
 
+  /* ========================================
+     PARSE STRUCTURED RESPONSE
+     ======================================== */
+
   if (
     complete &&
+
     Array.isArray(parts) &&
+
     parts.length === 1 &&
+
     parts[0]?.type === (
       open
         ? "output_text"
@@ -337,10 +569,18 @@ export async function requestAI(
     }
   }
 
-  return {
-    incoming,
+  /* ========================================
+     RETURN STANDARDISED RESPONSE
+     ======================================== */
 
-    outgoing,
+  return {
+    incoming:
+      counts[0] +
+      counts[2] +
+      counts[3],
+
+    outgoing:
+      counts[1],
 
     value
   };
