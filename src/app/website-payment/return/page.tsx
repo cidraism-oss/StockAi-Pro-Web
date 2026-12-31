@@ -1,8 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { onAuthStateChanged } from "firebase/auth";
-import { clientAuth } from "@/lib/clientAuth";
+import {
+  useEffect,
+  useRef,
+  useState
+} from "react";
+
+import {
+  onAuthStateChanged
+} from "firebase/auth";
+
+import {
+  clientAuth
+} from "@/lib/clientAuth";
 
 /* ==========================================
    STOCKAI-PRO
@@ -24,23 +34,53 @@ type Payment =
     });
 
 type Domain = {
+  routing?: {
+    check: string;
+
+    records?: {
+      name: string;
+      type: string;
+      value: string;
+    }[];
+  };
+
   kind: "existing" | "subdomain";
+
   state: string;
+
   host?: string;
+
   txt?: string;
 };
 
 type Build = {
+  registration?: {
+    host: string;
+    status: string;
+    managed: boolean;
+    dns: string | null;
+  } | null;
+
   state: string;
+
   stage: string;
+
   progress: number;
+
   message: string;
+
   etaSeconds: number | null;
+
   pagesTotal: number | null;
+
   pagesChecked: number | null;
+
   checkedAt: number;
+
   validUntil: number | null;
+
   pollAfterMs: number;
+
   url: string | null;
 };
 
@@ -60,37 +100,52 @@ async function portal(
   signal: AbortSignal,
   body?: object
 ) {
-  const user = clientAuth()?.currentUser;
+  const user =
+    clientAuth()?.currentUser;
 
-  if (!user || user.uid !== uid) {
+  if (
+    !user ||
+    user.uid !== uid
+  ) {
     throw Error(
       "Sign in again with the purchasing account."
     );
   }
 
-  const token = await user.getIdToken();
+  const token =
+    await user.getIdToken();
 
   signal.throwIfAborted();
 
-  if (clientAuth()?.currentUser?.uid !== uid) {
-    throw Error("Account changed.");
+  if (
+    clientAuth()?.currentUser?.uid !== uid
+  ) {
+    throw Error(
+      "Account changed."
+    );
   }
 
   const response = await fetch(
     "/api/portal/" + path,
     {
-      method: body ? "POST" : "GET",
+      method:
+        body ? "POST" : "GET",
 
-      cache: "no-store",
+      cache:
+        "no-store",
 
-      signal: AbortSignal.any([
-        signal,
-        AbortSignal.timeout(20000)
-      ]),
+      signal:
+        AbortSignal.any([
+          signal,
+          AbortSignal.timeout(20000)
+        ]),
 
       headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json"
+        Authorization:
+          "Bearer " + token,
+
+        "Content-Type":
+          "application/json"
       },
 
       body: body
@@ -103,8 +158,12 @@ async function portal(
 
   signal.throwIfAborted();
 
-  if (clientAuth()?.currentUser?.uid !== uid) {
-    throw Error("Account changed.");
+  if (
+    clientAuth()?.currentUser?.uid !== uid
+  ) {
+    throw Error(
+      "Account changed."
+    );
   }
 
   if (!response.ok) {
@@ -123,46 +182,67 @@ async function portal(
    ========================================== */
 
 function DomainSetup({
+  registered,
   id,
   uid,
   verified,
   refresh
 }: Customer & {
   verified: boolean;
+  registered: boolean;
   refresh: () => void;
 }) {
-  const [info, setInfo] = useState<Domain>();
-  const [busy, lock] = useState(true);
-  const [error, warn] = useState("");
+  const [info, setInfo] =
+    useState<Domain>();
+
+  const [busy, lock] =
+    useState(true);
+
+  const [error, warn] =
+    useState("");
 
   const [request, send] =
-    useState<{ host?: string }>({});
+    useState<{
+      host?: string;
+    }>({});
 
   useEffect(() => {
     const c = new AbortController();
 
     lock(true);
+
     warn("");
 
     const body =
       request.host === undefined
         ? {
             id,
+
             action: "status"
           }
         : {
             id,
+
             action: "save",
+
             host: request.host,
+
             confirm: true
           };
 
-    portal("website-domain", uid, c.signal, body)
+    portal(
+      "website-domain",
+      uid,
+      c.signal,
+      body
+    )
       .then((data) => {
         if (!c.signal.aborted) {
           setInfo(data);
 
-          if (request.host !== undefined) {
+          if (
+            request.host !== undefined
+          ) {
             refresh();
           }
         }
@@ -176,11 +256,18 @@ function DomainSetup({
         }
       })
       .finally(() => {
-        if (!c.signal.aborted) lock(false);
+        if (!c.signal.aborted) {
+          lock(false);
+        }
       });
 
     return () => c.abort();
-  }, [id, uid, request, refresh]);
+  }, [
+    id,
+    uid,
+    request,
+    refresh
+  ]);
 
   const locked =
     verified ||
@@ -199,7 +286,9 @@ function DomainSetup({
       </h2>
 
       <p role="status">
-        {busy ? "Checking your address…" : error}
+        {busy
+          ? "Checking your address…"
+          : error}
       </p>
 
       {info?.host && (
@@ -208,90 +297,127 @@ function DomainSetup({
         </p>
       )}
 
+      {info?.routing &&
+        info.routing.check !== "matched" && (
+          <div className="space-y-2 break-all">
+            <p>
+              Point your domain to the hosting
+              addresses below. Keep the ownership
+              TXT record in place.
+            </p>
+
+            {info.routing.records?.map(
+              (record) => (
+                <p key={record.value}>
+                  {record.type}
+                  {" · "}
+                  {record.name}
+                  {" · "}
+                  {record.value}
+                </p>
+              )
+            ) ?? (
+              <p>
+                Contact support to confirm
+                hosting addresses.
+              </p>
+            )}
+          </div>
+        )}
+
       {locked ? (
-        <p>Domain selection locked.</p>
+        <p>
+          Domain selection locked.
+        </p>
       ) : (
         <>
           {info?.kind === "subdomain" &&
             info.state === "pending_dns" && (
               <p>
-                Address reserved. We’ll handle DNS
-                setup before publication.
+                Address reserved. We’ll handle
+                DNS setup before publication.
               </p>
             )}
 
-          {info?.kind === "existing" && (
-            <form
-              key={info.host ?? "new"}
-              className="space-y-3"
-              onSubmit={(e) => {
-                e.preventDefault();
+          {!registered &&
+            info?.kind === "existing" && (
+              <form
+                key={info.host ?? "new"}
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
 
-                send({
-                  host: String(
-                    new FormData(
-                      e.currentTarget
-                    ).get("host") ?? ""
-                  ).trim()
-                });
-              }}
-            >
-              <label className="block">
-                Enter the exact address you want
-                customers to visit
-
-                <input
-                  className="mt-2 block w-full rounded-lg bg-slate-800 p-3"
-                  required
-                  name="host"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  maxLength={240}
-                  disabled={busy}
-                  placeholder="www.yourcompany.co.za"
-                  defaultValue={info.host}
-                />
-              </label>
-
-              <label className="block">
-                <input
-                  type="checkbox"
-                  required
-                  disabled={busy}
-                />{" "}
-                I control the DNS settings for
-                this address.
-              </label>
-
-              <button
-                disabled={busy}
-                className={button}
+                  send({
+                    host: String(
+                      new FormData(
+                        e.currentTarget
+                      ).get("host") ?? ""
+                    ).trim()
+                  });
+                }}
               >
-                Save website address
-              </button>
-            </form>
-          )}
+                <label className="block">
+                  Enter the exact address you
+                  want customers to visit
+
+                  <input
+                    className="mt-2 block w-full rounded-lg bg-slate-800 p-3"
+                    required
+                    name="host"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    maxLength={240}
+                    disabled={busy}
+                    placeholder="www.yourcompany.co.za"
+                    defaultValue={info.host}
+                  />
+                </label>
+
+                <label className="block">
+                  <input
+                    type="checkbox"
+                    required
+                    disabled={busy}
+                  />{" "}
+                  I control the DNS settings
+                  for this address.
+                </label>
+
+                <button
+                  disabled={busy}
+                  className={button}
+                >
+                  Save website address
+                </button>
+              </form>
+            )}
 
           {info?.txt && (
             <div className="space-y-2 break-all rounded-xl bg-slate-900 p-4">
               <p>
-                To prove ownership, add this TXT
-                record with your DNS provider.
+                To prove ownership, add this
+                TXT record with your DNS provider.
               </p>
 
-              <p>Full record name</p>
+              <p>
+                Full record name
+              </p>
 
               <code>
                 _stockai.{info.host}
               </code>
 
-              <p>Value</p>
+              <p>
+                Value
+              </p>
 
-              <code>{info.txt}</code>
+              <code>
+                {info.txt}
+              </code>
 
               <p>
-                Leave existing website records in
-                place. Verification is pending.
+                Leave existing website records
+                in place. Verification is pending.
               </p>
             </div>
           )}
@@ -303,6 +429,7 @@ function DomainSetup({
         className={link}
         onClick={() => {
           send({});
+
           refresh();
         }}
       >
@@ -320,10 +447,17 @@ function BuildPanel({
   id,
   uid
 }: Customer) {
-  const [build, update] = useState<Build>();
-  const [error, warn] = useState(false);
-  const [attempt, retry] = useState(0);
-  const [now, tick] = useState(Date.now);
+  const [build, update] =
+    useState<Build>();
+
+  const [error, warn] =
+    useState(false);
+
+  const [attempt, retry] =
+    useState(0);
+
+  const [now, tick] =
+    useState(Date.now);
 
   const [refresh] = useState(
     () => () => retry((n) => n + 1)
@@ -332,7 +466,8 @@ function BuildPanel({
   const dialog =
     useRef<HTMLDialogElement>(null);
 
-  const shown = useRef(false);
+  const shown =
+    useRef(false);
 
   /* ========================================
      COUNTDOWN CLOCK AND DEVICE RESUME
@@ -347,6 +482,7 @@ function BuildPanel({
     const resume = () => {
       if (!document.hidden) {
         tick(Date.now());
+
         refresh();
       }
     };
@@ -403,8 +539,11 @@ function BuildPanel({
 
           typeof data.message !== "string" ||
 
-          (data.progress === 100) !==
-            (data.state === "live")
+          (
+            data.progress === 100
+          ) !== (
+            data.state === "live"
+          )
         ) {
           throw Error();
         }
@@ -414,7 +553,9 @@ function BuildPanel({
 
           Math.min(
             30000,
-            Number(data.pollAfterMs) || 10000
+
+            Number(data.pollAfterMs) ||
+              10000
           )
         );
 
@@ -432,7 +573,9 @@ function BuildPanel({
 
             !data.validUntil ||
 
-            !Number.isSafeInteger(data.validUntil)
+            !Number.isSafeInteger(
+              data.validUntil
+            )
           ) {
             throw Error();
           }
@@ -451,7 +594,10 @@ function BuildPanel({
 
             Math.min(
               delay,
-              expiry - Date.now() - 2000
+
+              expiry -
+                Date.now() -
+                2000
             )
           );
         }
@@ -460,14 +606,19 @@ function BuildPanel({
 
         update({
           ...data,
-          checkedAt: start,
-          validUntil: expiry
+
+          checkedAt:
+            start,
+
+          validUntil:
+            expiry
         });
 
         warn(false);
       } catch {
         if (!c.signal.aborted) {
           update(undefined);
+
           warn(true);
         }
       } finally {
@@ -484,9 +635,14 @@ function BuildPanel({
 
     return () => {
       c.abort();
+
       clearTimeout(timer);
     };
-  }, [id, uid, attempt]);
+  }, [
+    id,
+    uid,
+    attempt
+  ]);
 
   /* ========================================
      VERIFIED WEBSITE URL
@@ -501,7 +657,10 @@ function BuildPanel({
 
   const pending =
     !build ||
-    (build.state === "live" && !url);
+    (
+      build.state === "live" &&
+      !url
+    );
 
   /* ========================================
      ESTIMATED REMAINING TIME
@@ -520,7 +679,10 @@ function BuildPanel({
     seconds > 0
       ? Math.floor(seconds / 60) +
         ":" +
-        String(seconds % 60).padStart(2, "0")
+        String(seconds % 60).padStart(
+          2,
+          "0"
+        )
       : build?.state === "building"
         ? "Calculating…"
         : "Waiting";
@@ -547,6 +709,7 @@ function BuildPanel({
       dialog.current
     ) {
       dialog.current.showModal();
+
       shown.current = true;
     }
 
@@ -562,9 +725,11 @@ function BuildPanel({
   const opening =
     useRef<AbortController | null>(null);
 
-  const [busy, lock] = useState(false);
+  const [busy, lock] =
+    useState(false);
 
-  const [notice, notify] = useState("");
+  const [notice, notify] =
+    useState("");
 
   useEffect(() => {
     return () => {
@@ -575,7 +740,10 @@ function BuildPanel({
   async function visit() {
     /* PREVENT DUPLICATE HANDOVER REQUESTS */
 
-    if (opening.current || !url) {
+    if (
+      opening.current ||
+      !url
+    ) {
       return;
     }
 
@@ -584,7 +752,9 @@ function BuildPanel({
       Date.now() >= build.validUntil
     ) {
       tick(Date.now());
+
       refresh();
+
       return;
     }
 
@@ -593,6 +763,7 @@ function BuildPanel({
     opening.current = c;
 
     lock(true);
+
     notify("");
 
     try {
@@ -607,6 +778,7 @@ function BuildPanel({
 
         {
           id,
+
           confirm: true
         }
       );
@@ -623,7 +795,6 @@ function BuildPanel({
 
       if (
         result.accepted !== true ||
-
         result.url !== url
       ) {
         throw Error(
@@ -638,7 +809,8 @@ function BuildPanel({
 
       destination.href = url;
 
-      destination.rel = "noreferrer";
+      destination.rel =
+        "noreferrer";
 
       destination.referrerPolicy =
         "no-referrer";
@@ -710,101 +882,103 @@ function BuildPanel({
   return (
     <>
       <div className="rounded-2xl border border-cyan-400/30 bg-slate-900/80 p-5">
-        {handover || (
-          pending ? (
-            <p role="status">
-              {error
-                ? "We couldn’t refresh your build. We’ll try again automatically."
-                : "Checking your website’s progress…"}
-            </p>
-          ) : (
-            build && (
-              <>
-                <h2 className="text-xl font-semibold">
-                  {build.state === "paused"
-                    ? "Website processing is paused"
-                    : build.state === "held"
-                      ? "Your build needs attention"
-                      : build.stage === "payment"
-                        ? "Preparing your website"
-                        : "Your website build has started"}
-                </h2>
+        {handover ||
+          (
+            pending ? (
+              <p role="status">
+                {error
+                  ? "We couldn’t refresh your build. We’ll try again automatically."
+                  : "Checking your website’s progress…"}
+              </p>
+            ) : (
+              build && (
+                <>
+                  <h2 className="text-xl font-semibold">
+                    {build.state === "paused"
+                      ? "Website processing is paused"
+                      : build.state === "held"
+                        ? "Your build needs attention"
+                        : build.stage === "payment"
+                          ? "Preparing your website"
+                          : "Your website build has started"}
+                  </h2>
 
-                {/* BUILD PERCENTAGE AND CLOCK */}
+                  {/* BUILD PERCENTAGE AND CLOCK */}
 
-                <div className="my-5 flex flex-wrap items-end justify-between gap-4">
-                  <strong className="text-5xl tabular-nums text-cyan-200">
-                    {build.progress}%
-                  </strong>
+                  <div className="my-5 flex flex-wrap items-end justify-between gap-4">
+                    <strong className="text-5xl tabular-nums text-cyan-200">
+                      {build.progress}%
+                    </strong>
 
-                  <div className="text-right text-sm text-slate-300">
-                    Estimated time left
+                    <div className="text-right text-sm text-slate-300">
+                      Estimated time left
 
-                    <div className="mt-1 flex items-center justify-end gap-2 text-lg tabular-nums text-white">
-                      <svg
-                        aria-hidden="true"
-                        width="20"
-                        height="20"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <circle
-                          cx="12"
-                          cy="12"
-                          r="9"
-                        />
+                      <div className="mt-1 flex items-center justify-end gap-2 text-lg tabular-nums text-white">
+                        <svg
+                          aria-hidden="true"
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                        >
+                          <circle
+                            cx="12"
+                            cy="12"
+                            r="9"
+                          />
 
-                        <path d="M12 6v6l4 2" />
-                      </svg>
+                          <path d="M12 6v6l4 2" />
+                        </svg>
 
-                      {time}
+                        {time}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* ANIMATED PROGRESS BAR */}
+                  {/* ANIMATED PROGRESS BAR */}
 
-                <div
-                  role="progressbar"
-                  aria-label="Website build"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={build.progress}
-                  className="h-3 overflow-hidden rounded-full bg-slate-700"
-                >
                   <div
-                    style={{
-                      width: build.progress + "%"
-                    }}
-                    className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-cyan-200 transition-all duration-700 motion-reduce:transition-none"
-                  />
-                </div>
+                    role="progressbar"
+                    aria-label="Website build"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={build.progress}
+                    className="h-3 overflow-hidden rounded-full bg-slate-700"
+                  >
+                    <div
+                      style={{
+                        width:
+                          build.progress + "%"
+                      }}
+                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-cyan-200 transition-all duration-700 motion-reduce:transition-none"
+                    />
+                  </div>
 
-                {/* CURRENT ENGINE ACTIVITY */}
+                  {/* CURRENT ENGINE ACTIVITY */}
 
-                <p
-                  className="mt-4 text-cyan-100"
-                  role="status"
-                >
-                  {build.message}
-                </p>
+                  <p
+                    className="mt-4 text-cyan-100"
+                    role="status"
+                  >
+                    {build.message}
+                  </p>
 
-                {/* WEBSITE PAGE STATISTICS */}
+                  {/* WEBSITE PAGE STATISTICS */}
 
-                {build.pagesTotal !== null &&
-                  build.pagesChecked !== null && (
-                    <p className="mt-2 text-sm text-slate-300">
-                      Pages checked ·{" "}
-                      {build.pagesChecked} of{" "}
-                      {build.pagesTotal}
-                    </p>
-                  )}
-              </>
+                  {build.pagesTotal !== null &&
+                    build.pagesChecked !== null && (
+                      <p className="mt-2 text-sm text-slate-300">
+                        Pages checked ·{" "}
+                        {build.pagesChecked} of{" "}
+                        {build.pagesTotal}
+                      </p>
+                    )}
+                </>
+              )
             )
-          )
-        )}
+          )}
 
         {!url && (
           <button
@@ -827,7 +1001,9 @@ function BuildPanel({
 
         <button
           className={link + " mt-5 w-full"}
-          onClick={() => dialog.current?.close()}
+          onClick={() =>
+            dialog.current?.close()
+          }
         >
           Close
         </button>
@@ -835,12 +1011,51 @@ function BuildPanel({
 
       {/* EXISTING CUSTOMER DOMAIN MANAGEMENT */}
 
-      <DomainSetup
-        id={id}
-        uid={uid}
-        verified={verified}
-        refresh={refresh}
-      />
+      {build?.registration && (
+        <section className="rounded-xl border border-cyan-900 p-4">
+          <h2>
+            Domain · {build.registration.host}
+          </h2>
+
+          {build.registration.status ===
+          "awaiting_details" ? (
+            <a
+              className={link}
+              href="/customer-portal#domain-registration"
+            >
+              Complete your domain registration
+            </a>
+          ) : (
+            <p>
+              Registration ·{" "}
+              {build.registration.status}
+
+              {build.registration.managed
+                ? " · Managed DNS"
+                : ""}
+            </p>
+          )}
+        </section>
+      )}
+
+      {build &&
+        (
+          !build.registration ||
+          (
+            build.registration.status ===
+              "registered" &&
+            !build.registration.managed
+          )
+        ) && (
+          <DomainSetup
+            key={build.stage}
+            registered={!!build.registration}
+            id={id}
+            uid={uid}
+            verified={verified}
+            refresh={refresh}
+          />
+        )}
     </>
   );
 }
@@ -855,14 +1070,17 @@ export default function PaymentReturn() {
       state: "checking"
     });
 
-  const [attempt, retry] = useState(0);
+  const [attempt, retry] =
+    useState(0);
 
   useEffect(() => {
-    const params = new URLSearchParams(
-      window.location.search
-    );
+    const params =
+      new URLSearchParams(
+        window.location.search
+      );
 
-    const refs = params.getAll("reference");
+    const refs =
+      params.getAll("reference");
 
     const reference = refs[0];
 
@@ -873,9 +1091,9 @@ export default function PaymentReturn() {
 
       !reference ||
 
-      params
-        .getAll("trxref")
-        .some((value) => value !== reference)
+      params.getAll("trxref").some(
+        (value) => value !== reference
+      )
     ) {
       set({
         state: "error",
@@ -900,7 +1118,8 @@ export default function PaymentReturn() {
       return;
     }
 
-    let current: AbortController | undefined;
+    let current:
+      AbortController | undefined;
 
     const stop = onAuthStateChanged(
       auth,
@@ -916,7 +1135,8 @@ export default function PaymentReturn() {
           return;
         }
 
-        const c = new AbortController();
+        const c =
+          new AbortController();
 
         current = c;
 
@@ -950,10 +1170,14 @@ export default function PaymentReturn() {
           if (
             data.verified !== true ||
 
-            !["live", "test"].includes(data.mode) ||
+            ![
+              "live",
+              "test"
+            ].includes(data.mode) ||
 
             data.id !==
-              "brief-" + reference.slice(12, 76)
+              "brief-" +
+              reference.slice(12, 76)
           ) {
             throw Error(
               data.message ||
@@ -963,13 +1187,14 @@ export default function PaymentReturn() {
 
           set({
             state: data.mode,
+
             id: data.id,
+
             uid: user.uid
           });
         } catch (e) {
           if (
             !c.signal.aborted &&
-
             auth.currentUser?.uid === user.uid
           ) {
             set({
@@ -987,6 +1212,7 @@ export default function PaymentReturn() {
 
     return () => {
       current?.abort();
+
       stop();
     };
   }, [attempt]);
@@ -1019,8 +1245,8 @@ export default function PaymentReturn() {
 
         {result.state === "test" && (
           <p>
-            This test transaction does not
-            start a live build.
+            This test transaction does not start
+            a live build.
           </p>
         )}
 
@@ -1041,8 +1267,8 @@ export default function PaymentReturn() {
 
         {result.state === "error" && (
           <p>
-            {result.message} Please do not
-            pay again while checking.
+            {result.message} Please do not pay
+            again while checking.
           </p>
         )}
       </div>
