@@ -12,8 +12,11 @@ import {
 
 type Brief = {
   version: number;
+
   fingerprint: string;
+
   status: string;
+
   pending: string[];
 
   answers: Record<string, string>;
@@ -78,16 +81,22 @@ export function quotedFinance(
 
   const selected = normalise(
     options.filter(
-      key => set.has(financeId(key))
+      key =>
+        set.has(
+          financeId(key)
+        )
     )
   );
 
   if (
     set.size !== ids.length ||
+
     (
       selected.length &&
+
       (
         !set.has("ledger") ||
+
         !set.has("auth")
       )
     )
@@ -106,7 +115,9 @@ export function quotedFinance(
 
 function finance(
   key: Feature,
+
   pattern: RegExp,
+
   setup: string
 ): Rule {
   return [
@@ -456,6 +467,8 @@ function displayOnlyEmail(
 export function featurePlan(
   b: Brief
 ) {
+  let registrationRequested = false;
+
   const found =
     new Map<string, Set<string>>();
 
@@ -483,6 +496,7 @@ export function featurePlan(
 
     found.set(
       id,
+
       new Set([reason])
     );
 
@@ -504,11 +518,13 @@ export function featurePlan(
 
   add(
     "ai",
+
     "Platform requirement"
   );
 
   add(
     "voice",
+
     "Platform requirement"
   );
 
@@ -580,18 +596,15 @@ export function featurePlan(
       ) {
         /* ==================================
            INFORMATIONAL EMAIL ADDRESS
-
-           Only applies to ordinary website
-           content requests.
-
-           Explicit integration requests
-           remain subject to verification.
            ================================== */
 
         if (
           id === "email" &&
+
           b.answers.engine === "website" &&
+
           !integration &&
+
           displayOnlyEmail(part)
         ) {
           continue;
@@ -610,6 +623,19 @@ export function featurePlan(
             : part;
 
         if (rule[2].test(input)) {
+          /* WEBSITE DOMAIN REGISTRATION
+             IS PRICED SEPARATELY */
+
+          if (
+            id === "domain" &&
+
+            b.answers.engine === "website"
+          ) {
+            registrationRequested = true;
+
+            continue;
+          }
+
           add(id, source);
         }
       }
@@ -626,6 +652,7 @@ export function featurePlan(
   ) {
     if (
       key !== "sector" &&
+
       key !== "engine"
     ) {
       scan(
@@ -684,6 +711,7 @@ export function featurePlan(
 
           item.question
         );
+
       } else {
         scan(
           answer,
@@ -737,15 +765,10 @@ export function featurePlan(
     ([id, reasons]) => {
       const [
         title,
-
         kind,
-
         ,
-
         setup,
-
         recurring,
-
         dependencies = []
       ] = rules[id];
 
@@ -778,17 +801,22 @@ export function featurePlan(
      ======================================== */
 
   return {
-    version: b.version,
+    version:
+      b.version,
 
-    fingerprint: b.fingerprint,
+    fingerprint:
+      b.fingerprint,
 
-    engine: b.answers.engine,
+    engine:
+      b.answers.engine,
 
     items,
 
     checks: [...checks],
 
     reviewLinks: [...reviewLinks],
+
+    registrationRequested,
 
     domainCheckout: false,
 
