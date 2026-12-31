@@ -27,10 +27,6 @@ import {
   verifySource
 } from "./releaseSource.mjs";
 
-/* ==========================================
-   STOCKAI-PRO PRODUCTION PLANNING
-   ========================================== */
-
 type Design = {
   requirements?: unknown;
 
@@ -70,8 +66,6 @@ export function productionPlan(
     format
   } = source;
 
-  /* VERIFY APPROVED WEBSITE DESIGN */
-
   if (
     mode !== "live" ||
 
@@ -92,12 +86,10 @@ export function productionPlan(
   }
 
   const ids = design.modules.map(
-    module => module.id
+    (module) => module.id
   );
 
   const a = design.assistant;
-
-  /* MANDATORY AI AND VOICE */
 
   if (
     !ids.includes("ai") ||
@@ -117,18 +109,19 @@ export function productionPlan(
     );
   }
 
-  /* PRODUCTION DATABASE REQUIREMENTS */
-
   const database = databasePlan({
     owner,
 
     project,
 
-    mode: "live",
+    mode:
+      "live",
 
-    delivery: "production",
+    delivery:
+      "production",
 
-    approvedIds: ids
+    approvedIds:
+      ids
   });
 
   const entries = verifySource(
@@ -137,11 +130,9 @@ export function productionPlan(
     true
   );
 
-  const data =
-    Buffer.concat(chunks);
+  const data = Buffer.concat(chunks);
 
-  const files =
-    new Map<string, string>();
+  const files = new Map<string, string>();
 
   const changes: {
     path: string;
@@ -150,16 +141,7 @@ export function productionPlan(
 
   let offset = 0;
 
-  /* ========================================
-     VERIFY APPROVED SOURCE CONTENT
-     ======================================== */
-
-  for (
-    const {
-      path,
-      size
-    } of entries
-  ) {
+  for (const { path, size } of entries) {
     const text = data.toString(
       "utf8",
       offset,
@@ -168,7 +150,10 @@ export function productionPlan(
 
     offset += size;
 
-    files.set(path, text);
+    files.set(
+      path,
+      text
+    );
 
     if (!path.startsWith("src/")) {
       continue;
@@ -198,9 +183,9 @@ export function productionPlan(
       changes.push({
         path,
 
-        reason: "finance_demo"
+        reason:
+          "finance_demo"
       });
-
     } else if (
       /\b(?:mock|fixtures?|synthetic|localhost|127\.0\.0\.1|__Host-preview|STOCKAI_PREVIEW_DOMAIN)\b|\/_open\b|["']?\bdemo["']?\s*:\s*true\b|\bfunction\s+preview\s*\(/i.test(
         text
@@ -209,12 +194,11 @@ export function productionPlan(
       changes.push({
         path,
 
-        reason: "review_demo_code"
+        reason:
+          "review_demo_code"
       });
     }
   }
-
-  /* VERIFY REQUIRED FEATURE FILES */
 
   for (const id of ids) {
     if (
@@ -242,8 +226,6 @@ export function productionPlan(
       );
     }
   }
-
-  /* VERIFY NATIVE STOREFRONT SERVICES */
 
   bindStore(
     files,
@@ -277,18 +259,13 @@ export function productionPlan(
     }
   }
 
-  /* ========================================
-     VERIFY EXTERNAL INTEGRATION SCOPE
-     ======================================== */
-
   const external = design.modules
     .filter(
-      module =>
-        module.kind ===
-        "External service"
+      (module) =>
+        module.kind === "External service"
     )
     .map(
-      module => module.id
+      (module) => module.id
     )
     .sort();
 
@@ -296,7 +273,9 @@ export function productionPlan(
     JSON.stringify(external) !==
     JSON.stringify(
       design.integrations
-        .map(item => item.id)
+        .map(
+          (item) => item.id
+        )
         .sort()
     )
   ) {
@@ -305,12 +284,8 @@ export function productionPlan(
     );
   }
 
-  /* ========================================
-     IDENTIFY SUPPORTED PLATFORM SERVICES
-     ======================================== */
-
   const managed = external.filter(
-    id => {
+    (id) => {
       if (
         !supports(
           id,
@@ -336,7 +311,7 @@ export function productionPlan(
           id +
           "/route.ts"
       ].every(
-        path =>
+        (path) =>
           files.get(path) ===
           platformTemplate(
             path,
@@ -345,10 +320,6 @@ export function productionPlan(
       );
     }
   );
-
-  /* ========================================
-     REQUIRED PLATFORM CONFIGURATION
-     ======================================== */
 
   const required = new Set([
     "FIREBASE_ADMIN_PROJECT_ID",
@@ -363,7 +334,10 @@ export function productionPlan(
     );
   }
 
-  if (ids.includes("payments")) {
+  if (
+    ids.includes("payments") &&
+    !managed.includes("payments")
+  ) {
     required.add(
       "PAYSTACK_SECRET_KEY"
     );
@@ -389,68 +363,76 @@ export function productionPlan(
     );
   }
 
-  /* ========================================
-     RETURN VERIFIED PRODUCTION PLAN
-     ======================================== */
-
   return {
     schema: 1,
 
     ...(
       managed.length
         ? {
-            managedServices: managed
+            managedServices:
+              managed
           }
         : {}
     ),
 
-    root: database.root,
+    root:
+      database.root,
 
-    modules: database.approved,
+    modules:
+      database.approved,
 
     collections:
       database.collections.map(
-        collection => ({
-          name: collection.name,
+        (collection) => ({
+          name:
+            collection.name,
 
-          service: collection.service,
+          service:
+            collection.service,
 
           appendOnly:
             collection.appendOnly,
 
-          index: collection.index
+          index:
+            collection.index
         })
       ),
 
     databasePolicy: {
-      default: "deny",
+      default:
+        "deny",
 
-      clientAccess: false,
+      clientAccess:
+        false,
 
-      importDemoData: false
+      importDemoData:
+        false
     },
 
-    domain: design.domain,
+    domain:
+      design.domain,
 
     changes,
 
     finance:
-      ids.filter(financialModule)
+      ids
+        .filter(financialModule)
         .sort(),
 
     integrations:
       external
         .filter(
-          id => !managed.includes(id)
+          (id) => !managed.includes(id)
         )
         .map(
-          id => ({
+          (id) => ({
             id,
 
             state:
               "needs_project_verification",
 
-            liveAccess: false
+            liveAccess:
+              false
           })
         ),
 
@@ -458,51 +440,47 @@ export function productionPlan(
       [...required]
         .sort()
         .filter(
-          key =>
-            key ===
-            "WEBSITE_ENQUIRY_MAIL_ENABLED"
-
+          (key) =>
+            key === "WEBSITE_ENQUIRY_MAIL_ENABLED"
               ? env[key] !== "true"
-
               : !env[key]?.trim()
         ),
 
     assistant: {
-      scope: "project",
+      scope:
+        "project",
 
-      microphone: "opt-in",
+      microphone:
+        "opt-in",
 
-      textFallback: true,
+      textFallback:
+        true,
 
       allowedActions: [
         "explain",
         "draft"
       ],
 
-      requireLiveBinding: true
+      requireLiveBinding:
+        true
     },
 
     requiredChecks: [
       "tenant_isolation",
-
       "empty_live_data",
-
       "assistant_binding",
-
       "voice_consent",
-
       "domain_ownership",
-
       "production_tests"
     ],
 
-    sourceDigest: source.digest,
+    sourceDigest:
+      source.digest,
 
     manifestDigest:
-      hash(
-        JSON.stringify(entries)
-      ),
+      hash(JSON.stringify(entries)),
 
-    deploymentAuthorised: false
+    deploymentAuthorised:
+      false
   };
 }
