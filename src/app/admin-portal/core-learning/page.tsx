@@ -14,30 +14,57 @@ import {
   clientAuth
 } from "@/lib/clientAuth";
 
+/* ==========================================
+   STOCKAI-CORE INTELLIGENCE DASHBOARD
+   ========================================== */
+
 type Team = {
   team: string;
-
   features: string[];
-
   checked: number;
-
   rate: number | null;
-
   paused: boolean;
-
   revision: number;
 
   lessons: {
     issue: string;
-
     tip: string;
-
     count: number;
   }[];
 };
 
+type Sector = {
+  id: string;
+  title: string;
+  total: number;
+  repaired: number;
+  coverage: number | null;
+  available: number;
+
+  features: {
+    name: string;
+    count: number;
+  }[];
+
+  templates: {
+    key: string;
+    label: string;
+    checked: number;
+    matched: number;
+  }[];
+};
+
+type Report = {
+  rows: Team[];
+  sectors: Sector[] | null;
+};
+
 const button =
   "rounded-lg border border-cyan-400 px-4 py-2 disabled:opacity-50";
+
+/* ==========================================
+   OWNER INTELLIGENCE CONSOLE
+   ========================================== */
 
 function Console({
   user
@@ -47,8 +74,8 @@ function Console({
   const [mode, select] =
     useState("test");
 
-  const [rows, show] =
-    useState<Team[]>([]);
+  const [data, show] =
+    useState<Report | null>(null);
 
   const [busy, lock] =
     useState(false);
@@ -56,9 +83,7 @@ function Console({
   const [notice, say] =
     useState("");
 
-  async function run(
-    team?: Team
-  ) {
+  async function run(team?: Team) {
     if (busy) return;
 
     const reason = team
@@ -75,14 +100,11 @@ function Console({
 
           mode +
 
-          " builds? Enter the reason for your audit log (300 characters maximum)."
+          " builds? Enter an audit reason (300 characters maximum)."
         )?.trim()
-
       : "";
 
-    if (team && !reason) {
-      return;
-    }
+    if (team && !reason) return;
 
     if (
       reason &&
@@ -94,7 +116,6 @@ function Console({
     }
 
     lock(true);
-
     say("");
 
     try {
@@ -103,7 +124,6 @@ function Console({
 
         {
           method: "POST",
-
           cache: "no-store",
 
           headers: {
@@ -119,24 +139,14 @@ function Console({
             team
               ? {
                   mode,
-
                   action: "control",
-
-                  team:
-                    team.team,
-
-                  paused:
-                    !team.paused,
-
-                  revision:
-                    team.revision,
-
+                  team: team.team,
+                  paused: !team.paused,
+                  revision: team.revision,
                   reason
                 }
-
               : {
                   mode,
-
                   action: "list"
                 }
           )
@@ -144,55 +154,51 @@ function Console({
       );
 
       if (!res.ok) {
-        show([]);
+        show(null);
 
         return say(
           res.status === 403
             ? "Owner access required."
-
             : res.status === 409
               ? "Settings changed. Refresh the report."
-
               : "Request failed. Refresh the report."
         );
       }
 
-      const data =
-        await res.json();
+      const result = await res.json();
 
       if (!team) {
-        show(data.rows);
+        show(result);
       } else {
         show(
-          rows.map(
-            r =>
-              r.team === team.team
-                ? {
-                    ...r,
+          prev =>
+            prev && ({
+              ...prev,
 
-                    paused:
-                      data.paused,
-
-                    revision:
-                      data.revision
-                  }
-
-                : r
-          )
+              rows: prev.rows.map(
+                r =>
+                  r.team === team.team
+                    ? {
+                        ...r,
+                        paused: result.paused,
+                        revision: result.revision
+                      }
+                    : r
+              )
+            })
         );
 
         say(
           team.team +
-
           (
-            data.paused
+            result.paused
               ? " guidance paused."
               : " guidance resumed."
           )
         );
       }
     } catch {
-      show([]);
+      show(null);
 
       say(
         "Request unconfirmed. Refresh before retrying."
@@ -213,11 +219,10 @@ function Console({
         <select
           className="rounded-lg bg-slate-900 p-2"
           value={mode}
+
           onChange={e => {
             select(e.target.value);
-
-            show([]);
-
+            show(null);
             say("");
           }}
         >
@@ -242,92 +247,160 @@ function Console({
         role="status"
         className="text-cyan-200"
       >
-        {busy
-          ? "Working…"
-          : notice}
+        {busy ? "Working…" : notice}
       </p>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {rows.map(r => (
-          <article
-            key={r.team}
-            className="glass-panel space-y-3 p-5"
-          >
-            <h2 className="text-xl capitalize">
-              {r.team}
-            </h2>
+      {data && (
+        <>
+          <h2 className="text-xl">
+            Specialist experience
+          </h2>
 
-            <p>
-              {r.features.join(", ") ||
-                "Builds without another matching specialist"}
-            </p>
+          <p>
+            Eligible packages can count toward
+            multiple teams. Pausing affects
+            new assignments only. Existing
+            plans keep their guidance and
+            eligible outcomes continue to count.
+          </p>
 
-            <p>
-              {r.checked} eligible builds ·{" "}
+          <div className="grid gap-4 md:grid-cols-2">
+            {data.rows.map(r => (
+              <article
+                key={r.team}
+                className="glass-panel space-y-3 p-5"
+              >
+                <h3 className="text-xl capitalize">
+                  {r.team}
+                </h3>
 
-              {r.rate === null
-                ? "Rate unavailable"
-
-                : r.rate +
-                  "% without recorded repairs"}
-            </p>
-
-            {r.rate !== null && (
-              <progress
-                className="w-full"
-                aria-label="Without recorded repairs"
-                value={r.rate}
-                max={100}
-              />
-            )}
-
-            <p>
-              Guidance{" "}
-
-              {r.paused
-                ? "paused"
-                : "enabled"}
-            </p>
-
-            <details>
-              <summary>
-                Recorded repair categories
-                {" "}({r.lessons.length})
-              </summary>
-
-              {r.lessons.map(l => (
-                <p
-                  className="mt-2"
-                  key={l.issue}
-                >
-                  <strong>
-                    {l.issue} ·{" "}
-                    {l.count} builds
-                  </strong>
-
-                  {" "}—{" "}
-
-                  {l.tip}
+                <p>
+                  {r.features.join(", ") ||
+                    "Builds without another matching specialist"}
                 </p>
-              ))}
-            </details>
 
-            <button
-              className={button}
-              onClick={() => run(r)}
-            >
-              {r.paused
-                ? "Resume"
-                : "Pause"}{" "}
+                <p>
+                  {r.checked} eligible builds
+                  {" "}·{" "}
 
-              guidance
-            </button>
-          </article>
-        ))}
-      </div>
+                  {r.rate === null
+                    ? "Rate unavailable"
+                    : r.rate +
+                      "% without recorded repairs"}
+                </p>
+
+                {r.rate !== null && (
+                  <progress
+                    className="w-full"
+                    aria-label="Without recorded repairs"
+                    value={r.rate}
+                    max={100}
+                  />
+                )}
+
+                <p>
+                  Guidance{" "}
+                  {r.paused
+                    ? "paused"
+                    : "enabled"}
+                </p>
+
+                <details>
+                  <summary>
+                    Repair categories
+                    {" "}({r.lessons.length})
+                  </summary>
+
+                  {r.lessons.map(l => (
+                    <p
+                      className="mt-2"
+                      key={l.issue}
+                    >
+                      <strong>
+                        {l.issue} · {l.count} builds
+                      </strong>
+
+                      {" "}— {l.tip}
+                    </p>
+                  ))}
+                </details>
+
+                <button
+                  className={button}
+                  onClick={() => run(r)}
+                >
+                  {r.paused ? "Resume" : "Pause"}
+                  {" "}guidance
+                </button>
+              </article>
+            ))}
+          </div>
+
+          <h2 className="text-xl">
+            Sector experience
+          </h2>
+
+          <p>
+            Coverage measures the share of
+            catalogue modules seen in eligible
+            packages. Template matches require
+            identical source content.
+          </p>
+
+          {data.sectors
+            ? data.sectors.map(s => (
+                <details
+                  key={s.id}
+                  className="glass-panel p-4"
+                >
+                  <summary>
+                    {s.title} · {s.total} packages
+                    {" "}·{" "}
+
+                    {s.coverage === null
+                      ? "No coverage data"
+                      : s.coverage + "% module coverage"}
+                  </summary>
+
+                  <p>
+                    {s.repaired} packages needed repairs
+                    {" "}·{" "}
+                    {s.features.length} of {s.available}
+                    {" "}modules seen
+                  </p>
+
+                  <p>
+                    {s.features.map(
+                      f =>
+                        f.name +
+                        " (" +
+                        f.count +
+                        ")"
+                    ).join(", ")}
+                  </p>
+
+                  {s.templates.map(t => (
+                    <p key={t.key}>
+                      {t.label} ·{" "}
+                      {t.matched}/{t.checked} matches
+                    </p>
+                  ))}
+                </details>
+              ))
+            : (
+                <p>
+                  Sector report unavailable.
+                </p>
+              )}
+        </>
+      )}
     </fieldset>
   );
 }
+
+/* ==========================================
+   SUPER ADMIN AUTHENTICATION
+   ========================================== */
 
 export default function Page() {
   const [user, set] =
@@ -338,15 +411,12 @@ export default function Page() {
 
     if (!auth) {
       set(null);
-
       return;
     }
 
     return onAuthStateChanged(
       auth,
-
       set,
-
       () => set(null)
     );
   }, []);
@@ -357,22 +427,8 @@ export default function Page() {
         CORE Intelligence
       </h1>
 
-      <h2 className="text-xl text-cyan-200">
-        Website specialist experience
-      </h2>
-
-      <p>
-        Only verified packages eligible for
-        shared learning count. A build can
-        appear under several teams.
-        Pausing affects new assignments only.
-        Existing plans keep their guidance
-        and eligible outcomes continue to count.
-      </p>
-
       {user === undefined
         ? "Checking access…"
-
         : user
           ? (
               <Console
@@ -380,7 +436,6 @@ export default function Page() {
                 user={user}
               />
             )
-
           : (
               <a href="/signin">
                 Sign in as owner
