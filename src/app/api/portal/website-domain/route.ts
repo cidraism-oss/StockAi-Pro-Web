@@ -35,7 +35,6 @@ function reply(
 ) {
   return Response.json(
     data,
-
     {
       status,
 
@@ -62,15 +61,10 @@ function address(ip: string) {
   ) {
     return new URL(
       "https://[" + ip + "]/"
-    ).hostname.slice(
-      1,
-      -1
-    );
+    ).hostname.slice(1, -1);
   }
 
-  throw Error(
-    "Invalid address"
-  );
+  throw Error("Invalid address");
 }
 
 /* ==========================================
@@ -82,8 +76,8 @@ function addresses(raw = "") {
     ...new Set(
       raw
         .split(",")
-        .map(s =>
-          address(s.trim())
+        .map(
+          (s) => address(s.trim())
         )
     )
   ];
@@ -117,18 +111,20 @@ async function routing(host: string) {
 
     if (
       targets.length > 16 ||
+
       targets.some(
-        ip => !allowed.has(ip)
+        (ip) => !allowed.has(ip)
       )
     ) {
       return {
-        check: "configuration"
+        check:
+          "configuration"
       };
     }
-
   } catch {
     return {
-      check: "configuration"
+      check:
+        "configuration"
     };
   }
 
@@ -137,13 +133,14 @@ async function routing(host: string) {
      ======================================== */
 
   const records = targets.map(
-    value => ({
+    (value) => ({
       type:
         isIP(value) === 4
           ? "A"
           : "AAAA",
 
-      name: host,
+      name:
+        host,
 
       value
     })
@@ -154,14 +151,15 @@ async function routing(host: string) {
      ======================================== */
 
   const dns = new Resolver({
-    tries: 1,
+    tries:
+      1,
 
-    timeout: 1800
+    timeout:
+      1800
   });
 
   const timer = setTimeout(
     () => dns.cancel(),
-
     3000
   );
 
@@ -172,19 +170,20 @@ async function routing(host: string) {
 
     const results = await Promise.all(
       (
-        ["A", "AAAA"] as const
+        [
+          "A",
+          "AAAA"
+        ] as const
       ).map(
-        async type => {
+        async (type) => {
           try {
             return await dns.resolve(
               host + ".",
               type
             );
-
           } catch (e) {
             const code =
-              (e as NodeJS.ErrnoException)
-                .code;
+              (e as NodeJS.ErrnoException).code;
 
             if (
               code === "ENODATA" ||
@@ -219,7 +218,7 @@ async function routing(host: string) {
       ips.size <= 16 &&
 
       [...ips].every(
-        ip => allowed.has(ip)
+        (ip) => allowed.has(ip)
       );
 
     return {
@@ -232,14 +231,13 @@ async function routing(host: string) {
             ? "different"
             : "missing"
     };
-
   } catch {
     return {
       records,
 
-      check: "unavailable"
+      check:
+        "unavailable"
     };
-
   } finally {
     clearTimeout(timer);
   }
@@ -249,9 +247,7 @@ async function routing(host: string) {
    AUTHENTICATED CUSTOMER DOMAIN API
    ========================================== */
 
-export async function POST(
-  req: Request
-) {
+export async function POST(req: Request) {
   try {
     /* VERIFY CUSTOMER IDENTITY */
 
@@ -280,6 +276,8 @@ export async function POST(
     if (
       typeof id !== "string" ||
 
+      !/^brief-[a-f0-9]{64}$/.test(id) ||
+
       ![
         "status",
         "save"
@@ -287,7 +285,6 @@ export async function POST(
 
       (
         action === "save" &&
-
         (
           confirm !== true ||
           typeof host !== "string"
@@ -310,6 +307,28 @@ export async function POST(
        deployment verification remains
        handled by websiteDomain.
        ====================================== */
+
+    const registration =
+      await user.db.doc(
+        "coreDomainRegistrations/" + id
+      ).get();
+
+    if (
+      registration.exists &&
+      registration.get("owner") !== user.uid
+    ) {
+      throw new AccessDenied();
+    }
+
+    if (
+      registration.exists &&
+      action === "save"
+    ) {
+      throw new Blocked(
+        "Your paid domain is already selected.",
+        409
+      );
+    }
 
     const info = await websiteDomain(
       user.db,
@@ -340,16 +359,41 @@ export async function POST(
       return reply({
         ...info,
 
-        routing: await routing(
-          hostname(info.host)
-        )
+        routing:
+          await routing(
+            hostname(info.host)
+          )
       });
     }
 
     /* RETURN NORMAL DOMAIN INFORMATION */
 
-    return reply(info);
+    if (
+      registration.get("managed") === true
+    ) {
+      return reply({
+        kind:
+          info.kind,
 
+        state:
+          info.state,
+
+        host:
+          registration.get(
+            "registration.host"
+          ),
+
+        managed:
+          true,
+
+        dnsStatus:
+          registration.get(
+            "dnsStatus"
+          ) ?? null
+      });
+    }
+
+    return reply(info);
   } catch (e) {
     /* UNAUTHORISED DOMAIN REQUEST */
 
@@ -368,7 +412,8 @@ export async function POST(
     if (e instanceof Blocked) {
       return reply(
         {
-          error: e.message
+          error:
+            e.message
         },
         e.status
       );
