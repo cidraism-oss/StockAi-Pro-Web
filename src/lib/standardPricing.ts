@@ -13,31 +13,30 @@ import {
   classify
 } from "./quotes";
 
+import {
+  advancedWebsitePlan
+} from "./advancedWebsitePlan";
+
+import {
+  websitePages
+} from "./websiteCapabilities";
+
 /* ==========================================
-   STANDARD PRICING TYPES
+   STOCKAI-PRO STANDARD COMMERCIAL PRICING
    ========================================== */
 
-type Plan = ReturnType<
-  typeof featurePlan
->;
+type Plan =
+  ReturnType<typeof featurePlan>;
 
-type Brief = Parameters<
-  typeof featurePlan
->[0];
+type Brief =
+  Parameters<typeof featurePlan>[0];
 
 type Policy = {
   engines?: string[];
-
   modules?: string[];
-
   maxPages?: number;
-
   minMarginBps?: number;
 };
-
-/* ==========================================
-   STANDARD PRODUCT DESCRIPTIONS
-   ========================================== */
 
 const descriptions: Record<
   string,
@@ -68,45 +67,34 @@ export function eligibility(
   const base =
     descriptions[plan.engine];
 
-  const names = plan.items.map(
-    x => x.title
-  );
-
   const summary = [
     base,
 
-    ...names
+    ...plan.items.map(
+      x => x.title
+    )
   ].join(" · ");
 
   const maxPages =
     policy?.maxPages ?? 10;
 
-  let reason = "";
-
   const enabled =
-    policy?.engines ??
-    ["website"];
+    policy?.engines ?? ["website"];
 
   const modules =
     policy?.modules ?? [];
 
-  /* ========================================
-     COMPILE CONFIRMED CUSTOMER REQUIREMENTS
-     ======================================== */
+  /* COMPILE CUSTOMER REQUIREMENTS */
 
   const text = [
-    ...Object.values(
-      b.answers
-    ),
+    ...Object.values(b.answers),
 
     ...b.source.options
       .filter(
         (_, i) =>
           b.choices[i] === "include"
       )
-      .map(
-        x => x.text
-      ),
+      .map(x => x.text),
 
     ...b.source.followups.map(
       x => x.answer
@@ -115,51 +103,66 @@ export function eligibility(
     .join(" ")
     .toLowerCase();
 
-  /* ========================================
-     IDENTIFY NON-STANDARD REQUIREMENTS
-     ======================================== */
+  const scope =
+    plan.registrationRequested
+
+      ? text.replace(
+          /new domain|domain registration/g,
+          ""
+        )
+
+      : text;
+
+  /* ADVANCED WEBSITE SCOPE ASSESSMENT */
+
+  const advanced =
+    plan.engine === "website"
+
+      ? advancedWebsitePlan(
+          plan,
+          scope
+        )
+
+      : null;
 
   const unusual =
     /custom|bespoke|api\b|sync|migration|offline|marketplace|multi[- ]tenant|real[- ]time|payment|checkout|e-?commerce|subscription|biometric|patient|medical|new domain|domain registration|third[- ]party|automation|integrat|dashboard|database|portal|workflow|booking|upload|payroll|webhook/;
 
+  let reason = "";
+
   if (
     !base ||
-
     !Array.isArray(enabled) ||
-
-    !enabled.includes(
-      plan.engine
-    )
+    !enabled.includes(plan.engine)
   ) {
     reason =
       "Engine requires individual pricing";
+  }
 
-  } else if (
+  else if (
     plan.checks.length ||
-
     plan.reviewLinks.length ||
-
     b.pending.length
   ) {
     reason =
       "Resolve integration or scope checks";
+  }
 
-  } else if (
-    unusual.test(
-      plan.registrationRequested
+  else if (
+    advanced?.checks.length
+  ) {
+    reason =
+      advanced.checks[0];
+  }
 
-        ? text.replace(
-            /new domain|domain registration/g,
-            ""
-          )
-
-        : text
-    )
+  else if (
+    unusual.test(scope)
   ) {
     reason =
       "Check non-standard requirements";
+  }
 
-  } else if (
+  else if (
     !Array.isArray(modules) ||
 
     plan.items.some(
@@ -178,13 +181,19 @@ export function eligibility(
   ) {
     reason =
       "Verify additional modules or providers";
+  }
 
-  } else if (
+  else if (
     !Number.isSafeInteger(maxPages) ||
 
     maxPages < 1 ||
 
-    maxPages > 1000
+    maxPages >
+      (
+        plan.engine === "website"
+          ? 100
+          : 1000
+      )
   ) {
     reason =
       "Check page policy";
@@ -192,29 +201,23 @@ export function eligibility(
 
   return {
     summary,
-
     maxPages,
-
     reason
   };
 }
 
 /* ==========================================
-   STANDARD PACKAGE ASSESSMENT
+   CONFIRMED CUSTOMER ASSESSMENT
    ========================================== */
 
 export function assess(
   b: Brief,
-
   plan: Plan,
-
   policy: Policy,
 
   input: {
     standard?: boolean;
-
     pages?: number;
-
     domain?: string;
   }
 ): Assessment {
@@ -224,15 +227,12 @@ export function assess(
     reason
   } = eligibility(
     b,
-
     plan,
-
     policy
   );
 
   if (
     reason ||
-
     input.standard !== true
   ) {
     throw Error(
@@ -242,8 +242,7 @@ export function assess(
   }
 
   const assessment: Assessment = {
-    fingerprint:
-      b.fingerprint,
+    fingerprint: b.fingerprint,
 
     verified: true,
 
@@ -251,13 +250,10 @@ export function assess(
 
     rationale:
       "Customer confirmed standard package. " +
-
       summary
   };
 
-  /* ========================================
-     WEBSITE PAGE AND DOMAIN VALIDATION
-     ======================================== */
+  /* WEBSITE PAGE AND DOMAIN VERIFICATION */
 
   if (plan.engine === "website") {
     const {
@@ -276,7 +272,6 @@ export function assess(
 
       (
         domain !== "existing" &&
-
         domain !== "subdomain"
       )
     ) {
@@ -285,42 +280,44 @@ export function assess(
       );
     }
 
-    /* VERIFY PAGE COUNT AGAINST INTERVIEW */
-
-    const counts = Object
-      .values(b.answers)
-      .join(" ")
-      .matchAll(
-        /\b(\d+)\s*[- ]?pages?\b/gi
-      );
-
-    for (const match of counts) {
-      if (
-        Number(match[1]) !== pages
-      ) {
+    for (
+      const m of Object
+        .values(b.answers)
+        .join(" ")
+        .matchAll(
+          /\b(\d+)\s*[- ]?pages?\b/gi
+        )
+    ) {
+      if (Number(m[1]) !== pages) {
         throw Error(
           "Page count differs from interview"
         );
       }
     }
 
+    if (
+      !websitePages(
+        b.answers.product ?? "",
+        pages
+      )
+    ) {
+      throw Error(
+        "Confirm page names and order"
+      );
+    }
+
     Object.assign(
       assessment,
-
       {
         pages,
-
         domain
       }
     );
 
     assessment.rationale +=
       " · " +
-
       pages +
-
       " pages · " +
-
       domain;
   }
 
@@ -328,13 +325,11 @@ export function assess(
 }
 
 /* ==========================================
-   QUOTATION APPROVAL AND PROFITABILITY
+   COMMERCIAL APPROVAL AND MARGIN CONTROLS
    ========================================== */
 
 export function approval(
-  result: ReturnType<
-    typeof priceBrief
-  >,
+  result: ReturnType<typeof priceBrief>,
 
   threshold: number,
 
@@ -354,34 +349,40 @@ export function approval(
 
   const decision = classify(
     result.estimate,
-
     threshold
   );
 
-  /* ========================================
-     MINIMUM MARGIN CALCULATION
-     ======================================== */
+  /* VERIFY COMMERCIAL MARGIN */
 
   function low(
     price: number,
     cost: number
   ) {
+    if (
+      ![
+        price,
+        cost
+      ].every(
+        n =>
+          Number.isSafeInteger(n) &&
+          n >= 0
+      )
+    ) {
+      throw Error("Invalid amount");
+    }
+
     return (
       BigInt(price - cost) *
-
       BigInt(10000)
 
       <
 
       BigInt(price) *
-
       BigInt(minimum)
     );
   }
 
   const warnings: string[] = [];
-
-  /* INDIVIDUAL QUOTATION THRESHOLD */
 
   if (decision === "pending") {
     warnings.push(
@@ -389,12 +390,9 @@ export function approval(
     );
   }
 
-  /* ONCE-OFF BUILD PROFITABILITY */
-
   if (
     low(
       result.price,
-
       result.cost
     )
   ) {
@@ -403,12 +401,9 @@ export function approval(
     );
   }
 
-  /* RECURRING MONTHLY PROFITABILITY */
-
   if (
     low(
       result.monthly,
-
       result.runningCost
     )
   ) {
