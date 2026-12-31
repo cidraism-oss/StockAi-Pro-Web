@@ -1,4 +1,9 @@
 import {
+  current,
+  type Registration
+} from "@/lib/domainQuote";
+
+import {
   createHash
 } from "node:crypto";
 
@@ -26,12 +31,10 @@ import {
 
 const send = (
   data: unknown,
-
   status = 200
 ) =>
   Response.json(
     data,
-
     {
       status,
 
@@ -65,7 +68,6 @@ async function handle(
           error:
             "Customer sign-in required."
         },
-
         403
       );
     }
@@ -89,11 +91,9 @@ async function handle(
       req.method === "POST";
 
     const body = post
-
       ? await req
           .json()
           .catch(() => null)
-
       : null;
 
     return await db.runTransaction(
@@ -124,7 +124,6 @@ async function handle(
               error:
                 "Customer account required."
             },
-
             403
           );
         }
@@ -144,7 +143,6 @@ async function handle(
               error:
                 "Save a brief first."
             },
-
             409
           );
         }
@@ -185,28 +183,22 @@ async function handle(
               error:
                 "Resolve the latest brief's open decisions first."
             },
-
             409
           );
         }
 
         const id =
           "brief-" +
-
           hash([
             uid,
-
             version,
-
             doc.fingerprint
           ]);
 
         if (
           post &&
-
           (
             body?.id !== id ||
-
             body.confirm !== true
           )
         ) {
@@ -215,7 +207,6 @@ async function handle(
               error:
                 "Reload the latest version."
             },
-
             409
           );
         }
@@ -268,28 +259,22 @@ async function handle(
 
           if (
             status !== "automatic" &&
-
             status !== "approved"
           ) {
             return send({
               version,
-
               id,
-
               status
             });
           }
 
           const decision =
             status === "approved"
-
               ? q.decision
-
               : null;
 
           if (
             status === "approved" &&
-
             !decision
           ) {
             throw Error(
@@ -315,7 +300,6 @@ async function handle(
                 (
                   line: {
                     label: string;
-
                     price: number;
                   },
 
@@ -326,25 +310,19 @@ async function handle(
 
                   price:
                     decision
-
                       ? decision.prices[i]
-
                       : line.price
                 })
               ),
 
             monthly:
               decision
-
                 ? decision.monthly
-
                 : q.monthly,
 
             price:
               decision
-
                 ? decision.total
-
                 : total(
                     q.lines.map(
                       (
@@ -365,9 +343,7 @@ async function handle(
 
         const checking = {
           version,
-
           id,
-
           status: "checking"
         };
 
@@ -391,9 +367,7 @@ async function handle(
         const offer =
           eligibility(
             brief,
-
             plan,
-
             policy
           );
 
@@ -404,16 +378,37 @@ async function handle(
 
         const key = hash([
           id,
-
           rateVersion,
-
           offer,
-
           policy
         ]);
 
+        const registrar = (
+          await tx.get(
+            db.doc(
+              "settings/domainRegistrar"
+            )
+          )
+        ).get("config");
+
+        const suffixes: string[] =
+          registrar?.enabled &&
+          plan.engine === "website" &&
+          uid !== process.env.CORE_TEST_CUSTOMER_UID
+            ? registrar.rates.map(
+                (r: {
+                  suffix: string;
+                }) => r.suffix
+              )
+            : [];
+
         if (!post) {
           return send({
+            suffixes,
+
+            registrationRequested:
+              plan.registrationRequested,
+
             version,
 
             id,
@@ -427,9 +422,7 @@ async function handle(
 
             summary:
               offer.reason
-
                 ? ""
-
                 : offer.summary,
 
             maxPages:
@@ -443,7 +436,6 @@ async function handle(
               error:
                 "Pricing changed. Load the latest offer."
             },
-
             409
           );
         }
@@ -468,6 +460,83 @@ async function handle(
             Date.now()
         };
 
+        let registration:
+          Registration | undefined;
+
+        let cost = 0;
+
+        if (
+          plan.registrationRequested &&
+          body.standard &&
+          body.domain !== "new"
+        ) {
+          return send(
+            {
+              error:
+                "Your brief asks for a new domain. Select a registration or revise the brief."
+            },
+            409
+          );
+        }
+
+        if (body.domain === "new") {
+          if (
+            !body.standard ||
+            !suffixes.length ||
+            typeof body.token !== "string" ||
+            !/^\w{20}$/.test(body.token)
+          ) {
+            return send(
+              {
+                error:
+                  "Check domain availability first."
+              },
+              409
+            );
+          }
+
+          const record = (
+            await tx.get(
+              db.collection(
+                "coreDomainOffers"
+              ).doc(body.token)
+            )
+          ).data();
+
+          if (
+            !record ||
+            record.uid !== uid ||
+            record.id !== id ||
+            !(record.expires > Date.now())
+          ) {
+            return send(
+              {
+                error:
+                  "Check this domain again."
+              },
+              409
+            );
+          }
+
+          try {
+            cost = current(
+              registrar,
+              record.registration
+            ).cost;
+
+            registration =
+              record.registration;
+          } catch {
+            return send(
+              {
+                error:
+                  "Domain pricing changed. Refresh and check again."
+              },
+              409
+            );
+          }
+        }
+
         let assessment;
 
         let result;
@@ -476,11 +545,9 @@ async function handle(
 
         const threshold =
           config.exists
-
             ? config.get(
                 "threshold"
               )
-
             : 1000000;
 
         try {
@@ -491,8 +558,25 @@ async function handle(
 
             policy,
 
-            body
+            registration
+              ? {
+                  ...body,
+                  domain: "existing"
+                }
+              : body
           );
+
+          if (registration) {
+            assessment.registration = {
+              ...registration,
+              cost
+            };
+
+            assessment.rationale +=
+              " · Register " +
+              registration.host +
+              " for one year";
+          }
 
           result = priceBrief(
             uid,
@@ -518,15 +602,10 @@ async function handle(
         } catch (e) {
           const details =
             assessment?.pages
-
               ? " · " +
-
                 assessment.pages +
-
                 " pages · " +
-
                 assessment.domain
-
               : "";
 
           tx.create(
@@ -541,12 +620,9 @@ async function handle(
               reason:
                 (
                   e instanceof Error
-
                     ? e.message
-
                     : "Verify pricing"
                 ) +
-
                 details
             }
           );
@@ -556,12 +632,17 @@ async function handle(
 
         const {
           status,
-
           warnings
         } = decision;
 
         const record = {
           ...result.estimate,
+
+          ...(
+            registration
+              ? { registration }
+              : {}
+          ),
 
           created:
             Date.now(),
@@ -573,7 +654,6 @@ async function handle(
           reason:
             [
               ...warnings,
-
               result.estimate.reason
             ].join(" | "),
 
@@ -597,7 +677,6 @@ async function handle(
 
         tx.create(
           quote,
-
           record
         );
 
@@ -629,7 +708,6 @@ async function handle(
         error:
           "Pricing unavailable. Refresh to check the saved result."
       },
-
       503
     );
   }
@@ -637,6 +715,5 @@ async function handle(
 
 export {
   handle as GET,
-
   handle as POST
 };
