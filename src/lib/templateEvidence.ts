@@ -1,10 +1,6 @@
 import "server-only";
 
 import {
-  createHash
-} from "node:crypto";
-
-import {
   library
 } from "./componentLibrary";
 
@@ -23,18 +19,24 @@ import {
   financeIds
 } from "./featurePlan";
 
+import {
+  digest,
+  fingerprint
+} from "./knowledgePrivacy";
+
+/* ==========================================
+   STOCKAI-CORE TEMPLATE EVIDENCE
+   ========================================== */
+
 export const groups: Record<
   string,
   string
 > = {
-  config:
-    "Build configuration",
+  config: "Build configuration",
 
-  assistant:
-    "Assistant and API",
+  assistant: "Assistant and API",
 
-  voice:
-    "Voice widget",
+  voice: "Voice widget",
 
   ...Object.fromEntries(
     financeIds.map(
@@ -46,6 +48,10 @@ export const groups: Record<
   )
 };
 
+/* ==========================================
+   VERIFY GENERATED TEMPLATE CONTENT
+   ========================================== */
+
 export function compareTemplates(
   entries: unknown,
   pages: unknown,
@@ -53,10 +59,9 @@ export function compareTemplates(
 ) {
   if (
     !Array.isArray(entries) ||
-
     !entries.length ||
-
-    entries.length > 512
+    entries.length > 512 ||
+    !Array.isArray(features)
   ) {
     return null;
   }
@@ -64,17 +69,17 @@ export function compareTemplates(
   const files =
     new Map<string, string>();
 
+  /* REJECT DUPLICATE OR INVALID FILES */
+
   for (const e of entries) {
     if (
       typeof e?.path !== "string" ||
 
+      !e.path.trim() ||
+
       files.has(e.path) ||
 
-      typeof e.digest !== "string" ||
-
-      !/^[a-f0-9]{64}$/.test(
-        e.digest
-      )
+      !fingerprint(e.digest)
     ) {
       return null;
     }
@@ -85,21 +90,14 @@ export function compareTemplates(
     );
   }
 
-  function matches(
+  /* VERIFY EXACT SOURCE MATCH */
+
+  const matches = (
     path: string,
     source: string | null
-  ) {
-    return (
-      source !== null &&
-
-      files.get(path) ===
-        createHash("sha256")
-          .update(
-            JSON.stringify(source)
-          )
-          .digest("hex")
-    );
-  }
+  ) =>
+    typeof source === "string" &&
+    files.get(path) === digest(source);
 
   try {
     const checks: Record<
@@ -125,11 +123,7 @@ export function compareTemplates(
           p =>
             matches(
               p,
-
-              demoSource(
-                p,
-                pages
-              )
+              demoSource(p, pages)
             )
         ),
 
@@ -139,6 +133,8 @@ export function compareTemplates(
           widget
         )
     };
+
+    /* VERIFY FINANCIAL COMPONENTS */
 
     for (const id of financeIds) {
       if (!features.includes(id)) {
@@ -157,11 +153,7 @@ export function compareTemplates(
         p =>
           matches(
             p,
-
-            demoSource(
-              p,
-              pages
-            )
+            demoSource(p, pages)
           )
       );
     }
