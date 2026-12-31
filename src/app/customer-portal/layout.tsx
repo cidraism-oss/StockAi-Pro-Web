@@ -1,3 +1,7 @@
+import DomainRegistration from "./DomainRegistration";
+
+import SocialLinks from "./SocialLinks";
+
 import type {
   Metadata
 } from "next";
@@ -11,6 +15,8 @@ import InstallDashboard from "./InstallDashboard";
 import MyWebsites from "./MyWebsites";
 
 import WebsiteBilling from "./WebsiteBilling";
+
+import Fulfilment from "./Fulfilment";
 
 import MerchantPayments from "./MerchantPayments";
 
@@ -29,16 +35,20 @@ import ServiceDesk from "../../components/ServiceDesk";
    ========================================== */
 
 export const metadata: Metadata = {
-  manifest: "/portal.webmanifest",
+  manifest:
+    "/portal.webmanifest",
 
   icons: {
-    apple: "/portal-icon?size=180"
+    apple:
+      "/portal-icon?size=180"
   },
 
   appleWebApp: {
-    capable: true,
+    capable:
+      true,
 
-    title: "StockAI-Pro"
+    title:
+      "StockAI-Pro"
   }
 };
 
@@ -126,6 +136,10 @@ export default function CustomerLayout({
 
       <MyWebsites />
 
+      {/* SOCIAL MEDIA MANAGEMENT */}
+
+      <SocialLinks />
+
       {/* CUSTOMER BILLING INFORMATION */}
 
       <WebsiteBilling />
@@ -134,9 +148,17 @@ export default function CustomerLayout({
 
       <WebsiteFeatures />
 
+      {/* DOMAIN REGISTRATION */}
+
+      <DomainRegistration />
+
       {/* MERCHANT PAYMENT CONNECTIONS */}
 
       <MerchantPayments />
+
+      {/* COLLECTION AND DELIVERY MANAGEMENT */}
+
+      <Fulfilment />
 
       {/* WEBSITE REVISION UPDATES */}
 
