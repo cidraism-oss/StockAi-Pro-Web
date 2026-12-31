@@ -1,6 +1,17 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import {
+  current
+} from "./domainQuote";
+
+import {
+  available,
+  connect
+} from "./domainsRegistrar";
+
+import {
+  randomUUID
+} from "node:crypto";
 
 import {
   FieldValue,
@@ -36,12 +47,7 @@ type Payment = {
   email: string;
   mode: Mode;
   reference: string;
-
-  state:
-    | "initialising"
-    | "pending"
-    | "verified";
-
+  state: "initialising" | "pending" | "verified";
   url?: string;
 };
 
@@ -71,10 +77,7 @@ function returnUrl() {
       throw Error();
     }
 
-    return (
-      url.origin +
-      "/website-payment/return"
-    );
+    return url.origin + "/website-payment/return";
   } catch {
     throw new Blocked(
       "Payment return address is not configured.",
@@ -91,11 +94,7 @@ function keyFor(mode: Mode) {
   const key =
     process.env.PAYSTACK_SECRET_KEY;
 
-  if (
-    !key?.startsWith(
-      "sk_" + mode + "_"
-    )
-  ) {
+  if (!key?.startsWith("sk_" + mode + "_")) {
     throw new Blocked(
       "Payment provider unavailable.",
       503
@@ -115,8 +114,7 @@ async function paystack(
   body?: object
 ) {
   const response = await fetch(
-    "https://api.paystack.co/transaction/" +
-      path,
+    "https://api.paystack.co/transaction/" + path,
     {
       method: body ? "POST" : "GET",
 
@@ -124,8 +122,7 @@ async function paystack(
 
       cache: "no-store",
 
-      signal:
-        AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(15000),
 
       headers: {
         Authorization:
@@ -165,8 +162,7 @@ function checkoutUrl(value: string) {
   const url = new URL(value);
 
   if (
-    url.origin !==
-      "https://checkout.paystack.com" ||
+    url.origin !== "https://checkout.paystack.com" ||
     url.username ||
     url.password ||
     url.pathname === "/"
@@ -238,9 +234,7 @@ export async function startWebsitePayment(
 
   /* VERIFY PAYMENT ACTIVATION SWITCH */
 
-  if (
-    process.env.CORE_WEBSITE_CHECKOUT !== mode
-  ) {
+  if (process.env.CORE_WEBSITE_CHECKOUT !== mode) {
     throw new Blocked(
       "Website checkout is disabled.",
       409
@@ -271,6 +265,57 @@ export async function startWebsitePayment(
      RESERVE PAYMENT TRANSACTION
      ======================================== */
 
+  const initial = (
+    await db.doc(
+      "coreAgreements/" + id
+    ).get()
+  ).data();
+
+  if (
+    !initial ||
+    initial.owner !== uid
+  ) {
+    throw new AccessDenied();
+  }
+
+  const registration =
+    initial.terms?.registration;
+
+  if (
+    registration &&
+    initial.paymentStatus !== "verified"
+  ) {
+    try {
+      if (mode !== "live") {
+        throw Error();
+      }
+
+      current(
+        (
+          await db.doc(
+            "settings/domainRegistrar"
+          ).get()
+        ).get("config"),
+
+        registration
+      );
+
+      if (
+        !await available(
+          registration.host,
+          await connect()
+        )
+      ) {
+        throw Error();
+      }
+    } catch {
+      throw new Blocked(
+        "Registration is unavailable or changed. Check your domain before paying.",
+        409
+      );
+    }
+  }
+
   const payment = await db.runTransaction(
     async (tx) => {
       await checkAccount(
@@ -285,9 +330,7 @@ export async function startWebsitePayment(
         platform,
         engines
       ] = await tx.getAll(
-        db.doc(
-          "coreAgreements/" + id
-        ),
+        db.doc("coreAgreements/" + id),
 
         ref,
 
@@ -300,19 +343,51 @@ export async function startWebsitePayment(
 
       /* VERIFY AGREEMENT OWNERSHIP */
 
-      if (
-        !a ||
-        a.owner !== uid
-      ) {
+      if (!a || a.owner !== uid) {
         throw new AccessDenied();
+      }
+
+      if (
+        initial.digest !== a.digest ||
+        initial.paymentStatus !== a.paymentStatus
+      ) {
+        throw new Blocked(
+          "Refresh your agreement.",
+          409
+        );
+      }
+
+      if (
+        a.terms?.registration &&
+        a.paymentStatus !== "verified"
+      ) {
+        try {
+          current(
+            (
+              await tx.get(
+                db.doc("settings/domainRegistrar")
+              )
+            ).get("config"),
+
+            a.terms.registration
+          );
+        } catch {
+          throw new Blocked(
+            "Registration settings changed.",
+            409
+          );
+        }
       }
 
       /* VERIFY PLATFORM OPERATING STATUS */
 
       if (
         !platform.exists ||
+
         platform.get("maintenance") === true ||
+
         engines.get("core") !== true ||
+
         engines.get("website") !== true
       ) {
         throw new Blocked(
@@ -362,13 +437,15 @@ export async function startWebsitePayment(
          ==================================== */
 
       if (saved.exists) {
-        const old =
-          saved.data() as Payment;
+        const old = saved.data() as Payment;
 
         if (
           old.id !== id ||
+
           old.mode !== mode ||
+
           !matches(a, old) ||
+
           old.email !== p.email
         ) {
           throw new Blocked(
@@ -454,9 +531,7 @@ export async function startWebsitePayment(
 
   if (payment.url) {
     return {
-      url:
-        checkoutUrl(payment.url),
-
+      url: checkoutUrl(payment.url),
       mode
     };
   }
@@ -518,9 +593,7 @@ export async function startWebsitePayment(
 
       /* PAYMENT MAY ALREADY BE VERIFIED */
 
-      if (
-        saved.get("state") === "verified"
-      ) {
+      if (saved.get("state") === "verified") {
         return {
           verified: true,
           mode
@@ -528,8 +601,7 @@ export async function startWebsitePayment(
       }
 
       if (
-        saved.get("state") !==
-          "initialising"
+        saved.get("state") !== "initialising"
       ) {
         throw new Blocked(
           "Check payment status.",
@@ -539,7 +611,6 @@ export async function startWebsitePayment(
 
       tx.update(ref, {
         state: "pending",
-
         url
       });
 
@@ -578,8 +649,11 @@ export async function verifyWebsitePayment(
 
   if (
     !p ||
+
     p.uid !== uid ||
+
     p.id !== id ||
+
     (
       expectedReference !== undefined &&
       p.reference !== expectedReference
@@ -595,13 +669,13 @@ export async function verifyWebsitePayment(
       "test",
       "live"
     ].includes(p.mode) ||
+
     !/^stockai-web-[a-f0-9]{64}-[a-f0-9-]{36}$/.test(
       p.reference
     ) ||
+
     !p.reference.startsWith(
-      "stockai-web-" +
-      id.slice(6) +
-      "-"
+      "stockai-web-" + id.slice(6) + "-"
     )
   ) {
     throw new Blocked(
@@ -610,59 +684,54 @@ export async function verifyWebsitePayment(
     );
   }
 
-  /* PREVENT REPEATED VERIFICATION */
+  // A verified callback can repair missing
+  // portal history without charging again.
 
-  if (p.state === "verified") {
-    return {
-      verified: true,
-      mode: p.mode
-    };
-  }
+  if (p.state !== "verified") {
+    if (
+      ![
+        "initialising",
+        "pending"
+      ].includes(p.state)
+    ) {
+      throw new AccessDenied();
+    }
 
-  if (
-    ![
-      "initialising",
-      "pending"
-    ].includes(p.state)
-  ) {
-    throw new AccessDenied();
-  }
-
-  /* ========================================
-     REQUEST PAYSTACK CONFIRMATION
-     ======================================== */
-
-  const data = await paystack(
-    p.mode,
-    "verify/" + p.reference
-  );
-
-  if (data.status !== "success") {
-    throw new Blocked(
-      "Payment not confirmed. Check again before paying.",
-      409
+    const data = await paystack(
+      p.mode,
+      "verify/" + p.reference
     );
-  }
 
-  /* ========================================
-     VERIFY PAYMENT DETAILS
-     ======================================== */
+    if (data.status !== "success") {
+      throw new Blocked(
+        "Payment not confirmed. Check again before paying.",
+        409
+      );
+    }
 
-  if (
-    data.reference !== p.reference ||
-    data.domain !== p.mode ||
-    data.currency !== "ZAR" ||
-    data.amount !== p.amount ||
-    typeof data.customer?.email !==
-      "string" ||
-    data.customer.email
-      .trim()
-      .toLowerCase() !== p.email
-  ) {
-    throw new Blocked(
-      "Payment details require review. Do not pay again.",
-      409
-    );
+    /* ======================================
+       VERIFY PAYMENT DETAILS
+       ====================================== */
+
+    if (
+      data.reference !== p.reference ||
+
+      data.domain !== p.mode ||
+
+      data.currency !== "ZAR" ||
+
+      data.amount !== p.amount ||
+
+      typeof data.customer?.email !== "string" ||
+
+      data.customer.email.trim().toLowerCase()
+        !== p.email
+    ) {
+      throw new Blocked(
+        "Payment details require review. Do not pay again.",
+        409
+      );
+    }
   }
 
   const agreement = db.doc(
@@ -689,13 +758,19 @@ export async function verifyWebsitePayment(
 
       if (
         !matches(a, p) ||
-        saved.get("reference") !==
-          p.reference ||
+
+        saved.get("reference") !== p.reference ||
+
         saved.get("uid") !== uid ||
+
         saved.get("mode") !== p.mode ||
+
         saved.get("email") !== p.email ||
+
         saved.get("amount") !== p.amount ||
+
         saved.get("digest") !== p.digest ||
+
         saved.get("project") !== p.project
       ) {
         throw new Blocked(
@@ -704,22 +779,30 @@ export async function verifyWebsitePayment(
         );
       }
 
-      /* REPEATED CALLBACK PROTECTION */
+      const verified =
+        saved.get("state") === "verified";
 
-      if (
-        saved.get("state") === "verified"
-      ) {
-        return {
-          verified: true,
-          mode: p.mode
-        };
-      }
+      if (verified) {
+        if (
+          p.mode === "live" &&
+          (
+            a?.paymentStatus !== "verified" ||
+            a.paymentReference !== p.reference
+          )
+        ) {
+          throw new Blocked(
+            "Verified payment requires reconciliation.",
+            409
+          );
+        }
+      } else if (
+        p.state === "verified" ||
 
-      if (
         ![
           "initialising",
           "pending"
         ].includes(saved.get("state")) ||
+
         a?.paymentStatus !== (
           p.mode === "test"
             ? "test_only"
@@ -735,17 +818,126 @@ export async function verifyWebsitePayment(
       const now =
         FieldValue.serverTimestamp();
 
+      if (p.mode === "live") {
+        const history =
+          db.collection("payments");
+
+        const row =
+          history.doc(p.reference);
+
+        const existing =
+          await tx.get(row);
+
+        const byReference =
+          await tx.get(
+            history
+              .where(
+                "reference",
+                "==",
+                p.reference
+              )
+              .limit(2)
+          );
+
+        const prior = existing.exists
+          ? existing
+          : byReference.docs[0];
+
+        if (prior) {
+          const d = prior.data();
+
+          if (
+            byReference.docs.some(
+              (doc) => doc.id !== prior.id
+            ) ||
+
+            !d ||
+
+            d.customerId !== uid ||
+
+            d.reference !== p.reference ||
+
+            d.amountCents !== p.amount ||
+
+            d.currency !== "ZAR" ||
+
+            d.mode !== "live" ||
+
+            d.status !== "success" ||
+
+            d.agreementId !== id
+          ) {
+            throw new Blocked(
+              "Payment history conflict. Contact support before retrying.",
+              409
+            );
+          }
+        } else {
+          const paidAt = verified
+            ? saved.get("verifiedAt")
+            : now;
+
+          if (
+            verified &&
+            typeof paidAt?.toMillis !== "function"
+          ) {
+            throw new Blocked(
+              "Check original verification date.",
+              409
+            );
+          }
+
+          tx.create(row, {
+            customerId: uid,
+
+            agreementId: id,
+
+            project: p.project,
+
+            reference: p.reference,
+
+            title: "Website build",
+
+            appId: "Website build",
+
+            productType: "website",
+
+            status: "success",
+
+            mode: "live",
+
+            currency: "ZAR",
+
+            provider: "paystack",
+
+            amount: p.amount / 100,
+
+            amountCents: p.amount,
+
+            onceOffCents: p.amount,
+
+            createdAt: paidAt,
+
+            paidAt
+          });
+        }
+      }
+
+      if (verified) {
+        return {
+          verified: true,
+          mode: p.mode
+        };
+      }
+
       /* UPDATE PAYMENT RECORD */
 
       tx.update(ref, {
-        state:
-          "verified",
+        state: "verified",
 
-        verifiedAt:
-          now,
+        verifiedAt: now,
 
-        url:
-          FieldValue.delete()
+        url: FieldValue.delete()
       });
 
       /* ====================================
@@ -756,6 +948,33 @@ export async function verifyWebsitePayment(
          ==================================== */
 
       if (p.mode === "live") {
+        if (a?.terms?.registration) {
+          tx.create(
+            db.doc(
+              "coreDomainRegistrations/" + id
+            ),
+            {
+              owner: uid,
+
+              job: id,
+
+              reference: p.reference,
+
+              registration:
+                a.terms.registration,
+
+              status:
+                "awaiting_details",
+
+              mailDue:
+                Date.now(),
+
+              createdAt:
+                now
+            }
+          );
+        }
+
         tx.update(agreement, {
           paymentStatus:
             "verified",
