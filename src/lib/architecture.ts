@@ -19,8 +19,7 @@ import {
    ========================================== */
 
 type Input = {
-  brief:
-    Parameters<typeof featurePlan>[0];
+  brief: Parameters<typeof featurePlan>[0];
 
   quoted: string[];
 
@@ -32,9 +31,7 @@ type Input = {
 
   advice: {
     summary: string;
-
     steps: string[];
-
     questions: string[];
   };
 };
@@ -45,11 +42,8 @@ type Input = {
 
 const targets: Record<string, string> = {
   website: "Responsive website",
-
   apps: "Mobile app",
-
   software: "Desktop application",
-
   business: "Business workspace"
 };
 
@@ -82,28 +76,17 @@ export function architecture({
 
   if (
     !Object.hasOwn(targets, engine) ||
-
     !ids.has(engine) ||
-
     ids.size !== quoted.length ||
-
     !ids.has("ai") ||
-
     !ids.has("voice") ||
-
     ids.has("domain") ||
-
     items.some(
       item => !ids.has(item.id)
     ) ||
-
-    brief.status !==
-      "Customer confirmed" ||
-
+    brief.status !== "Customer confirmed" ||
     brief.pending.length ||
-
     !advice.steps.length ||
-
     advice.questions.length
   ) {
     throw Error(
@@ -119,21 +102,15 @@ export function architecture({
     web &&
     (
       !pages ||
-
       !Number.isSafeInteger(pages) ||
-
       pages < 1 ||
-
       pages > 100 ||
-
       ![
         "existing",
         "subdomain"
       ].includes(domain ?? "") ||
-
       ids.has("subdomain") !==
         (domain === "subdomain") ||
-
       ids.has("extraPage") !==
         (pages > 4)
     )
@@ -202,6 +179,7 @@ export function architecture({
       (
         web &&
         [
+          "domainRegistration",
           "subdomain",
           "extraPage"
         ].includes(id)
