@@ -618,20 +618,33 @@ export async function issueWebsiteInvoice(
 
         counter,
 
-        db.doc("settings/websiteBilling"),
+        db.doc(
+          "settings/websiteBilling"
+        ),
 
-        db.doc("customers/" + o.owner),
+        db.doc(
+          "customers/" + o.owner
+        ),
 
-        db.doc("coreAgreements/" + o.job),
+        db.doc(
+          "coreAgreements/" + o.job
+        ),
 
-        db.doc("coreWebsitePayments/" + o.job),
+        db.doc(
+          "coreWebsitePayments/" + o.job
+        ),
 
-        db.doc("appBuilderPurchases/" + o.project)
+        db.doc(
+          "appBuilderPurchases/" + o.project
+        )
       );
 
       const a = agreement.data();
+
       const p = payment.data();
+
       const s = settings.data();
+
       const c = profile.data();
 
       const t = a?.terms;
@@ -642,7 +655,9 @@ export async function issueWebsiteInvoice(
 
       requireValue(
         a &&
+
         p &&
+
         t &&
 
         o.currency === "ZAR" &&
@@ -853,9 +868,11 @@ export async function issueWebsiteInvoice(
           );
 
           return {
-            label: text(row.label, 240),
+            label:
+              text(row.label, 240),
 
-            amount: row.price
+            amount:
+              row.price
           };
         }
       );
@@ -876,17 +893,21 @@ export async function issueWebsiteInvoice(
 
       if (fee) {
         lines.push({
-          label: "Website rights fee",
+          label:
+            "Website rights fee",
 
-          amount: fee
+          amount:
+            fee
         });
       }
 
       if (t.adjustment) {
         lines.push({
-          label: "Agreed price adjustment",
+          label:
+            "Agreed price adjustment",
 
-          amount: t.adjustment
+          amount:
+            t.adjustment
         });
       }
 
@@ -982,17 +1003,88 @@ export async function issueWebsiteInvoice(
       const filename =
         number + ".pdf";
 
+      // Stage the charge alongside the invoice.
+      // Only the finance review process may
+      // approve tax and choose when income
+      // is recognised.
+
+      const eventId =
+        "website-" + hash(p.reference);
+
+      const event = db.doc(
+        "financeBooks/stockai/verifiedEvents/" +
+        eventId
+      );
+
+      requireValue(
+        !(await tx.get(event)).exists
+      );
+
+      tx.create(event, {
+        provider:
+          "paystack",
+
+        reference:
+          p.reference,
+
+        kind:
+          "charge",
+
+        product:
+          "website",
+
+        mode:
+          "live",
+
+        status:
+          "success",
+
+        currency:
+          "ZAR",
+
+        verified:
+          true,
+
+        cents:
+          o.amount,
+
+        vatCents:
+          vat ?? 0,
+
+        taxMode:
+          s.taxMode,
+
+        taxReviewed:
+          false,
+
+        reviewStatus:
+          "pending",
+
+        at:
+          paidAt,
+
+        invoiceNumber:
+          number,
+
+        invoicePath:
+          invoiceRef.path,
+
+        agreementId:
+          o.job
+      });
+
       /* ====================================
          SAVE SEQUENTIAL INVOICE COUNTER
          ==================================== */
 
       tx.set(
         counter,
-
         {
-          last: last + 1,
+          last:
+            last + 1,
 
-          updated: issuedAt
+          updated:
+            issuedAt
         }
       );
 
@@ -1002,7 +1094,6 @@ export async function issueWebsiteInvoice(
 
       tx.create(
         invoiceRef,
-
         {
           ...invoice,
 
@@ -1010,17 +1101,26 @@ export async function issueWebsiteInvoice(
 
           pdf,
 
-          currency: "ZAR",
+          currency:
+            "ZAR",
 
-          owner: o.owner,
+          owner:
+            o.owner,
 
-          reviewId: id,
+          reviewId:
+            id,
 
-          project: o.project,
+          project:
+            o.project,
 
-          paymentReference: p.reference,
+          paymentReference:
+            p.reference,
 
-          taxMode: s.taxMode
+          financeEventId:
+            eventId,
+
+          taxMode:
+            s.taxMode
         }
       );
 
@@ -1030,21 +1130,23 @@ export async function issueWebsiteInvoice(
 
       tx.update(
         ref,
-
         {
           invoice: {
-            state: "ready",
+            state:
+              "ready",
 
             number,
 
             filename,
 
-            path: invoiceRef.path,
+            path:
+              invoiceRef.path,
 
             issuedAt
           },
 
-          updated: issuedAt
+          updated:
+            issuedAt
         }
       );
 
