@@ -1,32 +1,23 @@
 import "server-only";
 
-import {
-  createHash
-} from "node:crypto";
-
 import type {
   Firestore,
   Transaction,
   DocumentSnapshot
 } from "firebase-admin/firestore";
 
-import {
-  modules
-} from "./databaseSchema";
+import { modules } from "./databaseSchema";
+import { learn } from "./specialists";
+import { recordSector } from "./sectorMemory";
 
 import {
-  learn
-} from "./specialists";
+  scopeKey,
+  type Scope
+} from "./knowledgePrivacy";
 
-import {
-  recordSector
-} from "./sectorMemory";
-
-type Scope = {
-  owner: string;
-  project: string;
-  mode: "test" | "live";
-};
+/* ==========================================
+   STOCKAI-CORE DEVELOPMENT MEMORY
+   ========================================== */
 
 type Outcome = {
   stage: string;
@@ -36,45 +27,23 @@ type Outcome = {
   receipts: Record<string, string>;
 };
 
+/* PROJECT DEVELOPMENT HISTORY */
+
 function history(
   db: Firestore,
   scope: Scope
 ) {
-  if (
-    !scope.owner ||
-
-    !scope.project ||
-
-    !["test", "live"].includes(
-      scope.mode
-    )
-  ) {
-    throw Error(
-      "Invalid scope"
-    );
-  }
-
-  const key = createHash("sha256")
-    .update(
-      JSON.stringify([
-        scope.owner,
-        scope.project,
-        scope.mode
-      ])
-    )
-    .digest("hex");
-
   return db
-    .collection(
-      "coreNeuralProjects"
-    )
-    .doc(key)
-    .collection(
-      "outcomes"
-    );
+    .collection("coreNeuralProjects")
+    .doc(scopeKey(scope))
+    .collection("outcomes");
 }
 
-function consent(
+/* ==========================================
+   CUSTOMER KNOWLEDGE SHARING PERMISSIONS
+   ========================================== */
+
+export function consent(
   id: string,
   scope: Scope,
   agreement: DocumentSnapshot,
@@ -87,22 +56,17 @@ function consent(
   const fingerprint =
     agreement.get("fingerprint");
 
-  const declared =
-    original.get("at");
+  const at = original.get("at");
 
   if (
     !Number.isSafeInteger(version) ||
-
+    version < 1 ||
     typeof fingerprint !== "string" ||
-
     !fingerprint ||
+    !Number.isSafeInteger(at) ||
+    at <= 0 ||
 
-    !Number.isSafeInteger(declared) ||
-
-    declared <= 0 ||
-
-    agreement.get("owner") !==
-      scope.owner ||
+    agreement.get("owner") !== scope.owner ||
 
     agreement.get("receipt.project") !==
       scope.project ||
@@ -120,75 +84,48 @@ function consent(
     return false;
   }
 
-  const declarationsValid = [
-    original,
-    rights
-  ].every(
-    d =>
-      d.exists &&
-
-      d.get("owner") ===
-        scope.owner &&
-
-      d.get("version") ===
-        version &&
-
-      d.get("fingerprint") ===
-        fingerprint &&
-
-      d.get("at") ===
-        declared &&
-
-      d.get("kind") ===
-        "standard" &&
-
-      d.get("state") ===
-        "cleared" &&
-
-      d.get("share") === true &&
-
-      d.get("fee") === 0
-  );
-
-  const agreementValid = [
-    "terms",
-    "receipt"
-  ].every(
-    k =>
-      agreement.get(
-        k + ".id"
-      ) === id &&
-
-      agreement.get(
-        k + ".version"
-      ) === version &&
-
-      agreement.get(
-        k + ".mode"
-      ) === scope.mode &&
-
-      agreement.get(
-        k + ".rights.kind"
-      ) === "standard" &&
-
-      agreement.get(
-        k + ".rights.share"
-      ) === true &&
-
-      agreement.get(
-        k + ".rights.declaredAt"
-      ) === declared &&
-
-      agreement.get(
-        k + ".rights.fee"
-      ) === 0
-  );
-
   return (
-    declarationsValid &&
-    agreementValid
+    [original, rights].every(
+      d =>
+        d.exists &&
+        d.get("owner") === scope.owner &&
+        d.get("version") === version &&
+        d.get("fingerprint") === fingerprint &&
+        d.get("at") === at &&
+        d.get("kind") === "standard" &&
+        d.get("state") === "cleared" &&
+        d.get("share") === true &&
+        d.get("fee") === 0
+    ) &&
+
+    ["terms", "receipt"].every(
+      k =>
+        agreement.get(k + ".id") === id &&
+
+        agreement.get(k + ".version") ===
+          version &&
+
+        agreement.get(k + ".mode") ===
+          scope.mode &&
+
+        agreement.get(k + ".rights.kind") ===
+          "standard" &&
+
+        agreement.get(k + ".rights.share") ===
+          true &&
+
+        agreement.get(
+          k + ".rights.declaredAt"
+        ) === at &&
+
+        agreement.get(k + ".rights.fee") === 0
+    )
   );
 }
+
+/* ==========================================
+   RECORD DEVELOPMENT EXPERIENCE
+   ========================================== */
 
 export async function remember(
   db: Firestore,
@@ -205,53 +142,41 @@ export async function remember(
     receipts
   } = outcome;
 
-  const job = db.collection(
-    "coreBuildJobs"
-  ).doc(id);
+  const job = db
+    .collection("coreBuildJobs")
+    .doc(id);
 
-  const target = history(
-    db,
-    scope
-  ).doc(
-    id +
-    "-" +
-    stage +
-    "-" +
-    attempt
-  );
+  const target = history(db, scope)
+    .doc(id + "-" + stage + "-" + attempt);
 
   const event = {
     stage,
-
     attempt,
-
     at,
-
     ok,
-
     version: 2,
-
     shared: false
   };
+
+  /* RECORD INTERMEDIATE TASK OUTCOMES */
 
   if (
     stage !== "tests" &&
     stage !== "packageDemo"
   ) {
     tx.set(target, event);
-
     return;
   }
 
+  /* ========================================
+     RETRIEVE DEVELOPMENT EVIDENCE
+     ======================================== */
+
   const artifacts =
-    job.collection(
-      "artifacts"
-    );
+    job.collection("artifacts");
 
   const repair =
-    artifacts.doc(
-      "repair-v1"
-    );
+    artifacts.doc("repair-v1");
 
   const [
     arch,
@@ -259,90 +184,67 @@ export async function remember(
     report,
     ...attempts
   ] = await tx.getAll(
-    artifacts.doc(
-      "architecture-v1"
-    ),
+    artifacts.doc("architecture-v1"),
 
-    artifacts.doc(
-      "source-v1"
-    ),
+    artifacts.doc("source-v1"),
 
     repair,
 
-    ...[
-      1,
-      2,
-      3
-    ].map(
+    ...[1, 2, 3].map(
       n =>
-        repair.collection(
-          "attempts"
-        ).doc(String(n))
+        repair
+          .collection("attempts")
+          .doc(String(n))
     )
   );
 
-  const design =
-    arch.get("design");
+  const design = arch.get("design");
+  const digest = report.get("digest");
+  const patches = report.get("patches");
 
-  const digest =
-    report.get("digest");
+  const rows = attempts.filter(
+    d =>
+      d.exists &&
+      d.get("base") === receipts.generate
+  );
 
-  const patches =
-    report.get("patches");
+  /* CLASSIFY DEVELOPMENT REPAIRS */
 
-  const rows =
-    attempts.filter(
-      d =>
-        d.exists &&
-        d.get("base") ===
-          receipts.generate
+  const issues = rows.map(d => {
+    const text = String(
+      d.get("issue") ?? ""
     );
 
-  const issues = rows.map(
-    d => {
-      const value = String(
-        d.get("issue") ?? ""
-      );
+    return (
+      text.match(/^TS\d{3,6}\b/)?.[0] ??
 
-      return (
-        value.match(
-          /^TS\d{3,6}\b/
-        )?.[0] ??
+      (
+        /translation/i.test(text)
+          ? "translations"
+          : /import/i.test(text)
+            ? "imports"
+            : "other"
+      )
+    );
+  });
 
-        (
-          /translation/i.test(value)
-            ? "translations"
-
-            : /import/i.test(value)
-              ? "imports"
-
-              : "other"
-        )
-      );
-    }
-  );
+  /* ========================================
+     VALIDATE COMPLETED DEVELOPMENT
+     ======================================== */
 
   const verified =
     ok &&
 
     design?.engine === "website" &&
-
     design.needsReview === false &&
 
-    arch.get("owner") ===
-      scope.owner &&
-
-    arch.get("project") ===
-      scope.project &&
-
-    arch.get("mode") ===
-      scope.mode &&
-
+    arch.get("owner") === scope.owner &&
+    arch.get("project") === scope.project &&
+    arch.get("mode") === scope.mode &&
     arch.get("quoteId") === id &&
 
     receipts.design ===
-      "architecture-v1-" +
-      arch.get("digest") &&
+      "architecture-v1-" + arch.get("digest") &&
 
     source.get("digest") ===
       arch.get("digest") &&
@@ -363,79 +265,56 @@ export async function remember(
     report.get("base") ===
       receipts.generate &&
 
-    report.get("status") ===
-      "checked" &&
+    report.get("status") === "checked" &&
 
-    /^[a-f0-9]{64}$/.test(
-      digest
-    ) &&
+    /^[a-f0-9]{64}$/.test(digest) &&
 
     receipts.tests ===
       "checked-v1-" + digest &&
 
     Array.isArray(patches) &&
 
-    patches.length ===
-      rows.length &&
+    patches.length === rows.length &&
 
     patches.every(
-      (patch, index) =>
-        patch === String(index + 1) &&
-
-        rows[index].id === patch &&
-
-        rows[index].get("status") ===
-          "saved"
+      (p, i) =>
+        p === String(i + 1) &&
+        rows[i].id === p &&
+        rows[i].get("status") === "saved"
     ) &&
 
-    Array.isArray(
-      design.screens
-    ) &&
-
-    Array.isArray(
-      design.modules
-    ) &&
+    Array.isArray(design.screens) &&
+    Array.isArray(design.modules) &&
 
     design.modules.every(
-      (
-        m: {
-          id: string
-        }
-      ) =>
+      (m: { id: string }) =>
         typeof m?.id === "string" &&
-
-        Object.hasOwn(
-          modules,
-          m.id
-        )
+        Object.hasOwn(modules, m.id)
     );
 
   const features: string[] =
     verified
-
       ? design.modules
           .map(
-            (
-              m: {
-                id: string
-              }
-            ) => m.id
+            (m: { id: string }) => m.id
           )
           .sort()
-
       : [];
 
   let packaged = false;
-
   let shared = false;
+
+  /* ========================================
+     VERIFIED PACKAGE KNOWLEDGE EXTRACTION
+     ======================================== */
 
   if (
     verified &&
     stage === "packageDemo"
   ) {
-    const rights = db.collection(
-      "coreRights"
-    ).doc(id);
+    const rights = db
+      .collection("coreRights")
+      .doc(id);
 
     const [
       release,
@@ -444,22 +323,23 @@ export async function remember(
       original,
       prior
     ] = await tx.getAll(
-      artifacts.doc(
-        "package-v1"
-      ),
+      artifacts.doc("package-v1"),
 
-      db.collection(
-        "coreAgreements"
-      ).doc(id),
+      db.collection("coreAgreements")
+        .doc(id),
 
       rights,
 
-      rights.collection(
-        "events"
-      ).doc("declaration"),
+      rights
+        .collection("events")
+        .doc("declaration"),
 
       target
     );
+
+    if (prior.exists) {
+      return;
+    }
 
     packaged =
       /^package-v1-[a-f0-9]{64}$/.test(
@@ -472,32 +352,31 @@ export async function remember(
       release.get("base") ===
         receipts.generate &&
 
-      release.get("digest") ===
-        digest &&
+      release.get("digest") === digest &&
 
-      release.get("owner") ===
-        scope.owner &&
+      release.get("owner") === scope.owner &&
 
       release.get("project") ===
         scope.project &&
 
-      release.get("mode") ===
-        scope.mode;
+      release.get("mode") === scope.mode;
 
-    if (prior.exists) {
-      return;
-    }
+    /* ==================================================
+       RECORD PERMITTED INDUSTRY AND SPECIALIST EXPERIENCE
+       ================================================== */
 
     if (
       packaged &&
 
-      arch.get(
-        "learningRecorded"
-      ) !== true &&
+      arch.get("learningRecorded") !== true &&
 
-      arch.get(
-        "learningBlocked"
-      ) !== true &&
+      arch.get("learningBlocked") !== true &&
+
+      design.version ===
+        agreement.get("terms.version") &&
+
+      design.fingerprint ===
+        agreement.get("fingerprint") &&
 
       consent(
         id,
@@ -507,108 +386,71 @@ export async function remember(
         original
       )
     ) {
-      if (
-        design.version ===
-          agreement.get("terms.version") &&
-
-        design.fingerprint ===
-          agreement.get("fingerprint")
-      ) {
-        await recordSector(
-          db,
-
-          tx,
-
-          scope.mode,
-
-          scope.owner,
-
-          design.version,
-
-          design.fingerprint,
-
-          features,
-
-          rows.length > 0,
-
-          release.get("entries"),
-
-          design.screens
-        );
-      }
+      await recordSector(
+        db,
+        tx,
+        scope.mode,
+        scope.owner,
+        design.version,
+        design.fingerprint,
+        features,
+        rows.length > 0,
+        release.get("entries"),
+        design.screens
+      );
 
       learn(
         db,
-
         tx,
-
         scope.mode,
-
         features,
-
         issues
       );
 
-      tx.update(
-        arch.ref,
-
-        {
-          learningRecorded: true
-        }
-      );
+      tx.update(arch.ref, {
+        learningRecorded: true,
+        learningRecordedAt: at
+      });
 
       shared = true;
     }
   }
 
-  tx.set(
-    target,
+  /* ========================================
+     SAVE DEVELOPMENT MEMORY
+     ======================================== */
 
-    {
-      ...event,
+  tx.set(target, {
+    ...event,
 
-      issues,
+    issues,
+    checked: verified,
+    shared,
 
-      checked: verified,
-
-      shared,
-
-      ...(
-        verified
-
-          ? {
-              pages:
-                design.screens.length,
-
-              files:
-                source.get("total"),
-
-              features,
-
-              repairs:
-                rows.length,
-
-              packaged
-            }
-
-          : {}
-      )
-    }
-  );
+    ...(
+      verified
+        ? {
+            pages: design.screens.length,
+            files: source.get("total"),
+            features,
+            repairs: rows.length,
+            packaged
+          }
+        : {}
+    )
+  });
 }
+
+/* ==========================================
+   RETRIEVE RECENT VERIFIED DEVELOPMENTS
+   ========================================== */
 
 export async function recentBuilds(
   db: Firestore,
   scope: Scope
 ) {
-  const result = await history(
-    db,
-    scope
-  )
-    .orderBy(
-      "at",
-      "desc"
-    )
+  const result = await history(db, scope)
+    .orderBy("at", "desc")
     .limit(60)
     .get();
 
@@ -616,25 +458,13 @@ export async function recentBuilds(
     .filter(
       d =>
         d.get("checked") === true &&
-
         d.get("packaged") === true
     )
-    .map(
-      d => ({
-        pages:
-          d.get("pages"),
-
-        files:
-          d.get("files"),
-
-        features:
-          d.get("features"),
-
-        repairs:
-          d.get("repairs"),
-
-        issues:
-          d.get("issues")
-      })
-    );
+    .map(d => ({
+      pages: d.get("pages"),
+      files: d.get("files"),
+      features: d.get("features"),
+      repairs: d.get("repairs"),
+      issues: d.get("issues")
+    }));
 }
