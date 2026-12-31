@@ -1,17 +1,10 @@
 import { randomUUID } from "node:crypto";
-
 import { FieldValue } from "firebase-admin/firestore";
-
 import { database } from "@/lib/store";
-
-import { routes } from "@/lib/aiProviders";
-
+import { revisionProvider } from "@/lib/websiteRevisionPlan";
 import { validId } from "@/lib/engineQueue";
-
 import { safeId } from "@/lib/projectFinance";
-
 import { hash } from "@/lib/previewAccess.mjs";
-
 import { inspect } from "@/lib/buildGuard";
 
 import {
@@ -26,15 +19,8 @@ import {
 } from "@/lib/websiteRevisionSource";
 
 export const dynamic = "force-dynamic";
-
 export const runtime = "nodejs";
-
 export const maxDuration = 90;
-
-/* ==========================================
-   STOCKAI CORE
-   AUTOMATED WEBSITE REGENERATION WORKER
-   ========================================== */
 
 function reply(
   state: string,
@@ -78,12 +64,8 @@ export async function GET(req: Request) {
       .collection("coreWebsiteRevisions")
       .where("mode", "==", mode);
 
-    /* ======================================
-       CLAIM NEXT WEBSITE MODIFICATION
-       ====================================== */
-
     const claim = await db.runTransaction(
-      async (tx) => {
+      async tx => {
         const [
           flags,
           platform,
@@ -100,45 +82,34 @@ export async function GET(req: Request) {
           platform.get("maintenance") === true ||
           platform.get("demosPaused") === true
         ) {
-          return {
-            state: "paused"
-          };
+          return { state: "paused" };
         }
 
         const now = Date.now();
 
-        /* Find interrupted or planned work */
-
-        const row =
-          (
-            await tx.get(
-              queue
-                .where("status", "==", "generating")
-                .where("leaseUntil", "<=", now)
-                .orderBy("leaseUntil")
-                .limit(1)
-            )
-          ).docs[0] ??
-
-          (
-            await tx.get(
-              queue
-                .where("status", "==", "planned")
-                .where("updated", "<=", now)
-                .orderBy("updated")
-                .limit(1)
-            )
-          ).docs[0];
+        const row = (
+          await tx.get(
+            queue
+              .where("status", "==", "generating")
+              .where("leaseUntil", "<=", now)
+              .orderBy("leaseUntil")
+              .limit(1)
+          )
+        ).docs[0] ?? (
+          await tx.get(
+            queue
+              .where("status", "==", "planned")
+              .where("updated", "<=", now)
+              .orderBy("updated")
+              .limit(1)
+          )
+        ).docs[0];
 
         if (!row) {
-          return {
-            state: "idle"
-          };
+          return { state: "idle" };
         }
 
         const ref = row.ref;
-
-        /* Safe processing hold */
 
         function hold(reason: string) {
           tx.update(ref, {
@@ -149,15 +120,10 @@ export async function GET(req: Request) {
             updated: now
           });
 
-          return {
-            state: "held"
-          };
+          return { state: "held" };
         }
 
         const d = row.data();
-
-        /* An interrupted AI request may
-           already have incurred a charge. */
 
         if (d.status === "generating") {
           return hold(
@@ -176,28 +142,16 @@ export async function GET(req: Request) {
         } = d;
 
         const index = d.generatedCount ?? 0;
-
         const attempts = d.fileAttempts ?? 0;
-
-        /* ====================================
-           VALIDATE GENERATION RECORD
-           ==================================== */
 
         if (
           !validId(job) ||
-
           !safeId(owner) ||
-
           !safeId(project) ||
-
           d.mode !== mode ||
-
           d.reviewId !== row.id ||
-
           !safeId(planningRun) ||
-
           typeof sourceReceipt !== "string" ||
-
           !/^package-v1-[a-f0-9]{64}$/.test(
             sourceReceipt
           ) ||
@@ -213,27 +167,17 @@ export async function GET(req: Request) {
           ) ||
 
           !Array.isArray(changes) ||
-
           !Number.isSafeInteger(index) ||
-
           index < 0 ||
-
           index >= changes.length ||
-
           !Number.isSafeInteger(attempts) ||
-
           attempts < 0 ||
-
           attempts >= 3
         ) {
           return hold(
             "invalid_generation_record"
           );
         }
-
-        /* ====================================
-           SELECT REPLACEMENT STORAGE LOCATION
-           ==================================== */
 
         const target = ref
           .collection("replacements")
@@ -254,54 +198,46 @@ export async function GET(req: Request) {
           target
         );
 
-        /* Prevent duplicate replacement files */
-
         if (existing.exists) {
           return hold("replacement_conflict");
         }
 
-        /* ====================================
-           VALIDATE CUSTOMER AND PLANNING DATA
-           ==================================== */
-
         if (
+          (
+            plan.get("changesHash") !== undefined &&
+            plan.get("changesHash") !== hash(
+              JSON.stringify(
+                changes.map(c => [
+                  c.path,
+                  c.digest,
+                  c.instruction
+                ])
+              )
+            )
+          ) ||
+
           plan.get("valid") !== true ||
-
           plan.get("outcome") !== "planned" ||
-
           plan.get("notesHash") !== notesHash ||
-
-          plan.get("sourceReceipt") !==
-            sourceReceipt ||
-
-          review.get("state") !==
-            "changes_requested" ||
-
-          review.get("receipt") !==
-            sourceReceipt ||
+          plan.get("sourceReceipt") !== sourceReceipt ||
+          review.get("state") !== "changes_requested" ||
+          review.get("receipt") !== sourceReceipt ||
 
           [plan, review].some(
-            (s) =>
+            s =>
               s.get("owner") !== owner ||
               s.get("project") !== project ||
               s.get("job") !== job ||
               s.get("mode") !== mode
           ) ||
 
-          typeof review.get("notes") !==
-            "string" ||
-
-          hash(review.get("notes")) !==
-            notesHash
+          typeof review.get("notes") !== "string" ||
+          hash(review.get("notes")) !== notesHash
         ) {
           return hold(
             "review_or_plan_changed"
           );
         }
-
-        /* ====================================
-           VERIFY CURRENT REVISION PERMISSION
-           ==================================== */
 
         const verified = await revisionInput(
           db,
@@ -314,9 +250,8 @@ export async function GET(req: Request) {
           return hold("allowance_changed");
         }
 
-        /* Recheck content restrictions */
-
-        const rules = guard.get("rules") ?? [];
+        const rules =
+          guard.get("rules") ?? [];
 
         if (!validRules(rules)) {
           return hold("invalid_rules");
@@ -331,13 +266,7 @@ export async function GET(req: Request) {
           return hold("policy_review");
         }
 
-        /* Select configured AI provider */
-
-        const route = routes("repair")[0];
-
         const leaseUntil = now + 120000;
-
-        /* Claim exclusive processing rights */
 
         tx.update(ref, {
           status: "generating",
@@ -350,7 +279,6 @@ export async function GET(req: Request) {
 
         return {
           state: "generating",
-
           ref,
           target,
           owner,
@@ -358,16 +286,12 @@ export async function GET(req: Request) {
           job,
           sourceReceipt,
           changes,
-
           sourceFileCount: d.sourceFileCount,
-
           planningRun,
           notesHash,
           index,
           rules,
-          route,
           leaseUntil,
-
           attempts: attempts + 1,
 
           checks: [
@@ -385,10 +309,6 @@ export async function GET(req: Request) {
     if (!claim.ref) {
       return reply(claim.state);
     }
-
-    /* ======================================
-       RETRIEVE LATEST VERIFIED WEBSITE SOURCE
-       ====================================== */
 
     const {
       ref,
@@ -408,27 +328,17 @@ export async function GET(req: Request) {
       | undefined;
 
     let failure = "invalid_source_or_plan";
-
     let requestId = "";
 
     try {
       const files = await readRevisionInput(
         db,
-
         job,
-
-        {
-          owner,
-          project,
-          mode
-        },
-
+        { owner, project, mode },
         sourceReceipt
       );
 
-      if (
-        files.size !== claim.sourceFileCount
-      ) {
+      if (files.size !== claim.sourceFileCount) {
         throw Error("Source count changed");
       }
 
@@ -439,43 +349,38 @@ export async function GET(req: Request) {
         rules: claim.rules
       };
 
-      /* Validate unique request identity */
-
       requestId = revisionRequestId(
         input,
         index
       );
 
-      if (
-        claim.leaseUntil - Date.now() < 60000
-      ) {
+      if (claim.leaseUntil - Date.now() < 60000) {
         throw Error("Expired claim");
       }
 
       failure = "generation_outcome_unknown";
 
-      /* ====================================
-         GENERATE COMPLETE REPLACEMENT FILE
-         ==================================== */
-
       result = await generateRevisionFile(
         input,
         index,
-        claim.route
+
+        revisionProvider(
+          db,
+          ref,
+          token,
+          claim.leaseUntil,
+          claim.checks,
+          "repair"
+        )
       );
     } catch {
-      // An uncertain provider outcome
-      // requires reconciliation.
+      // Uncertain provider outcomes need review.
     }
 
     const output = result;
 
-    /* ======================================
-       TRANSACTIONAL SOURCE AND COST STORAGE
-       ====================================== */
-
     const state = await db.runTransaction(
-      async (tx) => {
+      async tx => {
         const run = ref
           .collection("generationRuns")
           .doc(token);
@@ -490,16 +395,12 @@ export async function GET(req: Request) {
           target
         );
 
-        /* Prevent duplicate usage records */
-
         if (prior.exists) {
           return "recorded";
         }
 
         const current = await tx.getAll(
-          ...claim.checks.map(
-            (s) => s.ref
-          )
+          ...claim.checks.map(s => s.ref)
         );
 
         const verified = await revisionInput(
@@ -511,53 +412,28 @@ export async function GET(req: Request) {
 
         const now = Date.now();
 
-        /* Check current worker ownership */
-
         const owns =
           row.get("status") === "generating" &&
           row.get("token") === token;
 
-        /* ====================================
-           REVALIDATE SOURCE AND PERMISSIONS
-           ==================================== */
-
         const valid =
           owns &&
-
           !existing.exists &&
-
-          row.get("leaseUntil") ===
-            claim.leaseUntil &&
-
+          row.get("leaseUntil") === claim.leaseUntil &&
           claim.leaseUntil > now &&
-
-          row.get("planningRun") ===
-            claim.planningRun &&
-
+          row.get("planningRun") === claim.planningRun &&
           row.get("sourceFileCount") ===
             claim.sourceFileCount &&
-
-          row.get("notesHash") ===
-            claim.notesHash &&
-
-          row.get("sourceReceipt") ===
-            sourceReceipt &&
-
+          row.get("notesHash") === claim.notesHash &&
+          row.get("sourceReceipt") === sourceReceipt &&
           row.get("owner") === owner &&
-
           row.get("project") === project &&
-
           row.get("job") === job &&
-
           row.get("mode") === mode &&
+          (row.get("generatedCount") ?? 0) === index &&
 
-          (
-            row.get("generatedCount") ?? 0
-          ) === index &&
-
-          JSON.stringify(
-            row.get("changes")
-          ) === JSON.stringify(changes) &&
+          JSON.stringify(row.get("changes")) ===
+            JSON.stringify(changes) &&
 
           verified?.allowed === true &&
 
@@ -572,10 +448,6 @@ export async function GET(req: Request) {
 
         const usage = output?.usage ?? null;
 
-        /* ====================================
-           STORE GENERATION EXECUTION HISTORY
-           ==================================== */
-
         tx.create(run, {
           owner,
           project,
@@ -585,23 +457,15 @@ export async function GET(req: Request) {
           index,
           requestId,
           usage,
-
           outcome: output?.state ?? failure,
-
           valid,
-
           created: now
         });
-
-        /* ====================================
-           RECORD AI PROVIDER EXPENDITURE
-           ==================================== */
 
         if (usage) {
           const counters = {
             tokens: FieldValue.increment(
-              usage.incoming +
-              usage.outgoing
+              usage.incoming + usage.outgoing
             ),
 
             costCents: FieldValue.increment(
@@ -618,43 +482,26 @@ export async function GET(req: Request) {
           );
 
           tx.update(
-            db.doc(
-              "coreBuildJobs/" + job
-            ),
-
+            db.doc("coreBuildJobs/" + job),
             counters
           );
 
           tx.set(
-            db.doc(
-              "coreProjectUsage/" + key
-            ),
-
+            db.doc("coreProjectUsage/" + key),
             {
               owner,
               project,
               mode,
-
               ...counters,
-
               updated: now
             },
-
-            {
-              merge: true
-            }
+            { merge: true }
           );
         }
-
-        /* Protect newer worker ownership */
 
         if (!owns) {
           return "lost";
         }
-
-        /* ====================================
-           CONTROL WORKFLOW PROGRESSION
-           ==================================== */
 
         function finish(
           status: string,
@@ -664,27 +511,23 @@ export async function GET(req: Request) {
         ) {
           tx.update(ref, {
             status,
-
             reason,
-
             updated: now + delay,
-
             token: null,
-
             leaseUntil: null,
 
-            ...(saved
-              ? {
-                  generatedCount: index + 1,
-                  fileAttempts: 0
-                }
-              : {})
+            ...(
+              saved
+                ? {
+                    generatedCount: index + 1,
+                    fileAttempts: 0
+                  }
+                : {}
+            )
           });
 
           return status;
         }
-
-        /* Source or permissions changed */
 
         if (!valid) {
           return finish(
@@ -693,16 +536,9 @@ export async function GET(req: Request) {
           );
         }
 
-        /* Uncertain generation failure */
-
         if (!output) {
-          return finish(
-            "held",
-            failure
-          );
+          return finish("held", failure);
         }
-
-        /* Recheck request identity */
 
         if (output.requestId !== requestId) {
           return finish(
@@ -710,10 +546,6 @@ export async function GET(req: Request) {
             "request_mismatch"
           );
         }
-
-        /* ====================================
-           CONTROLLED RATE LIMIT RECOVERY
-           ==================================== */
 
         if (output.state === "rate_limited") {
           return claim.attempts >= 3
@@ -728,8 +560,6 @@ export async function GET(req: Request) {
               );
         }
 
-        /* Invalid or unsupported source */
-
         if (output.state === "held") {
           return finish(
             "held",
@@ -737,27 +567,14 @@ export async function GET(req: Request) {
           );
         }
 
-        /* ====================================
-           SAVE COMPLETE REPLACEMENT FILE
-           ==================================== */
-
         tx.create(target, {
           ...output.replacement,
-
           index,
-
           sourceReceipt,
-
           planningRun: claim.planningRun,
-
           generationRun: token,
-
           created: now
         });
-
-        /* ====================================
-           CONTINUE OR COMPLETE GENERATION
-           ==================================== */
 
         return finish(
           index + 1 === changes.length
@@ -765,9 +582,7 @@ export async function GET(req: Request) {
             : "planned",
 
           "",
-
           0,
-
           true
         );
       }
@@ -775,9 +590,6 @@ export async function GET(req: Request) {
 
     return reply(state);
   } catch {
-    return reply(
-      "generation_unavailable",
-      503
-    );
+    return reply("generation_unavailable", 503);
   }
 }
