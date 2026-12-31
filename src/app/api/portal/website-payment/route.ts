@@ -51,9 +51,7 @@ function printable(
 
   return (
     text.length > 0 &&
-
     text.length <= limit &&
-
     /^[\x20-\x7e\xa0-\xff]+$/.test(text)
   );
 }
@@ -65,10 +63,7 @@ function printable(
 function vat(value: unknown) {
   return (
     typeof value === "string" &&
-
-    /^4\d{9}$/.test(
-      value.trim()
-    )
+    /^4\d{9}$/.test(value.trim())
   );
 }
 
@@ -80,14 +75,17 @@ function reply(
   data: object,
   status = 200
 ) {
-  return Response.json(data, {
-    status,
+  return Response.json(
+    data,
+    {
+      status,
 
-    headers: {
-      "Cache-Control":
-        "private, no-store"
+      headers: {
+        "Cache-Control":
+          "private, no-store"
+      }
     }
-  });
+  );
 }
 
 /* ==========================================
@@ -122,10 +120,7 @@ export async function POST(req: Request) {
       id,
       action,
       confirm
-    } = await readJson(
-      req,
-      2048
-    );
+    } = await readJson(req, 2048);
 
     /* VALIDATE ORIGINAL AGREEMENT ID */
 
@@ -174,11 +169,10 @@ export async function POST(req: Request) {
        ====================================== */
 
     if (
-      process.env.CORE_TEST_CUSTOMER_UID !==
-      uid
+      process.env.CORE_TEST_CUSTOMER_UID !== uid
     ) {
       await db.runTransaction(
-        async tx => {
+        async (tx) => {
           const agreement = (
             await tx.get(
               db.doc(
@@ -191,18 +185,15 @@ export async function POST(req: Request) {
 
           if (
             !agreement ||
-
             agreement.owner !== uid
           ) {
             throw new AccessDenied();
           }
 
-          const a =
-            agreement.approval;
+          const a = agreement.approval;
 
           const project =
             "project-" +
-
             hash(
               JSON.stringify([
                 uid,
@@ -245,9 +236,7 @@ export async function POST(req: Request) {
 
             a.round > 4 ||
 
-            !Number.isSafeInteger(
-              a.approvedAt
-            ) ||
+            !Number.isSafeInteger(a.approvedAt) ||
 
             a.approvedAt <= 0 ||
 
@@ -277,7 +266,6 @@ export async function POST(req: Request) {
           ) {
             throw new Blocked(
               "Website approval is missing or outdated. Contact support before paying.",
-
               409
             );
           }
@@ -290,7 +278,7 @@ export async function POST(req: Request) {
             await tx.get(
               db.doc(
                 "coreWebsiteReviews/" +
-                  a.reviewId
+                a.reviewId
               )
             )
           ).data();
@@ -328,7 +316,6 @@ export async function POST(req: Request) {
           ) {
             throw new Blocked(
               "Website approval could not be confirmed. Contact support.",
-
               409
             );
           }
@@ -338,8 +325,7 @@ export async function POST(req: Request) {
              ================================== */
 
           if (
-            agreement.paymentStatus ===
-            "verified"
+            agreement.paymentStatus === "verified"
           ) {
             return;
           }
@@ -366,8 +352,7 @@ export async function POST(req: Request) {
           const c = profile.data();
 
           const taxable =
-            s?.taxMode ===
-            "vat_inclusive_15";
+            s?.taxMode === "vat_inclusive_15";
 
           /* ==================================
              VERIFY STOCKAI-PRO BILLING SETUP
@@ -381,19 +366,12 @@ export async function POST(req: Request) {
               s.taxMode !== "non_vendor"
             ) ||
 
-            !printable(
-              s.legalName,
-              180
-            ) ||
+            !printable(s.legalName, 180) ||
 
-            !printable(
-              s.address,
-              320
-            ) ||
+            !printable(s.address, 320) ||
 
             (
               s.registrationNumber &&
-
               !printable(
                 s.registrationNumber,
                 50
@@ -408,7 +386,6 @@ export async function POST(req: Request) {
           ) {
             throw new Blocked(
               "Website invoicing is unavailable. Please contact support before paying.",
-
               503
             );
           }
@@ -420,7 +397,6 @@ export async function POST(req: Request) {
           if (!printable(email, 254)) {
             throw new Blocked(
               "Please contact support about your account email.",
-
               409
             );
           }
@@ -431,9 +407,7 @@ export async function POST(req: Request) {
 
           const full =
             taxable &&
-
-            agreement.terms.price >
-              500000;
+            agreement.terms.price > 500000;
 
           if (
             !c ||
@@ -442,7 +416,6 @@ export async function POST(req: Request) {
               c.billingName ||
               c.companyName ||
               c.contactName,
-
               180
             ) ||
 
@@ -451,7 +424,6 @@ export async function POST(req: Request) {
                 full ||
                 c.billingAddress
               ) &&
-
               !printable(
                 c.billingAddress,
                 320
@@ -461,27 +433,22 @@ export async function POST(req: Request) {
             (
               (
                 c.vatNumber ||
-
                 (
                   taxable &&
                   c.vatRegistered === true
                 )
               ) &&
-
               !vat(c.vatNumber)
             ) ||
 
             (
               full &&
-
               !c.vatNumber &&
-
               c.vatRegistered !== false
             )
           ) {
             throw new Blocked(
               "Complete Website invoice details below the quote, save, then select Continue to Paystack again.",
-
               409
             );
           }
@@ -492,9 +459,7 @@ export async function POST(req: Request) {
 
           await checkWebsiteCheckout(
             db,
-
             tx,
-
             {
               job: id,
 
@@ -502,14 +467,20 @@ export async function POST(req: Request) {
 
               project,
 
-              receipt: a.receipt,
+              receipt:
+                a.receipt,
 
-              digest: a.digest,
+              digest:
+                a.digest,
 
               domain:
                 agreement.terms.domain,
 
-              round: a.round
+              registration:
+                agreement.terms.registration,
+
+              round:
+                a.round
             }
           );
         }
@@ -537,7 +508,6 @@ export async function POST(req: Request) {
           message:
             "Payment unavailable for this account."
         },
-
         403
       );
     }
@@ -547,9 +517,9 @@ export async function POST(req: Request) {
     if (e instanceof Blocked) {
       return reply(
         {
-          message: e.message
+          message:
+            e.message
         },
-
         e.status
       );
     }
@@ -561,7 +531,6 @@ export async function POST(req: Request) {
         message:
           "Unable to confirm the result. Check status before paying again."
       },
-
       503
     );
   }
