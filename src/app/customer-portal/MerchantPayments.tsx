@@ -15,7 +15,8 @@ import {
 } from "@/lib/clientAuth";
 
 /* ==========================================
-   STOCKAI-PRO MERCHANT PAYMENT MANAGEMENT
+   STOCKAI-PRO
+   MERCHANT PAYMENT MANAGEMENT
    ========================================== */
 
 type Project = {
@@ -25,26 +26,26 @@ type Project = {
 };
 
 type Status = {
+  onboarding?: boolean;
+
   variable: string;
+
   webhook: string;
+
   active: boolean;
+
   version: string;
+
   mode: "live" | "test" | "missing";
+
   direct?: boolean;
 };
 
-const button = `
-  rounded-lg
-  bg-cyan-200
-  px-4
-  py-2
-  font-semibold
-  text-slate-950
-  disabled:opacity-50
-`;
+const button =
+  "rounded-lg bg-cyan-200 px-4 py-2 font-semibold text-slate-950 disabled:opacity-50";
 
 /* ==========================================
-   CUSTOMER AUTHENTICATION
+   AUTHENTICATED MERCHANT DASHBOARD
    ========================================== */
 
 export default function MerchantPayments() {
@@ -62,16 +63,18 @@ export default function MerchantPayments() {
     }
   }, []);
 
-  return user ? (
-    <Panel
-      key={user.uid}
-      user={user}
-    />
-  ) : null;
+  return user
+    ? (
+        <Panel
+          key={user.uid}
+          user={user}
+        />
+      )
+    : null;
 }
 
 /* ==========================================
-   MERCHANT PAYMENT SETTINGS
+   MERCHANT CONNECTION CONTROL PANEL
    ========================================== */
 
 function Panel({
@@ -94,13 +97,16 @@ function Panel({
   const [message, say] =
     useState("");
 
+  /* ========================================
+     MERCHANT PAYMENT OPERATIONS
+     ======================================== */
+
   async function run(
     action: string,
-    site = project
+    site = project,
+    secret?: string
   ) {
-    if (busy) {
-      return;
-    }
+    if (busy) return;
 
     const prompts: Record<string, string> = {
       activate:
@@ -118,7 +124,10 @@ function Panel({
 
     if (
       prompts[action] &&
-      !window.confirm(prompts[action])
+
+      !window.confirm(
+        prompts[action]
+      )
     ) {
       return;
     }
@@ -139,7 +148,9 @@ function Panel({
         return;
       }
 
-      /* AUTHENTICATED PAYMENT REQUEST */
+      /* ====================================
+         AUTHENTICATED MERCHANT API REQUEST
+         ==================================== */
 
       async function request(
         path: string,
@@ -162,11 +173,11 @@ function Panel({
           "/api/" + path,
 
           {
-            method: task
-              ? "POST"
-              : "GET",
+            method:
+              task ? "POST" : "GET",
 
-            cache: "no-store",
+            cache:
+              "no-store",
 
             headers: {
               Authorization:
@@ -178,9 +189,11 @@ function Panel({
 
             body: task
               ? JSON.stringify({
-                  project: site,
+                  project:
+                    site,
 
-                  action: task,
+                  action:
+                    task,
 
                   version
                 })
@@ -188,8 +201,7 @@ function Panel({
           }
         );
 
-        const data =
-          await res.json();
+        const data = await res.json();
 
         if (!res.ok) {
           throw Error(
@@ -201,16 +213,18 @@ function Panel({
         return data;
       }
 
-      /* LOAD MERCHANT WEBSITES */
+      /* ====================================
+         LOAD CUSTOMER WEBSITES
+         ==================================== */
 
       if (action === "list") {
-        const data =
-          await request("portal");
+        const data = await request(
+          "portal"
+        );
 
-        const sites =
-          data.projects.filter(
-            (p: Project) => !p.test
-          );
+        const sites = data.projects.filter(
+          (p: Project) => !p.test
+        );
 
         list(sites);
 
@@ -223,7 +237,69 @@ function Panel({
         return;
       }
 
-      /* DIRECT CHECKOUT PREFERENCE */
+      /* ====================================
+         CONNECT MERCHANT PAYSTACK ACCOUNT
+         ==================================== */
+
+      if (action === "connect") {
+        if (
+          clientAuth()?.currentUser?.uid !==
+          user.uid
+        ) {
+          throw Error(
+            "Sign in again."
+          );
+        }
+
+        const res = await fetch(
+          "/api/portal/merchant-onboarding",
+
+          {
+            method:
+              "POST",
+
+            headers: {
+              Authorization:
+                "Bearer " +
+                (await user.getIdToken()),
+
+              "Content-Type":
+                "application/json"
+            },
+
+            body: JSON.stringify({
+              key:
+                secret,
+
+              confirm:
+                true,
+
+              version:
+                status?.version,
+
+              project:
+                site
+            })
+          }
+        );
+
+        if (!res.ok) {
+          throw Error(
+            (await res.json()).message ||
+            "Unable to connect Paystack."
+          );
+        }
+
+        say(
+          "Access checked. Set your webhook and confirm your settlement account before activation."
+        );
+
+        action = "status";
+      }
+
+      /* ====================================
+         DIRECT CHECKOUT ACTIVATION
+         ==================================== */
 
       const change =
         action === "enable" ||
@@ -239,7 +315,9 @@ function Panel({
         );
       }
 
-      /* LOAD PAYSTACK CONNECTION */
+      /* ====================================
+         RETRIEVE MERCHANT PAYMENT STATUS
+         ==================================== */
 
       const data: Status = await request(
         "shop/payment",
@@ -250,8 +328,6 @@ function Panel({
 
         status?.version
       );
-
-      /* LOAD DIRECT CHECKOUT STATUS */
 
       if (
         data.active &&
@@ -266,8 +342,7 @@ function Panel({
         ).catch(() => null);
 
         if (result) {
-          data.direct =
-            result.enabled;
+          data.direct = result.enabled;
         } else {
           say(
             "Check cart activation and refresh before managing direct checkout."
@@ -276,54 +351,57 @@ function Panel({
       }
 
       show(data);
-
     } catch (e) {
       say(
         e instanceof Error
           ? e.message
           : "Refresh the connection."
       );
-
     } finally {
       lock(false);
     }
   }
 
   /* ========================================
-     MERCHANT DASHBOARD INTERFACE
+     OPEN MERCHANT ONBOARDING FROM EMAIL
+     ======================================== */
+
+  useEffect(() => {
+    if (
+      location.hash === "#merchant-payments"
+    ) {
+      const el =
+        document.getElementById(
+          "merchant-payments"
+        );
+
+      el?.setAttribute(
+        "open",
+        ""
+      );
+
+      el?.scrollIntoView();
+
+      void run("list", "");
+    }
+  }, []);
+
+  /* ========================================
+     MERCHANT PAYMENT INTERFACE
      ======================================== */
 
   return (
     <details
-      className="
-        mx-auto
-        max-w-5xl
-        rounded-xl
-        border
-        border-slate-700
-        bg-slate-950
-        p-5
-        text-white
-        print:hidden
-      "
+      id="merchant-payments"
+      className="mx-auto max-w-5xl rounded-xl border border-slate-700 bg-slate-950 p-5 text-white print:hidden"
     >
-      <summary
-        className="
-          cursor-pointer
-          font-semibold
-          text-cyan-200
-        "
-      >
+      <summary className="cursor-pointer font-semibold text-cyan-200">
         Shop payments · Paystack
       </summary>
 
       <fieldset
         disabled={busy}
-        className="
-          mt-4
-          min-w-0
-          space-y-4
-        "
+        className="mt-4 min-w-0 space-y-4"
       >
         <p>
           Choose a live shop. Order requests
@@ -333,9 +411,7 @@ function Panel({
         <button
           type="button"
           className={button}
-          onClick={() =>
-            run("list", "")
-          }
+          onClick={() => run("list", "")}
         >
           Load websites
         </button>
@@ -344,14 +420,8 @@ function Panel({
           <select
             aria-label="Merchant website"
             value={project}
-            className="
-              block
-              w-full
-              rounded-lg
-              bg-slate-800
-              p-3
-            "
-            onChange={e =>
+            className="block w-full rounded-lg bg-slate-800 p-3"
+            onChange={(e) =>
               run(
                 "status",
                 e.target.value
@@ -362,12 +432,14 @@ function Panel({
               Choose website
             </option>
 
-            {projects.map(p => (
+            {projects.map((p) => (
               <option
                 key={p.id}
                 value={p.id}
               >
-                {p.title} · {p.id}
+                {p.title}
+                {" · "}
+                {p.id}
               </option>
             ))}
           </select>
@@ -395,32 +467,96 @@ function Panel({
           <>
             <p>
               Merchant key · {status.mode}
-
               {" | "}
-
               Payment links ·{" "}
-
               {status.active
                 ? "Enabled"
                 : "Off"}
             </p>
 
+            {/* PAYSTACK ACCOUNT REGISTRATION */}
+
             <p>
-              Have the deployment administrator
-              configure this server variable
-              for your account. Never send a
-              secret key through chat or email.
+              <a
+                className="text-cyan-200 underline"
+                href="https://dashboard.paystack.com/"
+                rel="noreferrer"
+                target="_blank"
+              >
+                Open Paystack
+              </a>{" "}
+
+              to register or complete business
+              verification. Never send passwords
+              or secret keys by email or chat.
             </p>
 
-            <code
-              className="
-                block
-                break-all
-                text-cyan-200
-              "
-            >
-              {status.variable}
-            </code>
+            {/* MERCHANT CREDENTIAL CONNECTION */}
+
+            {status.onboarding &&
+            !status.active ? (
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+
+                  const form =
+                    e.currentTarget;
+
+                  const key = String(
+                    new FormData(form)
+                      .get("secret")
+                  ).trim();
+
+                  form.reset();
+
+                  void run(
+                    "connect",
+                    project,
+                    key
+                  );
+                }}
+              >
+                <label>
+                  Live Paystack secret key
+
+                  <input
+                    className="block w-full rounded-lg bg-slate-800 p-3"
+                    type="password"
+                    name="secret"
+                    autoComplete="off"
+                    required
+                    maxLength={256}
+                  />
+                </label>
+
+                <label className="block">
+                  <input
+                    required
+                    type="checkbox"
+                  />{" "}
+
+                  I control this merchant account
+                  and authorise StockAI-Pro to
+                  store this key encrypted for
+                  checkout and payment verification.
+                </label>
+
+                <button className={button}>
+                  Check and save key
+                </button>
+              </form>
+            ) : (
+              status.mode === "missing" && (
+                <p>
+                  Merchant setup is paused.
+                  Contact support or continue
+                  receiving order requests.
+                </p>
+              )
+            )}
+
+            {/* MERCHANT WEBHOOK CONFIGURATION */}
 
             <p>
               Configure this webhook in the
@@ -429,13 +565,7 @@ function Panel({
               before changing it.
             </p>
 
-            <code
-              className="
-                block
-                break-all
-                text-cyan-200
-              "
-            >
+            <code className="block break-all text-cyan-200">
               {status.webhook ||
                 "HTTPS payment origin required"}
             </code>
@@ -443,9 +573,10 @@ function Panel({
             <p>
               Activation checks API access.
               Confirm the settlement account
-              and test webhook delivery
-              separately.
+              and test webhook delivery separately.
             </p>
+
+            {/* PAYMENT ACTIVATION */}
 
             {status.mode !== "missing" &&
               status.webhook && (
@@ -462,6 +593,8 @@ function Panel({
                 </button>
               )}
 
+            {/* PAUSE NEW PAYMENT LINKS */}
+
             {status.active && (
               <button
                 type="button"
@@ -474,21 +607,12 @@ function Panel({
               </button>
             )}
 
-            {/* DIRECT CHECKOUT MANAGEMENT */}
+            {/* DIRECT SHOPPING CHECKOUT */}
 
-            {typeof status.direct ===
-              "boolean" && (
-              <div
-                className="
-                  space-y-3
-                  rounded-lg
-                  bg-slate-900
-                  p-4
-                "
-              >
+            {typeof status.direct === "boolean" && (
+              <div className="space-y-3 rounded-lg bg-slate-900 p-4">
                 <p>
                   Direct checkout ·{" "}
-
                   {status.direct
                     ? "On"
                     : "Off"}
@@ -497,9 +621,10 @@ function Panel({
                 <p>
                   Use only when every published
                   ZAR price is final and stock
-                  is available. This does not
-                  reserve inventory or calculate
-                  shipping.
+                  is available. Configured
+                  delivery rates are added at
+                  checkout. Inventory is not
+                  reserved.
                 </p>
 
                 <button
@@ -522,13 +647,11 @@ function Panel({
           </>
         )}
 
+        {/* MERCHANT ORDER MANAGEMENT */}
+
         <a
           href="/customer-portal/orders/history"
-          className="
-            block
-            text-cyan-200
-            underline
-          "
+          className="block text-cyan-200 underline"
         >
           Manage orders →
         </a>
