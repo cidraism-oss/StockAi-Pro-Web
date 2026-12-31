@@ -1,4 +1,19 @@
-import { randomUUID } from "node:crypto";
+import {
+  lookup,
+  callback
+} from "@/lib/merchantProvider";
+
+import {
+  verify
+} from "@/lib/merchantReconciliation";
+
+import {
+  matches
+} from "@/lib/fulfilment";
+
+import {
+  randomUUID
+} from "node:crypto";
 
 import {
   FieldValue
@@ -28,7 +43,8 @@ import {
 } from "@/lib/uploadShield";
 
 /* ==========================================
-   STOCKAI-PRO DIRECT MERCHANT CHECKOUT
+   STOCKAI-PRO
+   DIRECT MERCHANT SHOP CHECKOUT
    ========================================== */
 
 const reply = (
@@ -39,13 +55,15 @@ const reply = (
     status,
 
     headers: {
-      "Cache-Control": "private, no-store"
+      "Cache-Control":
+        "private, no-store"
     }
   });
 
 function checkedUrl(url: unknown) {
   if (
     typeof url !== "string" ||
+
     !/^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9_-]+$/.test(
       url
     )
@@ -66,13 +84,140 @@ export async function POST(req: Request) {
       project,
       release,
       ticket,
-      version
-    } = await readJson(req, 2048);
+      version,
+      reference: returned
+    } = await readJson(
+      req,
+      2048
+    );
 
     const db = database();
 
     /* ======================================
-       MERCHANT CHECKOUT PREFERENCES
+       SHOPPER PAYMENT RETURN VERIFICATION
+       ====================================== */
+
+    if (action === "return") {
+      if (
+        typeof release !== "string" ||
+
+        !/^[a-f0-9]{64}$/.test(release) ||
+
+        typeof returned !== "string" ||
+
+        !/^shop-[a-f0-9]{32}$/.test(returned)
+      ) {
+        throw new AccessDenied();
+      }
+
+      const ref = db.doc(
+        "shopPaymentReferences/" +
+        returned
+      );
+
+      const record = await db.runTransaction(
+        async (tx) => {
+          const d = (
+            await tx.get(ref)
+          ).data();
+
+          if (
+            !d ||
+
+            d.release !== release ||
+
+            d.mode !== "live" ||
+
+            d.code !== fingerprint(
+              JSON.stringify([
+                d.owner,
+                d.project
+              ])
+            )
+          ) {
+            throw new AccessDenied();
+          }
+
+          if (!d.verified) {
+            if (
+              Date.now() -
+              (d.checkedAt ?? 0) <
+              10000
+            ) {
+              return null;
+            }
+
+            tx.update(ref, {
+              checkedAt:
+                Date.now()
+            });
+          }
+
+          return d;
+        }
+      );
+
+      if (!record) {
+        return reply({
+          paid: false
+        });
+      }
+
+      if (!record.verified) {
+        const key = await lookup(
+          record.code
+        );
+
+        if (
+          !key ||
+
+          !(
+            await verify(
+              record.code,
+              key,
+              returned
+            )
+          ).ok
+        ) {
+          return reply({
+            paid: false
+          });
+        }
+      }
+
+      const info = await db
+        .doc(
+          "tenants/" +
+
+          record.owner +
+
+          "/projects/" +
+
+          record.project +
+
+          "/environments/live-production/orders/" +
+
+          record.id +
+
+          "/_private/checkout"
+        )
+        .get();
+
+      return reply({
+        paid:
+          info.get("paymentStatus") ===
+            "paid" &&
+
+          info.get("paymentReference") ===
+            returned &&
+
+          info.get("status") !==
+            "cancelled"
+      });
+    }
+
+    /* ======================================
+       MERCHANT DIRECT CHECKOUT SETTINGS
        ====================================== */
 
     if (
@@ -94,94 +239,113 @@ export async function POST(req: Request) {
       const owner = user.uid;
 
       const code = fingerprint(
-        JSON.stringify([owner, project])
+        JSON.stringify([
+          owner,
+          project
+        ])
       );
 
       const ref = db.doc(
         "shopMerchantConnections/" + code
       );
 
-      const enabled =
-        await db.runTransaction(
-          async tx => {
-            const {
-              root
-            } = await orderAccess(
-              db,
-              tx,
-              owner,
-              owner,
-              project
-            );
+      const enabled = await db.runTransaction(
+        async (tx) => {
+          const { root } = await orderAccess(
+            db,
+            tx,
+            owner,
+            owner,
+            project
+          );
 
-            const row = await tx.get(ref);
+          const row = await tx.get(ref);
 
-            if (
-              !row.exists ||
-              row.get("owner") !== owner ||
-              row.get("project") !== project ||
-              !version ||
-              row.get("version") !== version
-            ) {
-              throw new Blocked(
-                "Refresh the Paystack connection first.",
-                409
-              );
-            }
+          if (
+            !row.exists ||
 
-            if (action === "status") {
-              return row.get("direct") === true;
-            }
+            row.get("owner") !== owner ||
 
-            const key =
-              process.env["SHOP_PAYSTACK_" + code];
+            row.get("project") !== project ||
 
-            if (
-              action === "enable" &&
-              (
-                !key?.startsWith("sk_live_") ||
-                key === process.env.PAYSTACK_SECRET_KEY ||
-                row.get("enabled") !== true ||
-                row.get("keyId") !== fingerprint(key)
-              )
-            ) {
-              throw new Blocked(
-                "Activate your live merchant connection first.",
-                409
-              );
-            }
+            !version ||
 
-            const now =
-              FieldValue.serverTimestamp();
-
-            tx.update(ref, {
-              direct: action === "enable",
-
-              version: randomUUID(),
-
-              updatedAt: now
-            });
-
-            tx.create(
-              root.collection("auditEvents").doc(),
-
-              {
-                actor: owner,
-
-                action:
-                  "direct_checkout_" + action,
-
-                target: ref.path,
-
-                createdAt: now
-              }
+            row.get("version") !== version
+          ) {
+            throw new Blocked(
+              "Refresh the Paystack connection first.",
+              409
             );
           }
-        );
+
+          if (action === "status") {
+            return row.get("direct") === true;
+          }
+
+          const key = await lookup(
+            code,
+            tx
+          );
+
+          if (
+            action === "enable" &&
+            (
+              !key?.startsWith("sk_live_") ||
+
+              key ===
+                process.env.PAYSTACK_SECRET_KEY ||
+
+              row.get("enabled") !== true ||
+
+              row.get("keyId") !==
+                fingerprint(key)
+            )
+          ) {
+            throw new Blocked(
+              "Activate your live merchant connection first.",
+              409
+            );
+          }
+
+          const now =
+            FieldValue.serverTimestamp();
+
+          tx.update(ref, {
+            direct:
+              action === "enable",
+
+            version:
+              randomUUID(),
+
+            updatedAt:
+              now
+          });
+
+          tx.create(
+            root
+              .collection("auditEvents")
+              .doc(),
+
+            {
+              actor:
+                owner,
+
+              action:
+                "direct_checkout_" + action,
+
+              target:
+                ref.path,
+
+              createdAt:
+                now
+            }
+          );
+        }
+      );
 
       return reply({
         enabled:
-          enabled ?? (action === "enable")
+          enabled ?? action === "enable"
       });
     }
 
@@ -191,8 +355,13 @@ export async function POST(req: Request) {
 
     if (
       typeof release !== "string" ||
+
       !/^[a-f0-9]{64}$/.test(release) ||
-      !["available", "pay"].includes(action)
+
+      ![
+        "available",
+        "pay"
+      ].includes(action)
     ) {
       throw new AccessDenied();
     }
@@ -215,11 +384,11 @@ export async function POST(req: Request) {
       randomUUID().replaceAll("-", "");
 
     /* ======================================
-       VERIFY LIVE SHOP AND MERCHANT
+       PREPARE DIRECT PAYMENT
        ====================================== */
 
     const state = await db.runTransaction(
-      async tx => {
+      async (tx) => {
         const plan = await tx.get(
           db.doc(
             "coreWebsiteConversionPlans/" +
@@ -227,24 +396,28 @@ export async function POST(req: Request) {
           )
         );
 
-        const owner = plan.get("owner");
+        const owner =
+          plan.get("owner");
 
-        const site = plan.get("project");
+        const site =
+          plan.get("project");
 
-        const pub = plan.get("publicCatalogue");
+        const pub =
+          plan.get("publicCatalogue");
 
         if (
           !safeId(owner) ||
+
           !safeId(site) ||
+
           pub?.enabled !== true ||
+
           !Array.isArray(pub.productIds)
         ) {
           throw new AccessDenied();
         }
 
-        const {
-          root
-        } = await orderAccess(
+        const { root } = await orderAccess(
           db,
           tx,
           owner,
@@ -253,11 +426,15 @@ export async function POST(req: Request) {
         );
 
         const code = fingerprint(
-          JSON.stringify([owner, site])
+          JSON.stringify([
+            owner,
+            site
+          ])
         );
 
         const connection = db.doc(
-          "shopMerchantConnections/" + code
+          "shopMerchantConnections/" +
+          code
         );
 
         const [
@@ -268,18 +445,30 @@ export async function POST(req: Request) {
           connection
         );
 
-        const key =
-          process.env["SHOP_PAYSTACK_" + code];
+        const key = await lookup(
+          code,
+          tx
+        );
+
+        /* VERIFY MERCHANT CHECKOUT ACTIVATION */
 
         if (
           env.get("activeReviewId") !== release ||
+
           !key ||
+
           !/^sk_live_[a-zA-Z0-9]+$/.test(key) ||
+
           key === process.env.PAYSTACK_SECRET_KEY ||
+
           row.get("enabled") !== true ||
+
           row.get("direct") !== true ||
+
           row.get("owner") !== owner ||
+
           row.get("project") !== site ||
+
           row.get("keyId") !== fingerprint(key)
         ) {
           return {
@@ -293,9 +482,7 @@ export async function POST(req: Request) {
           };
         }
 
-        /* ==================================
-           VERIFY ORIGINAL CUSTOMER ORDER
-           ================================== */
+        /* IDENTIFY ORIGINAL SHOPPER ORDER */
 
         const id = fingerprint(
           JSON.stringify([
@@ -324,9 +511,8 @@ export async function POST(req: Request) {
         const total =
           header.get("totalMinor");
 
-        const email = detail
-          .get("email")
-          ?.toLowerCase();
+        const email =
+          detail.get("email")?.toLowerCase();
 
         if (
           header.get("customerKey") !==
@@ -348,7 +534,7 @@ export async function POST(req: Request) {
         }
 
         /* ==================================
-           PREVENT DUPLICATE PAYMENTS
+           REUSE EXISTING PAYMENT REQUEST
            ================================== */
 
         const prior =
@@ -370,11 +556,18 @@ export async function POST(req: Request) {
 
           if (
             bill.get("code") !== code ||
+
             bill.get("id") !== id ||
+
             bill.get("total") !== total ||
+
             bill.get("currency") !== "ZAR" ||
+
             bill.get("email") !== email ||
-            bill.get("keyId") !== fingerprint(key) ||
+
+            bill.get("keyId") !==
+              fingerprint(key) ||
+
             bill.get("direct") !== true
           ) {
             throw new AccessDenied();
@@ -410,12 +603,11 @@ export async function POST(req: Request) {
         }
 
         /* ==================================
-           CHECK ORDER AGE
+           VERIFY ORDER AGE AND PAYMENT STATE
            ================================== */
 
         const created =
-          header.get("createdAt")
-            ?.toMillis();
+          header.get("createdAt")?.toMillis();
 
         if (
           !Number.isSafeInteger(created) ||
@@ -431,13 +623,17 @@ export async function POST(req: Request) {
         }
 
         /* ==================================
-           RECHECK PUBLIC PRODUCT PRICES
+           RECHECK PUBLISHED PRODUCTS
            ================================== */
 
         const items = await tx.get(
           root
             .collection("orderItems")
-            .where("orderId", "==", id)
+            .where(
+              "orderId",
+              "==",
+              id
+            )
             .limit(26)
         );
 
@@ -449,21 +645,23 @@ export async function POST(req: Request) {
         }
 
         const products = await tx.getAll(
-          ...items.docs.map(item => {
-            const product =
-              item.get("productId");
+          ...items.docs.map(
+            (item) => {
+              const product =
+                item.get("productId");
 
-            if (
-              !safeId(product) ||
-              !pub.productIds.includes(product)
-            ) {
-              throw new AccessDenied();
+              if (
+                !safeId(product) ||
+                !pub.productIds.includes(product)
+              ) {
+                throw new AccessDenied();
+              }
+
+              return root
+                .collection("catalogue")
+                .doc(product);
             }
-
-            return root
-              .collection("catalogue")
-              .doc(product);
-          })
+          )
         );
 
         let sum = 0;
@@ -503,12 +701,20 @@ export async function POST(req: Request) {
           }
         );
 
-        if (sum !== total) {
+        /* VERIFY DELIVERY CHARGES */
+
+        if (
+          !matches(
+            sum,
+            header.get("deliveryMinor") ?? 0,
+            total
+          )
+        ) {
           throw new AccessDenied();
         }
 
         /* ==================================
-           RESERVE UNIQUE PAYMENT REFERENCE
+           CREATE MERCHANT PAYMENT RESERVATION
            ================================== */
 
         const ref = db.doc(
@@ -529,24 +735,34 @@ export async function POST(req: Request) {
 
           direct: true,
 
-          keyId: fingerprint(key),
+          release,
 
-          started: Date.now(),
+          reconcileAt:
+            Date.now() + 120000,
+
+          keyId:
+            fingerprint(key),
+
+          started:
+            Date.now(),
 
           email,
 
           total,
 
-          currency: "ZAR",
+          currency:
+            "ZAR",
 
           createdAt:
             FieldValue.serverTimestamp()
         });
 
         tx.update(info, {
-          paymentReference: reference,
+          paymentReference:
+            reference,
 
-          paymentStatus: "pending"
+          paymentStatus:
+            "pending"
         });
 
         return {
@@ -564,13 +780,14 @@ export async function POST(req: Request) {
 
           connection,
 
-          version: row.get("version")
+          version:
+            row.get("version")
         };
       }
     );
 
     /* ======================================
-       RETURN EXISTING PAYMENT INFORMATION
+       RETURN EXISTING PAYMENT STATUS
        ====================================== */
 
     if (state.kind === "off") {
@@ -625,21 +842,28 @@ export async function POST(req: Request) {
         body: JSON.stringify({
           reference,
 
-          amount: state.total,
+          callback_url:
+            callback(release),
 
-          email: state.email,
+          amount:
+            state.total,
 
-          currency: "ZAR"
+          email:
+            state.email,
+
+          currency:
+            "ZAR"
         })
       }
     );
 
-    const result =
-      await res.json();
+    const result = await res.json();
 
     if (
       !res.ok ||
+
       result.status !== true ||
+
       result.data?.reference !== reference
     ) {
       throw Error();
@@ -650,54 +874,48 @@ export async function POST(req: Request) {
     );
 
     /* ======================================
-       VERIFY MERCHANT SETTINGS AGAIN
+       SAVE VERIFIED PAYMENT ADDRESS
        ====================================== */
 
-    await db.runTransaction(async tx => {
-      const [
-        row,
-        info
-      ] = await tx.getAll(
-        state.connection,
-        state.info
-      );
+    await db.runTransaction(
+      async (tx) => {
+        const [
+          row,
+          info
+        ] = await tx.getAll(
+          state.connection,
+          state.info
+        );
 
-      if (
-        row.get("version") !==
-          state.version ||
+        if (
+          row.get("version") !== state.version ||
 
-        info.get("status") !==
-          "requested" ||
+          info.get("status") !== "requested" ||
 
-        info.get("paymentStatus") !==
-          "pending" ||
+          info.get("paymentStatus") !==
+            "pending" ||
 
-        info.get("paymentReference") !==
-          reference
-      ) {
-        throw new AccessDenied();
-      }
-
-      tx.update(
-        state.ref,
-
-        {
-          url
+          info.get("paymentReference") !==
+            reference
+        ) {
+          throw new AccessDenied();
         }
-      );
-    });
+
+        tx.update(state.ref, {
+          url
+        });
+      }
+    );
 
     return reply({
       url
     });
-
   } catch (e) {
     if (e instanceof Blocked) {
       return reply(
         {
           message: e.message
         },
-
         e.status
       );
     }
