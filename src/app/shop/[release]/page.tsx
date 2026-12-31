@@ -1,4 +1,9 @@
 import {
+  options,
+  empty
+} from "@/lib/fulfilment";
+
+import {
   notFound
 } from "next/navigation";
 
@@ -33,20 +38,15 @@ export const runtime = "nodejs";
    LOAD AUTHORISED CUSTOMER STOREFRONT
    ========================================== */
 
-async function loadShop(
-  release: string
-) {
-  if (
-    !/^[a-f0-9]{64}$/.test(release)
-  ) {
+async function loadShop(release: string) {
+  if (!/^[a-f0-9]{64}$/.test(release)) {
     return null;
   }
 
   const db = database();
 
   return db.runTransaction(
-    async tx => {
-
+    async (tx) => {
       /* ====================================
          IDENTIFY WEBSITE RELEASE
          ==================================== */
@@ -58,13 +58,14 @@ async function loadShop(
         )
       );
 
-      const owner = plan.get("owner");
+      const owner =
+        plan.get("owner");
 
-      const project = plan.get("project");
+      const project =
+        plan.get("project");
 
-      const publication = plan.get(
-        "publicCatalogue"
-      );
+      const publication =
+        plan.get("publicCatalogue");
 
       const ids: unknown =
         publication?.productIds;
@@ -133,17 +134,14 @@ async function loadShop(
       );
 
       if (
-        env.get("activeReviewId") !==
-          release
+        env.get("activeReviewId") !== release
       ) {
         return null;
       }
 
       const settings = featureSettings(
         row,
-
         env.get("schemaId"),
-
         approved
       );
 
@@ -156,7 +154,7 @@ async function loadShop(
       if (ids.length) {
         const docs = await tx.getAll(
           ...ids.map(
-            id =>
+            (id) =>
               root
                 .collection("catalogue")
                 .doc(id)
@@ -188,13 +186,9 @@ async function loadShop(
 
             typeof currency !== "string" ||
 
-            !/^[A-Z]{3}$/.test(
-              currency
-            ) ||
+            !/^[A-Z]{3}$/.test(currency) ||
 
-            !Number.isSafeInteger(
-              priceMinor
-            ) ||
+            !Number.isSafeInteger(priceMinor) ||
 
             priceMinor < 0
           ) {
@@ -205,6 +199,15 @@ async function loadShop(
 
           products.push({
             id: doc.id,
+
+            ...(
+              doc.get("imageId")
+                ? {
+                    imageId:
+                      doc.get("imageId")
+                  }
+                : {}
+            ),
 
             name,
 
@@ -221,15 +224,24 @@ async function loadShop(
          RETURN CUSTOMER STOREFRONT
          ==================================== */
 
+      const cfg = await tx.get(
+        root
+          .collection("_system")
+          .doc("fulfilment-v1")
+      );
+
       return {
+        shipping: options(
+          cfg.get("settings") ?? empty,
+          cfg.get("version") ?? ""
+        ),
+
         title: title.trim(),
 
         products,
 
         cartEnabled:
-          settings.enabled.includes(
-            "cart"
-          )
+          settings.enabled.includes("cart")
       };
     },
 
@@ -250,16 +262,12 @@ export default async function ShopPage({
     release: string;
   }>;
 }) {
-  const {
-    release
-  } = await params;
+  const { release } = await params;
 
   const shop = await loadShop(
     release
-  ).catch(error => {
-    if (
-      error instanceof AccessDenied
-    ) {
+  ).catch((error) => {
+    if (error instanceof AccessDenied) {
       return null;
     }
 
