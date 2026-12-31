@@ -1,5 +1,7 @@
 "use client";
 
+import ProviderControls from "./ProviderControls";
+
 import {
   useEffect,
   useState
@@ -20,30 +22,21 @@ import {
 
 type Item = {
   job: string;
-
   project: string;
-
   digest: string;
-
   version: number;
-
   status: string;
 
   senderCheck: {
     domain: string;
-
     checkedAt: number;
-
     passed: boolean;
   } | null;
 
   services: {
     id: string;
-
     title: string;
-
     setup: string;
-
     state: string;
   }[];
 };
@@ -122,7 +115,6 @@ function Queue({
 
   async function testEmail(
     item: Item,
-
     action: "send" | "status"
   ) {
     if (
@@ -192,15 +184,12 @@ function Queue({
 
       if (res.status === 403) {
         setItems([]);
-
         setNext("");
-
         setAfter("");
       }
 
       setNotice(
         res.ok
-
           ? item.job.slice(-8) +
 
             " · Simulated delivery " +
@@ -212,10 +201,12 @@ function Queue({
           : data.error ||
             "Refresh the review."
       );
+
     } catch {
       setNotice(
         "Test unconfirmed. Check its status before retrying."
       );
+
     } finally {
       setBusy(false);
     }
@@ -227,7 +218,6 @@ function Queue({
 
   async function request(
     cursor: string,
-
     update?: object
   ) {
     if (busy) {
@@ -281,9 +271,7 @@ function Queue({
       if (!res.ok) {
         if (res.status === 403) {
           setItems([]);
-
           setNext("");
-
           setAfter("");
         }
 
@@ -303,9 +291,7 @@ function Queue({
             old.map(
               item =>
                 item.job === data.item.job
-
                   ? data.item
-
                   : item
             )
         );
@@ -313,6 +299,7 @@ function Queue({
         setNotice(
           "Review saved. Live access is unchanged."
         );
+
       } else {
         setItems(data.items);
 
@@ -322,16 +309,16 @@ function Queue({
 
         setNotice(
           data.items.length
-
             ? "Showing designs with external services."
-
             : "No external services in this batch of website builds."
         );
       }
+
     } catch {
       setNotice(
         "Unable to confirm the result. Reload this batch."
       );
+
     } finally {
       setBusy(false);
     }
@@ -360,6 +347,10 @@ function Queue({
         Website integrations
       </h1>
 
+      <ProviderControls user={user} />
+
+      <WebsiteReceipts user={user} />
+
       <p>
         Track what each live customer project
         needs. Changing a status does not
@@ -378,8 +369,12 @@ function Queue({
       >
         <button
           disabled={busy}
+
           className={button}
-          onClick={() => request(after)}
+
+          onClick={() =>
+            request(after)
+          }
         >
           Load reviews
         </button>
@@ -387,8 +382,12 @@ function Queue({
         {after && (
           <button
             disabled={busy}
+
             className={button}
-            onClick={() => request("")}
+
+            onClick={() =>
+              request("")
+            }
           >
             First batch
           </button>
@@ -397,8 +396,12 @@ function Queue({
         {next && (
           <button
             disabled={busy}
+
             className={button}
-            onClick={() => request(next)}
+
+            onClick={() =>
+              request(next)
+            }
           >
             Next batch
           </button>
@@ -407,6 +410,7 @@ function Queue({
 
       <p
         role="status"
+
         className="text-cyan-100"
       >
         {notice}
@@ -510,9 +514,7 @@ function Queue({
                       {" · "}
 
                       {item.senderCheck.passed
-
                         ? "Verified for sending"
-
                         : "Sending not confirmed"}
                     </p>
                   )}
@@ -662,5 +664,272 @@ function Queue({
         </article>
       ))}
     </section>
+  );
+}
+
+/* ==========================================
+   WEBSITE PAYMENT ACCOUNTING REVIEW
+   ========================================== */
+
+type Receipt = {
+  id: string;
+  invoiceNumber: string;
+  reference: string;
+  cents: number;
+  vatCents: number;
+  taxMode: string;
+  at: number;
+  deferred?: boolean;
+};
+
+function WebsiteReceipts({
+  user
+}: {
+  user: User;
+}) {
+  const [rows, setRows] =
+    useState<Receipt[]>([]);
+
+  const [busy, setBusy] =
+    useState(false);
+
+  const [message, say] =
+    useState("");
+
+  const rand = (n: number) =>
+    "R" + (n / 100).toFixed(2);
+
+  async function review(
+    row?: Receipt,
+    deferred?: boolean
+  ) {
+    if (busy) return;
+
+    if (
+      row &&
+
+      !window.confirm(
+        "I reviewed " +
+
+        row.invoiceNumber +
+
+        " including VAT of " +
+
+        rand(row.vatCents) +
+
+        ". Post " +
+
+        rand(row.cents) +
+
+        (
+          deferred
+            ? " as deferred income?"
+            : " as earned income?"
+        )
+      )
+    ) {
+      return;
+    }
+
+    setBusy(true);
+
+    say("");
+
+    try {
+      const token =
+        await user.getIdToken();
+
+      if (
+        clientAuth()?.currentUser?.uid !==
+        user.uid
+      ) {
+        throw Error(
+          "Sign in again."
+        );
+      }
+
+      const res = await fetch(
+        "/api/admin/website-integrations?section=receipts",
+
+        {
+          method:
+            row ? "POST" : "GET",
+
+          cache: "no-store",
+
+          headers: {
+            Authorization:
+              "Bearer " + token,
+
+            "Content-Type":
+              "application/json"
+          },
+
+          body: row
+            ? JSON.stringify({
+                ...row,
+
+                deferred,
+
+                confirm: true
+              })
+            : undefined
+        }
+      );
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw Error(
+          data.error ||
+          "Refresh to check posting status."
+        );
+      }
+
+      if (row) {
+        setRows(
+          old =>
+            old.filter(
+              x => x.id !== row.id
+            )
+        );
+
+        say(
+          row.invoiceNumber +
+          " posted. Refresh for more receipts."
+        );
+
+      } else {
+        setRows(data.rows);
+
+        say(
+          data.rows.length
+            ? "Showing up to 50 pending website invoices."
+            : "No pending website invoices."
+        );
+      }
+
+    } catch (e) {
+      say(
+        e instanceof Error
+          ? e.message
+          : "Refresh to check posting status."
+      );
+
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details
+      className="
+        rounded-xl
+        border
+        border-slate-700
+        bg-slate-950
+        p-4
+      "
+    >
+      <summary>
+        Website payments awaiting journal review
+      </summary>
+
+      <button
+        disabled={busy}
+
+        className="
+          my-3
+          text-cyan-200
+        "
+
+        onClick={() => review()}
+      >
+        Refresh invoices
+      </button>
+
+      <p role="status">
+        {message}
+      </p>
+
+      {rows.map(r => (
+        <article
+          key={r.id}
+
+          className="
+            my-3
+            break-words
+            border-t
+            border-slate-700
+            py-3
+          "
+        >
+          <p>
+            {r.invoiceNumber}
+
+            {" · "}
+
+            {new Date(r.at).toLocaleDateString(
+              "en-ZA",
+
+              {
+                timeZone:
+                  "Africa/Johannesburg"
+              }
+            )}
+
+            {" · "}
+
+            {rand(r.cents)}
+
+            {" · VAT "}
+
+            {rand(r.vatCents)}
+
+            {" · "}
+
+            {r.taxMode}
+          </p>
+
+          <p className="break-all">
+            {r.reference}
+          </p>
+
+          {[false, true]
+            .filter(
+              d =>
+                r.deferred === undefined ||
+                d === r.deferred
+            )
+            .map(d => (
+              <button
+                key={String(d)}
+
+                disabled={busy}
+
+                className="
+                  mr-4
+                  py-2
+                  text-cyan-200
+                "
+
+                onClick={() =>
+                  review(r, d)
+                }
+              >
+                {r.deferred === undefined
+                  ? "Review and post"
+                  : "Retry posting"}
+
+                {" as "}
+
+                {d
+                  ? "deferred"
+                  : "earned"}
+              </button>
+            ))}
+        </article>
+      ))}
+    </details>
   );
 }
