@@ -19,9 +19,13 @@ import {
   modules
 } from "./databaseSchema";
 
-type Mode =
-  | "test"
-  | "live";
+/* ==========================================
+   STOCKAI-CORE INDUSTRY INTELLIGENCE
+   ========================================== */
+
+type Mode = "test" | "live";
+
+/* INDUSTRY MEMORY REFERENCE */
 
 function sectorRef(
   db: Firestore,
@@ -36,23 +40,25 @@ function sectorRef(
       sector
     )
   ) {
-    throw Error(
-      "Invalid sector"
-    );
+    throw Error("Invalid sector");
   }
 
-  return db.collection(
-    "coreSectorMemory"
-  ).doc(
-    "website-v1-" +
-    mode +
-    "-" +
-    sector
-  );
+  return db
+    .collection("coreSectorMemory")
+    .doc(
+      "website-v1-" +
+      mode +
+      "-" +
+      sector
+    );
 }
 
-// Called inside the verified package
-// transaction before any writes.
+/* ==========================================
+   RECORD VERIFIED INDUSTRY EXPERIENCE
+
+   Called inside the verified package
+   transaction before other writes.
+   ========================================== */
 
 export async function recordSector(
   db: Firestore,
@@ -68,9 +74,7 @@ export async function recordSector(
 ) {
   if (
     !Number.isSafeInteger(version) ||
-
     version < 1 ||
-
     !fingerprint
   ) {
     return;
@@ -87,6 +91,8 @@ export async function recordSector(
 
   const sector =
     brief.get("answers.sector");
+
+  /* VERIFY CUSTOMER APPROVED BRIEF */
 
   if (
     !brief.exists ||
@@ -108,28 +114,20 @@ export async function recordSector(
 
     typeof sector !== "string" ||
 
-    !Object.hasOwn(
-      sectors,
-      sector
-    )
+    !Object.hasOwn(sectors, sector)
   ) {
     return;
   }
+
+  /* COUNT UNIQUE FUNCTIONAL MODULES */
 
   const counts: Record<
     string,
     FieldValue
   > = {};
 
-  for (
-    const id of new Set(features)
-  ) {
-    if (
-      !Object.hasOwn(
-        modules,
-        id
-      )
-    ) {
+  for (const id of new Set(features)) {
+    if (!Object.hasOwn(modules, id)) {
       return;
     }
 
@@ -137,35 +135,32 @@ export async function recordSector(
       FieldValue.increment(1);
   }
 
-  const checks =
-    compareTemplates(
-      entries,
-      pages,
-      features
-    );
+  /* COMPARE VALIDATED REUSABLE TEMPLATES */
 
-  const results: Record<
-    string,
-    {
-      checked: FieldValue;
-      matched: FieldValue;
-    }
-  > = {};
+  const checks = compareTemplates(
+    entries,
+    pages,
+    features
+  );
 
-  for (
-    const [key, pass] of
-    Object.entries(checks ?? {})
-  ) {
-    results[key] = {
-      checked:
-        FieldValue.increment(1),
+  const results = Object.fromEntries(
+    Object.entries(checks ?? {}).map(
+      ([key, pass]) => [
+        key,
+        {
+          checked:
+            FieldValue.increment(1),
 
-      matched:
-        FieldValue.increment(
-          pass ? 1 : 0
-        )
-    };
-  }
+          matched:
+            FieldValue.increment(
+              pass ? 1 : 0
+            )
+        }
+      ]
+    )
+  );
+
+  /* SAVE AGGREGATED INDUSTRY KNOWLEDGE */
 
   tx.set(
     sectorRef(
@@ -178,8 +173,7 @@ export async function recordSector(
       ...(
         checks
           ? {
-              templateChecks:
-                results
+              templateChecks: results
             }
           : {}
       ),
@@ -191,6 +185,9 @@ export async function recordSector(
         FieldValue.increment(
           repaired ? 1 : 0
         ),
+
+      lastVerifiedAt:
+        FieldValue.serverTimestamp(),
 
       ...(
         features.length
@@ -205,168 +202,131 @@ export async function recordSector(
   );
 }
 
+/* ==========================================
+   VALIDATE INDUSTRY STATISTICS
+   ========================================== */
+
+function count(
+  value: number,
+  max = Number.MAX_SAFE_INTEGER
+) {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    value > max
+  ) {
+    throw Error("Invalid sector count");
+  }
+
+  return value;
+}
+
+/* ==========================================
+   SUPER ADMIN INDUSTRY INTELLIGENCE REPORT
+   ========================================== */
+
 export async function sectorReport(
   db: Firestore,
   mode: Mode
 ) {
-  const ids =
-    Object.keys(sectors);
+  const ids = Object.keys(sectors);
 
   const catalog =
     Object.keys(modules).sort();
 
   const docs = await db.getAll(
     ...ids.map(
-      id =>
-        sectorRef(
-          db,
-          mode,
-          id
-        )
+      id => sectorRef(db, mode, id)
     )
   );
 
   return docs.map(
-    (doc, index) => {
-      const id =
-        ids[index];
+    (doc, i) => {
+      const id = ids[i];
 
-      const total =
-        doc.get("packages") ?? 0;
+      const total = count(
+        doc.get("packages") ?? 0
+      );
 
-      const repaired =
-        doc.get("repaired") ?? 0;
+      const repaired = count(
+        doc.get("repaired") ?? 0,
+        total
+      );
 
-      if (
-        !Number.isSafeInteger(total) ||
-
-        total < 0 ||
-
-        !Number.isSafeInteger(repaired) ||
-
-        repaired < 0 ||
-
-        repaired > total
-      ) {
-        throw Error(
-          "Invalid package counts"
-        );
-      }
+      /* MODULE EXPERIENCE */
 
       const features = catalog
-        .map(
-          name => {
-            const count =
-              doc.get(
-                "counts." + name
-              ) ?? 0;
+        .map(name => ({
+          name,
 
-            if (
-              !Number.isSafeInteger(count) ||
+          count: count(
+            doc.get("counts." + name) ?? 0,
+            total
+          )
+        }))
 
-              count < 0 ||
-
-              count > total
-            ) {
-              throw Error(
-                "Invalid module count"
-              );
-            }
-
-            return {
-              name,
-
-              count
-            };
-          }
-        )
         .filter(
           f => f.count > 0
         )
+
         .sort(
-          (a, b) =>
-            b.count - a.count
+          (a, b) => b.count - a.count
         );
 
-      const templates =
-        Object.entries(groups)
-          .map(
-            ([key, label]) => {
-              const checked =
-                doc.get(
-                  "templateChecks." +
-                  key +
-                  ".checked"
-                ) ?? 0;
+      /* TEMPLATE EXPERIENCE */
 
-              const matched =
-                doc.get(
-                  "templateChecks." +
-                  key +
-                  ".matched"
-                ) ?? 0;
+      const templates = Object.entries(groups)
+        .map(
+          ([key, label]) => {
+            const path =
+              "templateChecks." + key;
 
-              if (
-                !Number.isSafeInteger(
-                  checked
-                ) ||
+            const checked = count(
+              doc.get(path + ".checked") ?? 0,
+              total
+            );
 
-                !Number.isSafeInteger(
-                  matched
-                ) ||
+            const matched = count(
+              doc.get(path + ".matched") ?? 0,
+              checked
+            );
 
-                matched < 0 ||
+            return {
+              key,
+              label,
+              checked,
+              matched
+            };
+          }
+        )
 
-                matched > checked ||
+        .filter(
+          t => t.checked > 0
+        );
 
-                checked > total
-              ) {
-                throw Error(
-                  "Invalid template counts"
-                );
-              }
-
-              return {
-                key,
-
-                label,
-
-                checked,
-
-                matched
-              };
-            }
-          )
-          .filter(
-            t => t.checked > 0
-          );
+      /* INDUSTRY KNOWLEDGE SUMMARY */
 
       return {
         templates,
-
         id,
-
-        title:
-          sectors[id],
-
+        title: sectors[id],
         total,
-
         repaired,
-
         features,
 
         available:
           catalog.length,
 
+        withoutRepairs:
+          total - repaired,
+
         coverage:
           total && catalog.length
-
             ? Math.round(
                 100 *
                 features.length /
                 catalog.length
               )
-
             : null
       };
     }
