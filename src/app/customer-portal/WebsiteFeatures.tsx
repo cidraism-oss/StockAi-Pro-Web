@@ -1,5 +1,7 @@
 "use client";
 
+import Products from "./Products";
+
 import Link from "next/link";
 
 import {
@@ -50,6 +52,8 @@ type Publication = {
 };
 
 type Product = {
+  version: number;
+  imageId?: string;
   id: string;
 
   values: {
@@ -83,11 +87,12 @@ async function api(
 
   const res = await fetch(
     "/api/portal" + path,
-
     {
-      method: body ? "POST" : "GET",
+      method:
+        body ? "POST" : "GET",
 
-      cache: "no-store",
+      cache:
+        "no-store",
 
       headers: {
         Authorization:
@@ -170,11 +175,8 @@ export default function WebsiteFeatures() {
         py-3
         print:hidden
       "
-
-      onToggle={e =>
-        expand(
-          e.currentTarget.open
-        )
+      onToggle={(e) =>
+        expand(e.currentTarget.open)
       }
     >
       <summary
@@ -240,23 +242,22 @@ function Panel({
 
   useEffect(() => {
     api(user)
-      .then(d =>
-        list(
-          d.projects.filter(
-            (p: Project) => !p.test
+      .then(
+        (d) =>
+          list(
+            d.projects.filter(
+              (p: Project) => !p.test
+            )
           )
-        )
       )
-      .catch(e =>
-        say(e.message)
+      .catch(
+        (e) => say(e.message)
       );
   }, [user]);
 
   /* APPLY CURRENT PUBLICATION SETTINGS */
 
-  function apply(
-    p: Publication
-  ) {
+  function apply(p: Publication) {
     save(p);
 
     select(p.productIds);
@@ -270,9 +271,7 @@ function Panel({
 
   async function run(
     site: string,
-
     action = "status",
-
     item?: Item
   ) {
     if (busy) {
@@ -287,7 +286,9 @@ function Panel({
             ? "Disable "
             : "Enable "
         ) +
+
         item.label +
+
         "?" +
 
         (
@@ -342,17 +343,21 @@ function Panel({
             "/catalogue",
 
             {
-              project: site,
+              project:
+                site,
 
               action,
 
               title,
 
-              productIds: ids,
+              productIds:
+                ids,
 
-              version: pub?.version,
+              version:
+                pub?.version,
 
-              release: pub?.release
+              release:
+                pub?.release
             }
           )
         );
@@ -390,13 +395,16 @@ function Panel({
             "/website-features",
 
             {
-              project: site,
+              project:
+                site,
 
               action,
 
-              feature: item?.key,
+              feature:
+                item?.key,
 
-              enabled: !item?.enabled,
+              enabled:
+                !item?.enabled,
 
               version:
                 settings?.version
@@ -417,7 +425,7 @@ function Panel({
           !data.active ||
 
           !data.items.some(
-            i =>
+            (i) =>
               i.key === "shop" &&
               i.enabled
           )
@@ -432,9 +440,11 @@ function Panel({
             "/catalogue",
 
             {
-              project: site,
+              project:
+                site,
 
-              action: "load"
+              action:
+                "load"
             }
           )
         );
@@ -448,13 +458,17 @@ function Panel({
         "/production-records",
 
         {
-          owner: user.uid,
+          owner:
+            user.uid,
 
-          project: site,
+          project:
+            site,
 
-          collection: "catalogue",
+          collection:
+            "catalogue",
 
-          action: "list",
+          action:
+            "list",
 
           after:
             action === "more"
@@ -463,30 +477,29 @@ function Panel({
         }
       );
 
-      rows(old =>
-        action === "more"
-          ? [
-              ...old,
+      rows(
+        (old) =>
+          action === "more"
+            ? [
+                ...old,
 
-              ...data.rows.filter(
-                (r: Product) =>
-                  !old.some(
-                    p => p.id === r.id
-                  )
-              )
-            ]
-          : data.rows
+                ...data.rows.filter(
+                  (r: Product) =>
+                    !old.some(
+                      (p) => p.id === r.id
+                    )
+                )
+              ]
+            : data.rows
       );
 
       page(data.next || "");
-
     } catch (e) {
       say(
         e instanceof Error
           ? e.message
           : "Refresh settings."
       );
-
     } finally {
       lock(false);
     }
@@ -525,9 +538,9 @@ function Panel({
 
     const fmt = new Intl.NumberFormat(
       "en-ZA",
-
       {
-        style: "currency",
+        style:
+          "currency",
 
         currency
       }
@@ -544,7 +557,10 @@ function Panel({
 
     const priceMinor = Number(
       whole +
-      fraction.padEnd(digits, "0")
+      fraction.padEnd(
+        digits,
+        "0"
+      )
     );
 
     if (
@@ -560,11 +576,13 @@ function Panel({
     }
 
     const base = {
-      owner: user.uid,
+      owner:
+        user.uid,
 
       project,
 
-      collection: "catalogue"
+      collection:
+        "catalogue"
     };
 
     lock(true);
@@ -582,12 +600,15 @@ function Panel({
         {
           ...base,
 
-          action: "prepare",
+          action:
+            "prepare",
 
           values: {
-            name: data.get("name"),
+            name:
+              data.get("name"),
 
-            sku: data.get("sku"),
+            sku:
+              data.get("sku"),
 
             currency,
 
@@ -599,13 +620,21 @@ function Panel({
       if (
         !confirm(
           "Add " +
+
           draft.values.sku +
+
           " · " +
+
           draft.values.name +
+
           " for " +
+
           currency +
+
           " " +
+
           price +
+
           "?"
         )
       ) {
@@ -622,37 +651,45 @@ function Panel({
         {
           ...base,
 
-          action: "confirm",
+          action:
+            "confirm",
 
-          ticket: draft.ticket,
+          ticket:
+            draft.ticket,
 
-          confirm: true
+          confirm:
+            true
         }
       );
 
-      rows(old => [
-        {
-          id: saved.id,
+      rows(
+        (old) => [
+          {
+            id:
+              saved.id,
 
-          values: draft.values
-        },
+            version:
+              saved.version,
 
-        ...old
-      ]);
+            values:
+              draft.values
+          },
+
+          ...old
+        ]
+      );
 
       form.reset();
 
       say(
         "Product added. Select it to publish it."
       );
-
     } catch (e) {
       say(
         e instanceof Error
           ? e.message
           : "Refresh before retrying."
       );
-
     } finally {
       lock(false);
     }
@@ -662,11 +699,9 @@ function Panel({
      FEATURE AVAILABILITY
      ======================================== */
 
-  const enabled = (
-    key: string
-  ) =>
+  const enabled = (key: string) =>
     settings?.items.some(
-      i =>
+      (i) =>
         i.key === key &&
         i.enabled
     );
@@ -674,7 +709,6 @@ function Panel({
   return (
     <fieldset
       disabled={busy}
-
       className="
         mt-4
         space-y-4
@@ -690,12 +724,9 @@ function Panel({
 
       <select
         className={input}
-
         aria-label="Website"
-
         value={project}
-
-        onChange={e =>
+        onChange={(e) =>
           run(e.target.value)
         }
       >
@@ -703,7 +734,7 @@ function Panel({
           Choose website
         </option>
 
-        {projects.map(p => (
+        {projects.map((p) => (
           <option
             key={p.id}
             value={p.id}
@@ -718,12 +749,8 @@ function Panel({
       {project && (
         <button
           type="button"
-
           className={button}
-
-          onClick={() =>
-            run(project)
-          }
+          onClick={() => run(project)}
         >
           Refresh settings
         </button>
@@ -733,7 +760,9 @@ function Panel({
         role="status"
         className="text-cyan-200"
       >
-        {busy ? "Working…" : message}
+        {busy
+          ? "Working…"
+          : message}
       </p>
 
       {settings && (
@@ -746,10 +775,9 @@ function Panel({
 
           {/* WEBSITE FEATURE SWITCHES */}
 
-          {settings.items.map(i => (
+          {settings.items.map((i) => (
             <div
               key={i.key}
-
               className="
                 flex
                 items-center
@@ -767,20 +795,14 @@ function Panel({
               {i.approved ? (
                 <button
                   type="button"
-
                   className={button}
-
                   role="switch"
-
                   aria-label={i.label}
-
                   aria-checked={i.enabled}
-
                   disabled={
                     i.key === "cart" &&
                     !enabled("shop")
                   }
-
                   onClick={() =>
                     run(
                       project,
@@ -802,9 +824,8 @@ function Panel({
           ))}
 
           <p className="text-sm text-slate-300">
-            Feature switches do not change
-            billing. The cart requires the
-            catalogue.
+            Feature switches do not change billing.
+            The cart requires the catalogue.
           </p>
 
           {/* CONDITIONAL ECOMMERCE MANAGEMENT */}
@@ -832,10 +853,10 @@ function Panel({
 
                 {pub.enabled && (
                   <a
-                    href={"/shop/" + pub.release}
-
+                    href={
+                      "/shop/" + pub.release
+                    }
                     target="_blank"
-
                     rel="noreferrer"
                   >
                     View public catalogue
@@ -850,10 +871,8 @@ function Panel({
                   text-cyan-200
                 "
               >
-                Public catalogue
-
+                Products and public catalogue
                 {" · "}
-
                 {pub.enabled
                   ? "Published"
                   : "Hidden"}
@@ -865,7 +884,7 @@ function Panel({
                 current names and prices.
 
                 {enabled("cart")
-                  ? " Visitors can submit unpaid requests."
+                  ? " Visitors can submit orders and pay when merchant checkout is active."
                   : " Visitors can browse only."}
               </p>
 
@@ -881,8 +900,7 @@ function Panel({
                   p-4
                   sm:grid-cols-2
                 "
-
-                onSubmit={e => {
+                onSubmit={(e) => {
                   e.preventDefault();
 
                   void addProduct(
@@ -895,11 +913,8 @@ function Panel({
 
                   <input
                     className={input}
-
                     name="name"
-
                     required
-
                     maxLength={160}
                   />
                 </label>
@@ -909,11 +924,8 @@ function Panel({
 
                   <input
                     className={input}
-
                     name="sku"
-
                     required
-
                     maxLength={64}
                   />
                 </label>
@@ -923,13 +935,9 @@ function Panel({
 
                   <input
                     className={input}
-
                     name="currency"
-
                     required
-
                     defaultValue="ZAR"
-
                     maxLength={3}
                   />
                 </label>
@@ -939,20 +947,15 @@ function Panel({
 
                   <input
                     className={input}
-
                     name="price"
-
                     required
-
                     inputMode="decimal"
-
                     placeholder="125.00"
                   />
                 </label>
 
                 <button
                   type="submit"
-
                   className={button}
                 >
                   Add private product
@@ -966,45 +969,39 @@ function Panel({
 
                 <input
                   className={input}
-
                   value={title}
-
                   maxLength={160}
-
-                  onChange={e =>
-                    rename(
-                      e.target.value
-                    )
+                  onChange={(e) =>
+                    rename(e.target.value)
                   }
                 />
               </label>
 
               {/* SELECT PRODUCTS FOR PUBLICATION */}
 
-              {products.map(
-                ({
+              {products.map((product) => {
+                const {
                   id,
                   values: v
-                }) => {
-                  const f =
-                    new Intl.NumberFormat(
-                      "en-ZA",
+                } = product;
 
-                      {
-                        style: "currency",
+                const f = new Intl.NumberFormat(
+                  "en-ZA",
+                  {
+                    style:
+                      "currency",
 
-                        currency:
-                          v.currency,
+                    currency:
+                      v.currency,
 
-                        currencyDisplay:
-                          "code"
-                      }
-                    );
+                    currencyDisplay:
+                      "code"
+                  }
+                );
 
-                  return (
+                return (
+                  <div key={id}>
                     <label
-                      key={id}
-
                       className="
                         block
                         rounded-lg
@@ -1015,35 +1012,28 @@ function Panel({
                     >
                       <input
                         type="checkbox"
-
-                        checked={
-                          ids.includes(id)
-                        }
-
+                        checked={ids.includes(id)}
                         disabled={
                           ids.length >= 100 &&
                           !ids.includes(id)
                         }
-
-                        onChange={e =>
+                        onChange={(e) =>
                           select(
                             e.target.checked
-                              ? [...ids, id]
+                              ? [
+                                  ...ids,
+                                  id
+                                ]
                               : ids.filter(
-                                  x => x !== id
+                                  (x) => x !== id
                                 )
                           )
                         }
-                      />
-
-                      {" "}
+                      />{" "}
 
                       {v.sku}
-
                       {" · "}
-
                       {v.name}
-
                       {" · "}
 
                       {f.format(
@@ -1054,16 +1044,74 @@ function Panel({
                         )
                       )}
                     </label>
-                  );
-                }
-              )}
+
+                    <Products
+                      user={user}
+                      project={project}
+                      product={product}
+                      publication={pub}
+                      changed={(updated) => {
+                        rows(
+                          (old) =>
+                            updated
+                              ? old.map(
+                                  (r) =>
+                                    r.id === id
+                                      ? updated
+                                      : r
+                                )
+                              : old.filter(
+                                  (r) =>
+                                    r.id !== id
+                                )
+                        );
+
+                        if (!updated) {
+                          select(
+                            (old) =>
+                              old.filter(
+                                (x) =>
+                                  x !== id
+                              )
+                          );
+
+                          if (
+                            pub.productIds.includes(id)
+                          ) {
+                            const productIds =
+                              pub.productIds.filter(
+                                (x) =>
+                                  x !== id
+                              );
+
+                            save({
+                              ...pub,
+
+                              productIds,
+
+                              enabled:
+                                pub.enabled &&
+                                productIds.length > 0,
+
+                              version:
+                                pub.version + 1
+                            });
+                          }
+
+                          say(
+                            "Product removed."
+                          );
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })}
 
               {next && (
                 <button
                   type="button"
-
                   className={button}
-
                   onClick={() =>
                     run(
                       project,
@@ -1092,26 +1140,19 @@ function Panel({
               >
                 <button
                   type="button"
-
                   className={button}
-
-                  onClick={() =>
-                    select([])
-                  }
+                  onClick={() => select([])}
                 >
                   Clear all selections
                 </button>
 
                 <button
                   type="button"
-
                   className={button}
-
                   disabled={
                     !title.trim() ||
                     !ids.length
                   }
-
                   onClick={() =>
                     run(
                       project,
@@ -1125,9 +1166,7 @@ function Panel({
                 {pub.enabled && (
                   <button
                     type="button"
-
                     className={button}
-
                     onClick={() =>
                       run(
                         project,
