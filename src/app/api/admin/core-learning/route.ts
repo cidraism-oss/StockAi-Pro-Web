@@ -12,6 +12,14 @@ import {
   specialistReport
 } from "@/lib/specialists";
 
+import {
+  sectorReport
+} from "@/lib/sectorMemory";
+
+/* ==========================================
+   STOCKAI-CORE LEARNING MANAGEMENT API
+   ========================================== */
+
 const send = (
   body: unknown,
   status = 200
@@ -20,25 +28,22 @@ const send = (
     status,
 
     headers: {
-      "Cache-Control":
-        "private, no-store"
+      "Cache-Control": "private, no-store"
     }
   });
 
-export async function POST(
-  req: Request
-) {
+export async function POST(req: Request) {
   try {
-    const user =
-      await identity(req);
+    const user = await identity(req);
+
+    /* VERIFY SUPER ADMIN ACCESS */
 
     if (
       user?.role !== "admin" ||
 
       !process.env.STOCKAI_OWNER_UID ||
 
-      user.uid !==
-        process.env.STOCKAI_OWNER_UID
+      user.uid !== process.env.STOCKAI_OWNER_UID
     ) {
       return send({}, 403);
     }
@@ -55,11 +60,7 @@ export async function POST(
       paused,
       revision,
       reason
-    } = await readJson(
-      req,
-
-      4096
-    );
+    } = await readJson(req, 4096);
 
     if (
       mode !== "test" &&
@@ -68,17 +69,37 @@ export async function POST(
       return send({}, 400);
     }
 
+    /* ======================================
+       RETRIEVE INTELLIGENCE REPORT
+       ====================================== */
+
     if (action === "list") {
+      const [
+        rows,
+        sectors
+      ] = await Promise.all([
+        specialistReport(
+          db,
+          mode
+        ),
+
+        sectorReport(
+          db,
+          mode
+        ).catch(() => null)
+      ]);
+
       return send({
         mode,
-
-        rows:
-          await specialistReport(
-            db,
-            mode
-          )
+        rows,
+        sectors,
+        at: Date.now()
       });
     }
+
+    /* ======================================
+       VALIDATE SPECIALIST CONTROL REQUEST
+       ====================================== */
 
     if (
       action !== "control" ||
@@ -91,8 +112,7 @@ export async function POST(
 
       revision < 0 ||
 
-      revision >=
-        Number.MAX_SAFE_INTEGER ||
+      revision >= Number.MAX_SAFE_INTEGER ||
 
       typeof reason !== "string" ||
 
@@ -115,13 +135,15 @@ export async function POST(
       return send({}, 400);
     }
 
-    const next =
-      revision + 1;
+    const next = revision + 1;
+
+    /* ======================================
+       UPDATE SPECIALIST GUIDANCE CONTROLS
+       ====================================== */
 
     return await db.runTransaction(
       async tx => {
-        const current =
-          await tx.get(ref);
+        const current = await tx.get(ref);
 
         const before =
           (
@@ -142,45 +164,34 @@ export async function POST(
 
         tx.set(
           ref,
-
           {
             paused,
-
             controlRevision: next
           },
-
           {
             merge: true
           }
         );
 
+        /* RECORD ADMIN CONTROL HISTORY */
+
         tx.create(
-          ref
-            .collection("controls")
+          ref.collection("controls")
             .doc(String(next)),
 
           {
             by: uid,
-
             mode,
-
             team,
-
             before,
-
             paused,
-
-            reason:
-              reason.trim(),
-
-            at:
-              Date.now()
+            reason: reason.trim(),
+            at: Date.now()
           }
         );
 
         return send({
           paused,
-
           revision: next
         });
       }
