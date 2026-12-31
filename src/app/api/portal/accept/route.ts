@@ -1,4 +1,9 @@
 import {
+  current,
+  description
+} from "@/lib/domainQuote";
+
+import {
   websiteRevisionAccess
 } from "@/lib/websiteRevisionAccess.mjs";
 
@@ -54,7 +59,6 @@ const send = (
 ) =>
   Response.json(data, {
     status,
-
     headers: {
       "Cache-Control":
         "private, no-store"
@@ -208,6 +212,7 @@ async function handle(req: Request) {
         if (
           !Number.isSafeInteger(version) ||
           !fingerprint ||
+
           id !==
             "brief-" +
               hash([
@@ -215,12 +220,18 @@ async function handle(req: Request) {
                 version,
                 fingerprint
               ]) ||
+
           saved.get("briefVersion") !== version ||
+
           saved.get("briefFingerprint") !==
             fingerprint ||
+
           ticket.get("status") !== "priced" ||
+
           ticket.get("quoteId") !== id ||
+
           ticket.get("customer") !== uid ||
+
           ticket.get("fingerprint") !==
             fingerprint
         ) {
@@ -250,24 +261,37 @@ async function handle(req: Request) {
 
         if (
           brief.get("owner") !== uid ||
+
           brief.get("fingerprint") !==
             fingerprint ||
+
           brief.get("status") !==
             "Customer confirmed" ||
+
           brief.get("pending")?.length !== 0 ||
+
           brief.get("answers.engine") !==
             q.engine ||
+
           typeof scope !== "string" ||
+
           !scope.trim() ||
+
           scope.length > 12000 ||
+
           saved.get("currency") !== "ZAR" ||
+
           assessment?.verified !== true ||
+
           assessment.fingerprint !==
             fingerprint ||
+
           assessment.domain === "new" ||
+
           ticket.get("features")?.includes(
             "domain"
           ) ||
+
           (
             q.engine === "website" &&
             (
@@ -275,9 +299,11 @@ async function handle(req: Request) {
                 "existing",
                 "subdomain"
               ].includes(assessment.domain) ||
+
               !Number.isSafeInteger(
                 assessment.pages
               ) ||
+
               assessment.pages < 1
             )
           )
@@ -295,14 +321,21 @@ async function handle(req: Request) {
 
         if (
           !Array.isArray(rows) ||
+
           rows.length !== q.lines.length ||
+
           rows.some(
             (row, i) =>
               !row ||
+
               typeof row.id !== "string" ||
+
               row.label !== q.lines[i].label ||
+
               row.price !== q.lines[i].price ||
+
               row.cost !== q.lines[i].cost ||
+
               row.id === "domain"
           )
         ) {
@@ -325,11 +358,22 @@ async function handle(req: Request) {
 
           selected = quotedFinance(ids);
 
-          const expected = featurePlan(
+          const features = featurePlan(
             brief.data() as Parameters<
               typeof featurePlan
             >[0]
-          ).items.map(
+          );
+
+          if (
+            features.registrationRequested &&
+            !saved.get("registration")
+          ) {
+            return fail(
+              "Domain registration requires a revised quote."
+            );
+          }
+
+          const expected = features.items.map(
             (item) => item.id
           );
 
@@ -337,6 +381,7 @@ async function handle(req: Request) {
             expected.some(
               (key) => !ids.includes(key)
             ) ||
+
             JSON.stringify(
               quotedFinance(expected)
             ) !== JSON.stringify(selected)
@@ -362,6 +407,7 @@ async function handle(req: Request) {
             q.status === "automatic" &&
             !d
           ) &&
+
           !(
             q.status === "approved" &&
             d &&
@@ -383,6 +429,61 @@ async function handle(req: Request) {
           ? d.prices
           : q.lines.map((l) => l.price);
 
+        const registration =
+          saved.get("registration");
+
+        const index = rows.findIndex(
+          row => row.id === "domainRegistration"
+        );
+
+        if (
+          registration ||
+          index >= 0 ||
+          assessment.registration
+        ) {
+          try {
+            const config = (
+              await tx.get(
+                db.doc("settings/domainRegistrar")
+              )
+            ).get("config");
+
+            const rate = current(
+              config,
+              registration
+            );
+
+            if (
+              q.engine !== "website" ||
+
+              assessment.domain !== "existing" ||
+
+              uid ===
+                process.env.CORE_TEST_CUSTOMER_UID ||
+
+              rows.filter(
+                r => r.id === "domainRegistration"
+              ).length !== 1 ||
+
+              prices[index] !== registration.price ||
+
+              rows[index].label !==
+                description(registration) ||
+
+              rows[index].cost !== rate.cost ||
+
+              assessment.registration?.host !==
+                registration.host
+            ) {
+              throw Error();
+            }
+          } catch {
+            return fail(
+              "Registration settings or rates changed. Request a revised quote."
+            );
+          }
+        }
+
         const subtotal = total(prices);
 
         const price = d
@@ -395,8 +496,11 @@ async function handle(req: Request) {
 
         if (
           !cents(price) ||
+
           !cents(monthly) ||
+
           prices.length !== q.lines.length ||
+
           !prices.length
         ) {
           return fail(
@@ -426,15 +530,21 @@ async function handle(req: Request) {
 
           if (
             body.action !== "declare" ||
+
             body.version !== version ||
+
             body.confirm !== true ||
+
             ![
               "standard",
               "restricted",
               "exclusive"
             ].includes(kind) ||
+
             typeof body.share !== "boolean" ||
+
             detail.length > 800 ||
+
             (
               kind !== "standard" &&
               (!detail || body.share)
@@ -503,10 +613,15 @@ async function handle(req: Request) {
 
         if (
           r.owner !== uid ||
+
           r.version !== version ||
+
           r.fingerprint !== fingerprint ||
+
           r.monthly !== monthly ||
+
           !cents(r.base) ||
+
           !cents(r.fee)
         ) {
           return fail(
@@ -541,12 +656,18 @@ async function handle(req: Request) {
                   "exclusive",
                   "restricted"
                 ].includes(r.kind) ||
+
                 r.state !== "approved" ||
+
                 !process.env.STOCKAI_OWNER_UID ||
+
                 r.actor !==
                   process.env.STOCKAI_OWNER_UID ||
+
                 r.share !== false ||
+
                 !d ||
+
                 d.at !== r.decidedAt
               )
         ) {
@@ -649,6 +770,12 @@ async function handle(req: Request) {
           domain:
             assessment.domain ?? null,
 
+          ...(
+            registration
+              ? { registration }
+              : {}
+          ),
+
           websiteTerms:
             q.engine === "website"
               ? "4 initial revisions included. R25 per page after launch."
@@ -725,11 +852,17 @@ async function handle(req: Request) {
 
           if (
             !p?.unpaid ||
+
             p.mode !== "live" ||
+
             p.project !== project ||
+
             p.account.get("digest") !== digest ||
+
             p.account.get("version") !== version ||
+
             body.round !== p.used ||
+
             selected.length
           ) {
             return fail(
@@ -778,26 +911,43 @@ async function handle(req: Request) {
 
           if (
             access.owner !== uid ||
+
             access.project !== project ||
+
             build.get("previewDigest") !==
               digest ||
+
             build.get("status") !==
               "completed" ||
+
             source !== p.receipt ||
+
             !a ||
+
             a.state !== "approved" ||
+
             a.owner !== uid ||
+
             a.job !== id ||
+
             a.mode !== mode ||
+
             a.project !== project ||
+
             a.receipt !== source ||
+
             a.previewDigest !== digest ||
+
             a.previewVersion !== version ||
+
             a.approvedRound !== p.used ||
+
             !Number.isSafeInteger(
               a.createdAt
             ) ||
+
             a.createdAt <= 0 ||
+
             a.createdAt > Date.now()
           ) {
             return fail(
@@ -859,6 +1009,7 @@ async function handle(req: Request) {
           if (
             platform.get("demosPaused") ===
               true ||
+
             !enabled(
               flags.data() ?? {},
               q.engine
@@ -919,7 +1070,6 @@ async function handle(req: Request) {
             db.collection(
               "coreDemoRequests"
             ).doc(id),
-
             link
           );
 
@@ -935,6 +1085,7 @@ async function handle(req: Request) {
 
         tx.create(
           agreement,
+
           {
             owner: uid,
 
