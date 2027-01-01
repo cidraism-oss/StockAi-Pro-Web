@@ -20,7 +20,9 @@ import {
   FieldValue
 } from "firebase-admin/firestore";
 
-export async function POST(req: Request) {
+export async function POST(
+  req: Request
+) {
   try {
     const u = await identity(req);
 
@@ -28,10 +30,7 @@ export async function POST(req: Request) {
       throw new AccessDenied();
     }
 
-    const {
-      db,
-      uid
-    } = u;
+    const { db, uid } = u;
 
     const {
       project,
@@ -47,15 +46,10 @@ export async function POST(req: Request) {
 
     if (
       !safeId(project) ||
-
       !safeId(id) ||
-
       !Number.isSafeInteger(version) ||
-
       confirm !== true ||
-
       typeof release !== "string" ||
-
       !/^[a-f0-9]{64}$/.test(release)
     ) {
       throw new Blocked(
@@ -64,24 +58,17 @@ export async function POST(req: Request) {
     }
 
     await db.runTransaction(
-      async (tx) => {
-        const {
-          root
-        } = await productionAccess(
-          db,
-
-          tx,
-
-          uid,
-
-          uid,
-
-          project,
-
-          "write",
-
-          "shop"
-        );
+      async tx => {
+        const { root } =
+          await productionAccess(
+            db,
+            tx,
+            uid,
+            uid,
+            project,
+            "write",
+            "shop"
+          );
 
         const product = root
           .collection("catalogue")
@@ -98,9 +85,7 @@ export async function POST(req: Request) {
           site
         ] = await tx.getAll(
           root,
-
           product,
-
           plan
         );
 
@@ -113,18 +98,40 @@ export async function POST(req: Request) {
 
           site.get("owner") !== uid ||
 
-          site.get("project") !== project ||
+          site.get("project") !==
+            project ||
 
           !row.exists ||
 
-          row.get("version") !== version ||
+          row.get("version") !==
+            version ||
 
-          (
-            pub?.version ?? 0
-          ) !== publicationVersion
+          (pub?.version ?? 0) !==
+            publicationVersion
         ) {
           throw new Blocked(
             "Catalogue changed. Refresh first.",
+            409
+          );
+        }
+
+        const stock =
+          row.get("stock");
+
+        if (
+          stock !== undefined &&
+          (
+            stock?.reserved !== 0 ||
+
+            !Number.isSafeInteger(
+              stock.onHand
+            ) ||
+
+            stock.onHand < 0
+          )
+        ) {
+          throw new Blocked(
+            "Resolve reservations and backorders before deletion.",
             409
           );
         }
@@ -137,25 +144,21 @@ export async function POST(req: Request) {
               (v: string) => v !== id
             );
 
-          tx.update(
-            plan,
+          tx.update(plan, {
+            publicCatalogue: {
+              ...pub,
 
-            {
-              publicCatalogue: {
-                ...pub,
+              productIds:
+                ids,
 
-                productIds:
-                  ids,
+              enabled:
+                pub.enabled &&
+                ids.length > 0,
 
-                enabled:
-                  pub.enabled &&
-                  ids.length > 0,
-
-                version:
-                  pub.version + 1
-              }
+              version:
+                pub.version + 1
             }
-          );
+          });
         }
 
         tx.delete(
