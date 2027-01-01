@@ -1,50 +1,32 @@
 export type Scan = (
   file: File,
   digest: string
-) => Promise<
-  "clean" |
-  "blocked" |
-  "unknown"
->;
+) => Promise<"clean" | "blocked" | "unknown">;
 
-export function checkRows(
-  csv: string
-) {
-  if (
-    new TextEncoder()
-      .encode(csv)
-      .length > 250000
-  ) {
+export function checkRows(csv: string) {
+  if (new TextEncoder().encode(csv).length > 250000) {
     throw Error(
-      "Split the statement into files of at most 250 KB."
+      "Split the statement into files up to 250 KB."
     );
   }
 
   if (
-    /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u
-      .test(
-        csv.replace(
-          /\r\n/g,
-          "\n"
-        )
-      )
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(
+      csv.replace(/\r?\n/g, "")
+    )
   ) {
     throw Error(
       "Unexpected control characters in statement."
     );
   }
 
-  const [
-    header,
-    ...rows
-  ] = csv
+  const [header, ...rows] = csv
     .trim()
     .split(/\r?\n/);
 
   if (
     header.toLowerCase() !==
       "date,reference,amount" ||
-
     rows.length > 2000
   ) {
     throw Error(
@@ -52,40 +34,28 @@ export function checkRows(
     );
   }
 
-  for (
-    const [
-      i,
-      row
-    ] of rows.entries()
-  ) {
+  for (const [i, row] of rows.entries()) {
     const fields = row
       .split(",")
-      .map(
-        value => value.trim()
-      );
+      .map(s => s.trim());
+
+    const [date, ref, amount] = fields;
 
     if (
       fields.length !== 3 ||
-
-      fields.some(
-        value =>
-          /^[=+@]/.test(value)
+      !/^20\d\d-\d\d-\d\d$/.test(date) ||
+      !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date ||
+      !ref ||
+      ref.length > 100 ||
+      ref.includes('"') ||
+      /^[=+@-]/.test(
+        ref.normalize("NFKC").trim()
       ) ||
-
-      /^-/.test(fields[0]) ||
-
-      /^-/.test(fields[1]) ||
-
-      (
-        fields[2].startsWith("-") &&
-
-        !/^-\d+(?:\.\d{1,2})?$/.test(
-          fields[2]
-        )
-      )
+      !/^-?\d{1,10}(?:\.\d{1,2})?$/.test(amount)
     ) {
       throw Error(
-        "Check delimiters or formula-like fields on line " +
+        "Check date, reference or amount on line " +
           (i + 2) +
           "."
       );
@@ -95,45 +65,31 @@ export function checkRows(
 
 export async function screenStatement(
   file: File,
-
   scan?: Scan
 ) {
-  const pdf =
-    /\.pdf$/i.test(file.name);
+  const name = file.name.normalize("NFKC");
+
+  const pdf = /\.pdf$/i.test(name);
 
   const types = pdf
-    ? [
-        "application/pdf"
-      ]
+    ? ["application/pdf"]
     : [
         "text/csv",
-
         "application/csv",
-
         "application/vnd.ms-excel",
-
         "text/plain"
       ];
 
   if (
-    (
-      !pdf &&
-
-      !/\.csv$/i.test(file.name)
+    !/\.(csv|pdf)$/i.test(file.name) ||
+    name.length > 255 ||
+    /[\p{Cc}\p{Cf}\\/:]|\.(exe|cmd|bat|js|vbs|ps1|html?|zip|scr|msi|pdf|csv|lnk|com|jar|svg)\s*\./iu.test(
+      name
     ) ||
-
-    /[\p{Cc}\p{Cf}\\/]|\.([Ee][Xx][Ee]|cmd|bat|js|vbs|ps1|html?|zip|scr|msi|pdf|csv)\./iu.test(
-      file.name
-    ) ||
-
     (
       file.type &&
-
       !types.includes(
-        file.type
-          .toLowerCase()
-          .split(";")[0]
-          .trim()
+        file.type.toLowerCase().split(";")[0].trim()
       )
     )
   ) {
@@ -144,52 +100,36 @@ export async function screenStatement(
 
   if (
     !file.size ||
-
-    file.size > (
-      pdf
-        ? 8000000
-        : 250000
-    )
+    file.size > (pdf ? 8000000 : 250000)
   ) {
     throw Error(
       "Choose a nonempty PDF up to 8 MB or CSV up to 250 KB."
     );
   }
 
-  const bytes =
-    await file.arrayBuffer();
+  const bytes = await file.arrayBuffer();
 
-  const digest = Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-256",
-
-        bytes
-      )
-    ),
-
-    value =>
-      value
-        .toString(16)
-        .padStart(2, "0")
-  ).join("");
+  if (bytes.byteLength !== file.size) {
+    throw Error("Incomplete statement.");
+  }
 
   let csv = "";
 
   if (pdf) {
-    const raw =
-      new TextDecoder(
-        "latin1"
-      ).decode(bytes);
+    const raw = new TextDecoder(
+      "latin1"
+    ).decode(bytes);
+
+    const end =
+      /startxref\s+(\d+)\s+%%EOF\s*$/.exec(
+        raw.slice(-2048)
+      );
 
     if (
-      !/^%PDF-(1\.[0-7]|2\.0)[\r\n]/.test(
-        raw
-      ) ||
-
-      !/startxref\s+\d+\s+%%EOF\s*$/.test(
-        raw.slice(-2048)
-      )
+      !/^%PDF-(1\.[0-7]|2\.0)[\r\n]/.test(raw) ||
+      !end ||
+      Number(end[1]) < 1 ||
+      Number(end[1]) >= bytes.byteLength
     ) {
       throw Error(
         "Unrecognised or incomplete PDF."
@@ -198,15 +138,12 @@ export async function screenStatement(
 
     const names = raw.replace(
       /#([\da-f]{2})/gi,
-
       (_, hex) =>
-        String.fromCharCode(
-          parseInt(hex, 16)
-        )
+        String.fromCharCode(parseInt(hex, 16))
     );
 
     if (
-      /\/(JavaScript|JS|Launch|EmbeddedFiles?|OpenAction|AA|RichMedia|XFA|SubmitForm|Encrypt)\b/i.test(
+      /\/(JavaScript|JS|Launch|EmbeddedFiles?|OpenAction|AA|RichMedia|XFA|SubmitForm|Encrypt|ImportData|GoToR|GoToE|Sound|Movie|FileAttachment|Rendition)\b/i.test(
         names
       )
     ) {
@@ -218,10 +155,7 @@ export async function screenStatement(
     try {
       csv = new TextDecoder(
         "utf-8",
-
-        {
-          fatal: true
-        }
+        { fatal: true }
       ).decode(bytes);
     } catch {
       throw Error(
@@ -232,17 +166,19 @@ export async function screenStatement(
     checkRows(csv);
   }
 
-  // A connected scanner must explicitly
-  // clear the document before processing.
+  const digest = Array.from(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        "SHA-256",
+        bytes
+      )
+    ),
+    n => n.toString(16).padStart(2, "0")
+  ).join("");
 
   if (
     scan &&
-
-    await scan(
-      file,
-
-      digest
-    ) !== "clean"
+    await scan(file, digest) !== "clean"
   ) {
     throw Error(
       "Scanner clearance unavailable."
@@ -251,9 +187,7 @@ export async function screenStatement(
 
   return {
     pdf,
-
     digest,
-
     csv
   };
 }
