@@ -1,38 +1,46 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { onAuthStateChanged, type User } from "firebase/auth";
-import { clientAuth } from "@/lib/clientAuth";
+import {
+  useRef,
+  useState
+} from "react";
 
-/* ==========================================
-   STOCKAI-PRO
-   WEBSITE ORDER AND PAYMENT DASHBOARD
-   ========================================== */
+import type {
+  User
+} from "firebase/auth";
 
-type Project = {
-  id: string;
-  title: string;
-  test: boolean;
-};
+import {
+  usePortalUser,
+  useProjects,
+  portal,
+  button,
+  input,
+  money
+} from "@/lib/websitePortal";
 
 type Row = {
-  review: boolean;
-  courier: string;
-  payment: string;
   id: string;
   date: number;
   customer: string;
   total: number;
   currency: string;
   status: string;
+  review: boolean;
+  courier: string;
+  payment: string;
 };
 
-type Detail = {
-  review: boolean;
+type Detail = Pick<
+  Row,
+  "id" | "review" | "courier" | "payment" | "status"
+> & {
+  stock: string;
   reference: string;
-  courier: string;
   confirmedAt: number;
   failures: string[];
+  name: string;
+  email: string;
+  allowed: string[];
 
   fulfilment?: {
     method: string;
@@ -44,13 +52,6 @@ type Detail = {
     pickup?: string;
   };
 
-  id: string;
-  name: string;
-  email: string;
-  payment: string;
-  status: string;
-  allowed: string[];
-
   lines: {
     id: string;
     product: string;
@@ -60,93 +61,80 @@ type Detail = {
   }[];
 };
 
-/* ==========================================
-   INTERNATIONAL CURRENCY FORMATTING
-   ========================================== */
+type PaymentLink = {
+  url: string;
+  reference: string;
+  test: boolean;
+};
 
-function money(n: number, currency: string) {
-  const fmt = new Intl.NumberFormat(
-    "en-ZA",
-    {
-      style: "currency",
-      currency,
-      currencyDisplay: "code",
-    },
-  );
+const stockLabels: Record<string, string> = {
+  held: "Reserved for this order",
 
-  return fmt.format(
-    n /
-      10 **
-        (fmt.resolvedOptions().maximumFractionDigits ??
-          2),
-  );
+  sold: "Deducted from stock",
+
+  released: "Reservation released",
+
+  expired: "Reservation expired",
+
+  review: "Reservation needs review",
+
+  untracked: "Stock tracking off"
+};
+
+function warning(d: Detail) {
+  if (d.payment === "paid_after_cancellation") {
+    return "Payment arrived after cancellation. Check Paystack and arrange the next step with the buyer. Do not dispatch.";
+  }
+
+  if (d.payment === "paid_stock_review") {
+    return "Payment received without a valid stock allocation. Check stock and Paystack before resolving with the buyer. Do not dispatch.";
+  }
+
+  if (d.stock === "review") {
+    return "The reservation does not match the order. Check the order lines and inventory before proceeding.";
+  }
+
+  if (d.review) {
+    return "Payment needs review. Check the reference in Paystack and use Verify payment if available.";
+  }
+
+  if (d.payment === "test_verified") {
+    return "Test transaction only. No live funds received.";
+  }
+
+  if (
+    ["expired", "released"].includes(d.stock) &&
+    d.status !== "cancelled"
+  ) {
+    return "No active stock hold. Check for payment before cancelling or requesting a new order.";
+  }
+
+  return "";
 }
 
-/* ==========================================
-   AUTHENTICATED API COMMUNICATION
-   ========================================== */
-
-async function request(
-  user: User,
-  body?: object,
-  payment = false,
+function canLink(
+  d: Detail,
+  r: Row
 ) {
-  const token = await user.getIdToken();
-
-  if (clientAuth()?.currentUser?.uid !== user.uid) {
-    throw Error("Sign in again.");
-  }
-
-  const res = await fetch(
-    payment
-      ? "/api/shop/payment"
-      : body
-        ? "/api/portal/orders/history"
-        : "/api/portal",
-    {
-      method: body ? "POST" : "GET",
-
-      cache: "no-store",
-
-      headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
-      },
-
-      body: body
-        ? JSON.stringify(body)
-        : undefined,
-    },
+  return (
+    !warning(d) &&
+    !!d.email &&
+    d.status === "confirmed" &&
+    r.currency === "ZAR" &&
+    r.total > 0 &&
+    ["pending", "unpaid"].includes(d.payment) &&
+    ["held", "untracked"].includes(d.stock)
   );
-
-  const data = await res.json();
-
-  if (!res.ok) {
-    throw Error(
-      data.message || "Unable to load orders.",
-    );
-  }
-
-  return data;
 }
-
-/* ==========================================
-   CUSTOMER AUTHENTICATION
-   ========================================== */
 
 export default function History() {
-  const [user, set] = useState<User | null>(null);
-
-  useEffect(() => {
-    const auth = clientAuth();
-
-    if (auth) {
-      return onAuthStateChanged(auth, set);
-    }
-  }, []);
+  const user = usePortalUser();
 
   return user ? (
-    <Panel key={user.uid} user={user} />
+    <Panel
+      key={user.uid}
+      user={user}
+    />
   ) : (
     <p className="p-6 text-slate-300">
       Sign in to manage orders.
@@ -154,60 +142,48 @@ export default function History() {
   );
 }
 
-/* ==========================================
-   ORDER AND PAYMENT MANAGEMENT PANEL
-   ========================================== */
+function Panel({
+  user
+}: {
+  user: User;
+}) {
+  const {
+    projects,
+    error
+  } = useProjects(user);
 
-function Panel({ user }: { user: User }) {
-  const [projects, list] = useState<Project[]>([]);
+  const [project, choose] =
+    useState("");
 
-  const [project, choose] = useState("");
+  const [rows, show] =
+    useState<Row[]>([]);
 
-  const [rows, show] = useState<Row[]>([]);
+  const [after, page] =
+    useState("");
 
-  const [after, page] = useState("");
+  const [detail, open] =
+    useState<Detail>();
 
-  const [detail, open] = useState<Detail>();
+  const [message, say] =
+    useState("");
 
-  const [message, say] = useState("");
+  const [busy, lock] =
+    useState(false);
 
-  const [busy, lock] = useState(false);
+  const [link, display] =
+    useState<PaymentLink>();
 
-  const [link, display] = useState<{
-    url: string;
-    reference: string;
-    test: boolean;
-  }>();
+  const pending = useRef(false);
 
-  /* ========================================
-     LOAD CUSTOMER WEBSITE PROJECTS
-     ======================================== */
-
-  useEffect(() => {
-    request(user)
-      .then((d) =>
-        list(
-          d.projects.filter(
-            (p: Project) => !p.test,
-          ),
-        ),
-      )
-      .catch((e) => say(e.message));
-  }, [user]);
-
-  /* ========================================
-     ORDER AND PAYMENT ACTIONS
-     ======================================== */
+  const history = "/orders/history";
 
   async function run(
     site: string,
     cursor = "",
     id = "",
-    action = "detail",
+    action = "detail"
   ) {
-    if (busy) {
-      return;
-    }
+    if (pending.current) return;
 
     const payment =
       action === "link" ||
@@ -218,36 +194,40 @@ function Panel({ user }: { user: User }) {
       !payment &&
       action !== "detail";
 
-    /* CONFIRM FULFILMENT CHANGES */
+    const offline =
+      action === "fulfilled" &&
+      detail?.payment !== "paid";
 
     if (
       update &&
-      !window.confirm(
+      !confirm(
         "Mark order " +
-          id +
-          " as " +
-          action +
-          "? This does not charge, refund or disable an existing payment link.",
+        id +
+        " as " +
+        action +
+        "? " +
+        (
+          offline
+            ? "Confirm offline payment or agreed collection terms. Held units will be deducted. "
+            : ""
+        ) +
+        "This does not charge, refund or close payment links."
       )
     ) {
       return;
     }
 
-    /* CONFIRM PAYMENT LINK REQUEST */
-
     if (
       action === "link" &&
-      !window.confirm(
-        "Confirm availability, delivery and the full order amount before preparing checkout. Continue?",
+      !confirm(
+        "Confirm stock, delivery and total before preparing checkout. Continue?"
       )
     ) {
       return;
     }
 
     choose(site);
-
     say("");
-
     display(undefined);
 
     if (!id) {
@@ -256,29 +236,25 @@ function Panel({ user }: { user: User }) {
       page("");
     }
 
-    if (!site) {
-      return;
-    }
+    if (!site) return;
+
+    pending.current = true;
 
     lock(true);
 
     try {
-      /* ====================================
-         LOAD ORDER HISTORY
-         ==================================== */
-
       if (!id) {
-        const data = await request(
+        const data = await portal(
           user,
+          history,
           {
             project: site,
             action: "list",
-            after: cursor,
-          },
+            after: cursor
+          }
         );
 
         show(data.rows);
-
         page(data.after);
 
         if (!data.rows.length) {
@@ -288,172 +264,149 @@ function Panel({ user }: { user: User }) {
         return;
       }
 
-      /* ====================================
-         MERCHANT PAYMENT ACTIONS
-         ==================================== */
+      let candidate:
+        PaymentLink | undefined;
 
       if (payment) {
-        const result = await request(
-          user,
-          {
-            project: site,
-            action,
-            id,
-          },
-          true,
-        );
+        const result =
+          await portal(
+            user,
+            "/payment",
+            {
+              project: site,
+              action,
+              id
+            }
+          );
 
         if (action === "link") {
-          display(result);
+          candidate = result;
         } else {
           say(result.message);
         }
       }
 
-      /* ====================================
-         LOAD OR UPDATE ORDER DETAILS
-         ==================================== */
+      if (update) {
+        const result = await portal(
+          user,
+          history,
+          {
+            project: site,
 
-      const data = await request(
-        user,
-        update
-          ? {
-              project: site,
-              action: "update",
-              id,
-              expected: detail?.status,
-              next: action,
-            }
-          : {
-              project: site,
-              action: "detail",
-              id,
-            },
-      );
+            action: "update",
 
-      show((old) =>
-        old.map((r) =>
+            id,
+
+            expected: detail?.status,
+
+            next: action
+          }
+        );
+
+        say(
+          "Order marked " +
+          result.status +
+          "."
+        );
+      }
+
+      const data: Detail = {
+        ...await portal(
+          user,
+          history,
+          {
+            project: site,
+            action: "detail",
+            id
+          }
+        ),
+
+        id
+      };
+
+      show(old =>
+        old.map(r =>
           r.id === id
             ? {
                 ...r,
+
                 status: data.status,
-                payment: data.payment ?? r.payment,
-                courier: data.courier ?? r.courier,
-                review: data.review ?? r.review,
+
+                payment: data.payment,
+
+                courier: data.courier,
+
+                review: data.review
               }
-            : r,
-        ),
+            : r
+        )
       );
 
-      if (update) {
-        open(undefined);
+      open(data);
 
-        say("Order marked " + data.status + ".");
-      } else {
-        open({
-          ...data,
-          id,
-        });
+      const row = rows.find(
+        r => r.id === id
+      );
 
-        if (
-          data.status !== "confirmed" ||
-          data.payment !== "pending"
-        ) {
-          display(undefined);
-        }
+      if (
+        candidate &&
+        row &&
+        canLink(data, row) &&
+        data.payment === "pending" &&
+        candidate.reference === data.reference &&
+        /^https:\/\/checkout\.paystack\.com\/[A-Za-z0-9_-]+$/.test(
+          candidate.url
+        )
+      ) {
+        display(candidate);
       }
     } catch (e) {
+      open(undefined);
+
       display(undefined);
 
-      if (!payment) {
-        open(undefined);
-      }
-
       say(
-        e instanceof Error
-          ? e.message
-          : "Refresh orders.",
+        (
+          e instanceof Error
+            ? e.message
+            : "Request failed."
+        ) +
+        " Refresh orders before retrying."
       );
     } finally {
+      pending.current = false;
+
       lock(false);
     }
   }
 
-  /* ========================================
-     REUSABLE DASHBOARD BUTTON STYLE
-     ======================================== */
-
-  const button = `
-    rounded-lg
-    bg-cyan-200
-    px-4
-    py-2
-    font-semibold
-    text-slate-950
-    hover:bg-cyan-100
-    disabled:opacity-50
-  `;
-
-  /* ========================================
-     CUSTOMER DASHBOARD
-     ======================================== */
-
   return (
     <fieldset
       disabled={busy}
-      className="
-        mx-auto
-        min-w-0
-        max-w-4xl
-        space-y-5
-        bg-slate-950
-        p-6
-        text-white
-      "
+      className="mx-auto min-w-0 max-w-4xl space-y-5 bg-slate-950 p-6 text-white"
     >
-      <h1
-        className="
-          text-2xl
-          font-bold
-          text-cyan-200
-        "
-      >
+      <h1 className="text-2xl font-bold text-cyan-200">
         Order history
       </h1>
 
-      <p>
-        Review incoming orders, payments and fulfilment.
-      </p>
-
-      {/* WEBSITE SELECTION */}
-
       <select
-        className="
-          w-full
-          rounded-lg
-          border
-          border-slate-600
-          bg-slate-800
-          p-3
-        "
+        className={input}
         aria-label="Website"
         value={project}
-        onChange={(e) => run(e.target.value)}
+        onChange={e =>
+          run(e.target.value)
+        }
       >
         <option value="">
           Choose website
         </option>
 
-        {projects.map((p) => (
+        {projects.map(p => (
           <option key={p.id} value={p.id}>
-            {p.title}
-            {" · "}
-            {p.id}
+            {p.title} · {p.id}
           </option>
         ))}
       </select>
-
-      {/* REFRESH ORDER HISTORY */}
 
       {project && (
         <button
@@ -464,408 +417,284 @@ function Panel({ user }: { user: User }) {
         </button>
       )}
 
-      {/* STATUS NOTIFICATIONS */}
-
-      <p
-        role="status"
-        className="text-cyan-200"
-      >
-        {busy ? "Working…" : message}
+      <p role="status" className="text-cyan-200">
+        {busy
+          ? "Working…"
+          : error || message}
       </p>
 
-      {/* ====================================
-          ORDER HISTORY RECORDS
-          ==================================== */}
+      {rows.map(r => {
+        const d =
+          detail?.id === r.id
+            ? detail
+            : null;
 
-      {rows.map((r) => (
-        <article
-          key={r.id}
-          className="
-            space-y-3
-            rounded-xl
-            border
-            border-slate-700
-            bg-slate-900
-            p-4
-          "
-        >
-          <h2
-            className="
-              font-semibold
-              text-cyan-200
-            "
+        const act = (action: string) =>
+          run(
+            project,
+            "",
+            r.id,
+            action
+          );
+
+        const f = d?.fulfilment;
+
+        return (
+          <article
+            key={r.id}
+            className="space-y-3 rounded-xl border border-slate-700 bg-slate-900 p-4"
           >
-            {new Date(r.date).toLocaleString("en-ZA")}
+            <h2 className="font-semibold text-cyan-200">
+              {new Date(
+                r.date
+              ).toLocaleString("en-ZA")}
 
-            {" · "}
+              {" · "}
 
-            {money(r.total, r.currency)}
-
-            {" · "}
-
-            {r.status}
-
-            {" · "}
-
-            {r.payment}
-
-            {r.review && " · Check Paystack manually"}
-
-            {" "}
-
-            {r.courier}
-          </h2>
-
-          <p className="break-all">
-            Order {r.id}
-          </p>
-
-          <p
-            className="
-              break-all
-              text-slate-300
-            "
-          >
-            Customer {r.customer}
-          </p>
-
-          {detail?.id !== r.id ? (
-            <button
-              className={button}
-              onClick={() =>
-                run(project, "", r.id)
-              }
-            >
-              View order
-            </button>
-          ) : (
-            <div
-              className="
-                space-y-3
-                rounded-lg
-                bg-slate-950
-                p-4
-              "
-            >
-              <button
-                className="
-                  text-cyan-200
-                  underline
-                "
-                onClick={() => {
-                  open(undefined);
-                  display(undefined);
-                }}
-              >
-                Close details
-              </button>
-
-              {/* CUSTOMER CONTACT DETAILS */}
-
-              {detail.email && (
-                <p className="break-all">
-                  {detail.name}
-
-                  {" · "}
-
-                  {detail.email}
-                </p>
+              {money(
+                r.total,
+                r.currency
               )}
 
-              {/* PAYMENT STATUS */}
+              {" · "}
 
-              <p
-                className="
-                  font-semibold
-                  text-amber-200
-                "
+              {r.status} ·{" "}
+
+              {r.payment.replaceAll("_", " ")}
+
+              {r.review &&
+                " · Review required"}
+
+              {" "}
+
+              {r.courier}
+            </h2>
+
+            <p className="break-all">
+              Order {r.id}
+            </p>
+
+            <p className="break-all text-slate-300">
+              Customer {r.customer}
+            </p>
+
+            {!d ? (
+              <button
+                className={button}
+                onClick={() => act("detail")}
               >
-                Payment {detail.payment}
+                View order
+              </button>
+            ) : (
+              <div className="space-y-3 rounded-lg bg-slate-950 p-4">
+                <button
+                  className="text-cyan-200 underline"
+                  onClick={() => {
+                    open(undefined);
+                    display(undefined);
+                  }}
+                >
+                  Close details
+                </button>
 
-                {detail.reference && (
-                  <span className="block break-all">
-                    {detail.reference}
-                  </span>
+                {d.email && (
+                  <p className="break-all">
+                    {d.name} · {d.email}
+                  </p>
                 )}
 
-                {detail.review && (
-                  <span className="block">
-                    Automatic checks stopped after 24
-                    hours. Check this reference in
-                    Paystack and verify the payment
-                    before fulfilling the order.
-                  </span>
+                <p className="break-all">
+                  Payment ·{" "}
+                  {d.payment.replaceAll("_", " ")}
+                  {" "}
+                  {d.reference}
+                </p>
+
+                <p>
+                  Inventory ·{" "}
+                  {
+                    stockLabels[d.stock] ??
+                    "Refresh to check stock"
+                  }
+                </p>
+
+                {warning(d) && (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-amber-700 p-3 text-amber-200"
+                  >
+                    {warning(d)}
+                  </p>
                 )}
 
-                {/* COLLECTION AND DELIVERY */}
-
-                {detail.fulfilment && (
-                  <span className="block">
-                    {detail.fulfilment.method}
-
-                    {" "}
-
-                    {detail.fulfilment.label}
-
+                {f && (
+                  <p>
+                    {f.method} {f.label}
                     {" · Fee "}
 
                     {money(
-                      detail.fulfilment.minor,
-                      r.currency,
+                      f.minor,
+                      r.currency
                     )}
 
-                    {" "}
-
-                    {detail.fulfilment.address}
-
-                    {" "}
-
-                    {detail.fulfilment.phone}
-
-                    {" "}
-
-                    {detail.fulfilment.pickup}
-
-                    {" "}
-
-                    {detail.fulfilment.courier}
-                  </span>
+                    {" "}{f.address}
+                    {" "}{f.phone}
+                    {" "}{f.pickup}
+                    {" "}{f.courier}
+                  </p>
                 )}
 
-                {/* COURIER CONFIRMATION */}
+                <p>
+                  {d.courier}{" "}
 
-                {detail.courier}
+                  {d.confirmedAt
+                    ? new Date(
+                        d.confirmedAt
+                      ).toLocaleString("en-ZA")
+                    : ""}
+                </p>
 
-                {" "}
-
-                {detail.confirmedAt
-                  ? new Date(
-                      detail.confirmedAt,
-                    ).toLocaleString("en-ZA")
-                  : ""}
-
-                {/* EMAIL DELIVERY FAILURES */}
-
-                {detail.failures?.length > 0 && (
-                  <span className="block">
+                {!!d.failures?.length && (
+                  <p>
                     Check email manually for{" "}
-                    {detail.failures.join(", ")}
-                  </span>
+                    {d.failures.join(", ")}
+                  </p>
                 )}
-              </p>
 
-              {detail.payment ===
-                "paid_after_cancellation" && (
-                <p className="text-red-300">
-                  Review this payment in Paystack
-                  immediately.
+                <p className="text-sm text-slate-300">
+                  Products and original order prices
                 </p>
-              )}
 
-              {/* ORDER PRODUCTS */}
-
-              <p
-                className="
-                  text-sm
-                  text-slate-300
-                "
-              >
-                Products and original order prices
-              </p>
-
-              {detail.lines.map((l) => (
-                <p
-                  key={l.id}
-                  className="
-                    break-words
-                    border-b
-                    border-slate-700
-                    pb-3
-                  "
-                >
-                  {l.name}
-
-                  {" ("}
-
-                  {l.product}
-
-                  {") · "}
-
-                  {l.quantity}
-
-                  {" × "}
-
-                  {money(l.unit, r.currency)}
-
-                  {" = "}
-
-                  {money(
-                    l.quantity * l.unit,
-                    r.currency,
-                  )}
-                </p>
-              ))}
-
-              {/* ORDER TOTAL */}
-
-              <p className="font-bold text-cyan-200">
-                Order total{" "}
-                {money(r.total, r.currency)}
-              </p>
-
-              {/* ============================
-                  ORDER MANAGEMENT ACTIONS
-                  ============================ */}
-
-              <div
-                className="
-                  flex
-                  flex-wrap
-                  gap-3
-                "
-              >
-                {detail.allowed.map((s) => (
-                  <button
-                    key={s}
-                    className={button}
-                    onClick={() =>
-                      run(project, "", r.id, s)
-                    }
+                {d.lines.map(l => (
+                  <p
+                    key={l.id}
+                    className="break-words border-b border-slate-700 pb-3"
                   >
-                    Mark {s}
-                  </button>
+                    {l.name} ({l.product}) ·{" "}
+
+                    {l.quantity} ×{" "}
+
+                    {money(
+                      l.unit,
+                      r.currency
+                    )}
+
+                    {" = "}
+
+                    {money(
+                      l.quantity * l.unit,
+                      r.currency
+                    )}
+                  </p>
                 ))}
 
-                {/* CREATE PAYMENT LINK */}
+                <p className="font-bold text-cyan-200">
+                  Order total{" "}
 
-                {detail.email &&
-                  detail.status === "confirmed" &&
-                  r.currency === "ZAR" &&
-                  r.total > 0 &&
-                  ["pending", "unpaid"].includes(
-                    detail.payment,
-                  ) && (
+                  {money(
+                    r.total,
+                    r.currency
+                  )}
+                </p>
+
+                <div className="flex flex-wrap gap-3">
+                  {d.allowed.map(s => (
+                    <button
+                      key={s}
+                      className={button}
+                      onClick={() => act(s)}
+                    >
+                      Mark {s}
+                    </button>
+                  ))}
+
+                  {canLink(d, r) && (
                     <button
                       className={button}
-                      onClick={() =>
-                        run(
-                          project,
-                          "",
-                          r.id,
-                          "link",
-                        )
-                      }
+                      onClick={() => act("link")}
                     >
                       Get Paystack link
                     </button>
                   )}
 
-                {/* VERIFY OUTSTANDING PAYMENT */}
-
-                {detail.payment === "pending" && (
-                  <button
-                    className={button}
-                    onClick={() =>
-                      run(
-                        project,
-                        "",
-                        r.id,
-                        "verify",
-                      )
-                    }
-                  >
-                    Verify payment
-                  </button>
-                )}
-
-                {/* REFRESH ORDER DETAILS */}
-
-                <button
-                  className={button}
-                  onClick={() =>
-                    run(project, "", r.id)
-                  }
-                >
-                  Refresh details
-                </button>
-              </div>
-
-              {/* ============================
-                  PAYMENT LINK DISPLAY
-                  ============================ */}
-
-              {link && (
-                <div
-                  className="
-                    space-y-2
-                    break-all
-                  "
-                >
-                  <p>
-                    {link.test
-                      ? "TEST ONLY. Do not send to buyers."
-                      : "Copy and send privately to the buyer."}
-                  </p>
-
-                  <p>{link.reference}</p>
-
-                  <input
-                    className="
-                      w-full
-                      bg-slate-800
-                      p-3
-                    "
-                    aria-label="Paystack link"
-                    readOnly
-                    value={link.url}
-                    onFocus={(e) =>
-                      e.target.select()
-                    }
-                  />
+                  {d.payment === "pending" &&
+                    d.reference && (
+                      <button
+                        className={button}
+                        onClick={() =>
+                          act("verify")
+                        }
+                      >
+                        Verify payment
+                      </button>
+                    )}
 
                   <button
                     className={button}
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard
-                          .writeText(link.url);
-
-                        say("Link copied.");
-                      } catch {
-                        say(
-                          "Select and copy the link manually.",
-                        );
-                      }
-                    }}
+                    onClick={() => act("detail")}
                   >
-                    Copy link
+                    Refresh details
                   </button>
                 </div>
-              )}
 
-              {/* PAYMENT MANAGEMENT NOTICE */}
+                {link && (
+                  <div className="space-y-2 break-all">
+                    <p>
+                      {link.test
+                        ? "TEST ONLY. Do not send to buyers."
+                        : "Copy and send privately to the buyer."}
+                    </p>
 
-              <p
-                className="
-                  text-sm
-                  text-slate-300
-                "
-              >
-                Changing fulfilment does not charge,
-                refund or close payment links. Check
-                Paystack before shipping or cancelling.
-              </p>
-            </div>
-          )}
-        </article>
-      ))}
+                    <p>{link.reference}</p>
 
-      {/* LOAD OLDER ORDERS */}
+                    <input
+                      className={input}
+                      aria-label="Paystack link"
+                      readOnly
+                      value={link.url}
+                      onFocus={e =>
+                        e.target.select()
+                      }
+                    />
+
+                    <button
+                      className={button}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard
+                            .writeText(link.url);
+
+                          say("Link copied.");
+                        } catch {
+                          say(
+                            "Select and copy the link manually."
+                          );
+                        }
+                      }}
+                    >
+                      Copy link
+                    </button>
+                  </div>
+                )}
+
+                <p className="text-sm text-slate-300">
+                  Changing fulfilment does not refund
+                  or close payment links. Refresh
+                  details and check Paystack before
+                  shipping or cancelling.
+                </p>
+              </div>
+            )}
+          </article>
+        );
+      })}
 
       {after && (
         <button
           className={button}
-          onClick={() => run(project, after)}
+          onClick={() =>
+            run(project, after)
+          }
         >
           Older orders
         </button>
