@@ -1,504 +1,1048 @@
-import { test } from "node:test";
+import test from "node:test";
+
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import ts from "typescript";
+
+import {
+  readFileSync
+} from "node:fs";
+
+import {
+  createRequire
+} from "node:module";
+
+import {
+  EventEmitter
+} from "node:events";
+
 import sharp from "sharp";
-import { createHash } from "node:crypto";
+
+import ts from "typescript";
 
 /* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   PRODUCT MANAGEMENT REGRESSION TESTS
+   STOCKAI-PRO PRODUCT SECURITY TESTS
    ========================================== */
 
-const release = "c".repeat(64);
+const req = createRequire(
+  import.meta.url
+);
 
-const product = "item";
-
-const project = "site";
-
-const uid = "owner";
+const release =
+  "c".repeat(64);
 
 /* ==========================================
-   LOAD ACTUAL APPLICATION ROUTES
-   ========================================== */
-
-const source = (path) =>
-  ts.transpileModule(
-    readFileSync(
-      new URL(
-        "../src/app/api/" + path + "/route.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-    {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2022,
-        esModuleInterop: true,
-      },
-    },
-  ).outputText;
-
-const upload = source(
-  "portal/product-images",
-);
-
-const remove = source(
-  "portal/products",
-);
-
-const download = source(
-  "shop/images/[release]/[product]",
-);
-
-/* ==========================================
-   ISOLATED TEST ENVIRONMENT
+   SIMULATED APPLICATION ENVIRONMENT
    ========================================== */
 
 function setup() {
-  const site = {
-    owner: uid,
-    project,
-
-    publicCatalogue: {
-      productIds: [product],
-      enabled: true,
-      version: 1,
-    },
-  };
-
-  const item = {
-    version: 1,
-  };
-
-  const env = {
-    activeReviewId: release,
-  };
-
-  /* SIMULATED DATABASE RECORDS */
-
   const rows = new Map([
-    ["root", env],
-
-    ["root/catalogue/item", item],
-
     [
-      "coreWebsiteConversionPlans/" + release,
-      site,
-    ],
+      "catalogue/item",
 
-    [
-      "root/orders/historical",
       {
-        amount: 5,
-      },
-    ],
+        version:
+          1
+      }
+    ]
   ]);
 
-  /* SIMULATED DOCUMENT REFERENCES */
+  const site = {
+    owner:
+      "buyer",
 
-  const doc = (path) => ({
-    path,
+    project:
+      "shop",
 
-    collection: (name) => ({
-      doc: (id) =>
-        doc(path + "/" + name + "/" + id),
-    }),
-  });
+    publicCatalogue: {
+      productIds: [
+        "item"
+      ],
 
-  /* SIMULATED DOCUMENT SNAPSHOTS */
+      enabled:
+        true,
 
-  const snap = (ref) => ({
-    exists: rows.has(ref.path),
-
-    get: (k) => rows.get(ref.path)?.[k],
-  });
-
-  /* SIMULATED FIRESTORE TRANSACTIONS */
-
-  const db = {
-    doc,
-
-    runTransaction: (fn) =>
-      fn({
-        get: snap,
-
-        getAll: (...refs) =>
-          refs.map(snap),
-
-        set: (ref, value) =>
-          rows.set(ref.path, value),
-
-        update: (ref, value) =>
-          Object.assign(
-            rows.get(ref.path),
-            value,
-          ),
-
-        create: (ref, value) =>
-          rows.set(ref.path, value),
-
-        delete: (ref) =>
-          rows.delete(ref.path),
-      }),
-  };
-
-  /* SIMULATED VALIDATION ERRORS */
-
-  class Blocked extends Error {
-    constructor(m, status = 400) {
-      super(m);
-
-      this.status = status;
+      version:
+        1
     }
-  }
-
-  /* ========================================
-     APPLICATION DEPENDENCIES
-     ======================================== */
-
-  const deps = {
-    sharp,
-
-    "@/lib/identity": {
-      identity: () => ({
-        db,
-        uid,
-        role: "customer",
-      }),
-    },
-
-    "@/lib/projectFinance": {
-      safeId: Boolean,
-    },
-
-    "@/lib/productionAccess": {
-      productionAccess: () => ({
-        root: doc("root"),
-      }),
-
-      AccessDenied: Error,
-    },
-
-    "@/lib/store": {
-      database: () => db,
-    },
-
-    "firebase-admin/firestore": {
-      FieldValue: {
-        serverTimestamp: () => 0,
-        delete: () => undefined,
-      },
-    },
-
-    "@/lib/uploadShield": {
-      Blocked,
-
-      readJson: (req) => req.json(),
-
-      readBody: async (req) =>
-        Buffer.from(
-          await req.arrayBuffer(),
-        ),
-
-      fingerprint: (b) =>
-        createHash("sha256")
-          .update(b)
-          .digest("hex"),
-    },
   };
 
+  rows.set(
+    "coreWebsiteConversionPlans/" +
+      release,
+
+    site
+  );
+
+  rows.set(
+    "orders/historical",
+
+    {
+      amount:
+        5
+    }
+  );
+
+  const env = {};
+
+  const frames = [];
+
+  const calls = [];
+
   /* ========================================
-     EXECUTE APPLICATION CODE
+     SIMULATED FIRESTORE DATABASE
      ======================================== */
 
-  function load(code) {
-    const exports = {};
+  const snap = k => ({
+    exists:
+      rows.has(k),
 
-    runInNewContext(code, {
-      exports,
+    get:
+      x => rows.get(k)?.[x],
 
-      require: (k) => deps[k],
+    data:
+      () => rows.get(k)
+  });
 
-      Buffer,
-      URL,
-      Response,
-      Uint8Array,
+  const getAll =
+    (...keys) =>
+      keys.map(snap);
+
+  const collection =
+    k => ({
+      doc:
+        (id = "event") =>
+          k + "/" + id
     });
 
-    return exports;
+  const tx = {
+    get:
+      snap,
+
+    getAll,
+
+    create:
+      (k, v) =>
+        rows.set(k, v),
+
+    set:
+      (k, v) =>
+        rows.set(k, v),
+
+    update:
+      (k, v) =>
+        Object.assign(
+          rows.get(k),
+
+          v
+        ),
+
+    delete:
+      k => rows.delete(k)
+  };
+
+  const db = {
+    getAll,
+
+    collection,
+
+    doc:
+      k => k,
+
+    runTransaction:
+      fn => fn(tx)
+  };
+
+  let answer = "clean";
+
+  const root = {
+    collection
+  };
+
+  rows.set(
+    root,
+
+    {
+      activeReviewId:
+        release
+    }
+  );
+
+  /* ========================================
+     SIMULATED AUTHENTICATION AND SCANNERS
+     ======================================== */
+
+  const mocks = {
+    store: {
+      database:
+        () => db
+    },
+
+    "server-only": {},
+
+    identity: {
+      identity:
+        async () => ({
+          db,
+
+          uid:
+            "buyer",
+
+          role:
+            "customer"
+        })
+    },
+
+    productionAccess: {
+      AccessDenied:
+        class extends Error {},
+
+      productionAccess:
+        async () => ({
+          root
+        })
+    },
+
+    projectFinance: {
+      safeId:
+        Boolean
+    },
+
+    "node:net": {
+      createConnection() {
+        const s =
+          new EventEmitter();
+
+        s.destroy =
+          () => {};
+
+        s.write =
+          b =>
+            frames.push(
+              Buffer.from(b)
+            );
+
+        queueMicrotask(
+          () => {
+            s.emit("connect");
+
+            s.emit(
+              "data",
+
+              Buffer.from(
+                "stream: OK\0"
+              )
+            );
+          }
+        );
+
+        return s;
+      }
+    }
+  };
+
+  /* ========================================
+     SIMULATED REMOTE SCANNER
+     ======================================== */
+
+  const send = async (
+    url,
+
+    opt
+  ) => {
+    calls.push(url);
+
+    return Response.json({
+      sha256:
+        answer === "wrong"
+
+          ? "bad"
+
+          : opt.headers[
+              "X-File-SHA256"
+            ],
+
+      verdict:
+        answer === "wrong"
+
+          ? "clean"
+
+          : answer
+    });
+  };
+
+  /* ========================================
+     LOAD ACTUAL TYPESCRIPT IMPLEMENTATIONS
+     ======================================== */
+
+  function load(file) {
+    const js = ts.transpileModule(
+      readFileSync(
+        "src/" + file + ".ts",
+
+        "utf8"
+      ),
+
+      {
+        compilerOptions: {
+          esModuleInterop:
+            true,
+
+          target:
+            ts.ScriptTarget.ES2022,
+
+          module:
+            ts.ModuleKind.CommonJS
+        }
+      }
+    ).outputText;
+
+    const out = {};
+
+    new Function(
+      "exports",
+
+      "require",
+
+      "process",
+
+      "fetch",
+
+      js
+    )(
+      out,
+
+      k =>
+        mocks[k.split("/").pop()] ??
+        req(k),
+
+      {
+        env
+      },
+
+      send
+    );
+
+    return out;
+  }
+
+  for (
+    const k of [
+      "securityPolicy",
+
+      "uploadShield",
+
+      "malwareScanner",
+
+      "fileQuarantine"
+    ]
+  ) {
+    mocks[k] = load(
+      "lib/" + k
+    );
   }
 
   /* ========================================
-     GENERATE TEST REQUESTS
+     EXISTING PUBLIC PRODUCT IMAGE ACCESS
      ======================================== */
 
-  const request = (
-    url,
-    data,
-    type = "application/json",
-  ) =>
-    new Request(
-      "https://example.org/" + url,
+  const get = () =>
+    load(
+      "app/api/shop/images/[release]/[product]/route"
+    ).GET(
+      new Request(
+        "https://example.org/?v=" +
+
+        rows.get(
+          "catalogue/item"
+        ).imageId
+      ),
+
       {
-        method: "POST",
+        params:
+          Promise.resolve({
+            release,
 
-        body: data,
-
-        headers: {
-          "Content-Type": type,
-        },
-      },
+            product:
+              "item"
+          })
+      }
     );
 
   /* ========================================
-     AVAILABLE TEST OPERATIONS
+     EXISTING PRODUCT REMOVAL
+     ======================================== */
+
+  const remove = () =>
+    load(
+      "app/api/portal/products/route"
+    ).POST(
+      new Request(
+        "https://example.org",
+
+        {
+          method:
+            "POST",
+
+          headers: {
+            "Content-Type":
+              "application/json"
+          },
+
+          body:
+            JSON.stringify({
+              project:
+                "shop",
+
+              version:
+                rows.get(
+                  "catalogue/item"
+                ).version,
+
+              publicationVersion:
+                1,
+
+              id:
+                "item",
+
+              release,
+
+              confirm:
+                true
+            })
+        }
+      )
+    );
+
+  /* ========================================
+     TEST CONTROL FUNCTIONS
      ======================================== */
 
   return {
     site,
 
-    item,
+    get,
+
+    remove,
+
+    db,
 
     rows,
 
-    /* PRODUCT IMAGE UPLOAD */
+    tx,
 
-    save: (bytes, type = "image/png") =>
-      load(upload).POST(
-        request(
-          "?project=site&id=item&version=1",
-          bytes,
-          type,
+    frames,
+
+    calls,
+
+    env,
+
+    ...mocks.malwareScanner,
+
+    ...mocks.fileQuarantine,
+
+    requireScan:
+      () =>
+        rows.set(
+          "settings/websiteSecurity",
+
+          {
+            ...mocks.securityPolicy.defaults,
+
+            version:
+              1,
+
+            requireScan:
+              true
+          }
         ),
-      ),
 
-    /* PUBLIC PRODUCT IMAGE RETRIEVAL */
+    remote:
+      v => {
+        answer = v;
 
-    get: () =>
-      load(download).GET(
-        new Request(
-          "https://example.org/?v=" +
-            item.imageId,
-        ),
-        {
-          params: Promise.resolve({
-            release,
-            product,
-          }),
-        },
-      ),
+        Object.assign(
+          env,
 
-    /* PRODUCT REMOVAL */
+          {
+            WEBSITE_SCANNER_MODE:
+              "remote",
 
-    remove: () =>
-      load(remove).POST(
-        request(
-          "",
-          JSON.stringify({
-            project,
+            WEBSITE_SCANNER_URL:
+              "https://example.org/scan",
 
-            version: item.version,
+            WEBSITE_SCANNER_TOKEN:
+              "test"
+          }
+        );
+      },
 
-            publicationVersion: 1,
-
-            id: product,
-
-            release,
-
-            confirm: true,
-          }),
-        ),
-      ),
+    post:
+      load(
+        "app/api/portal/product-images/route"
+      ).POST
   };
 }
 
-/* ==========================================
-   GENERATE REAL TEST IMAGE
-   ========================================== */
-
-const photo = await sharp({
-  create: {
-    width: 1250,
-    height: 220,
-    channels: 3,
-    background: "blue",
-  },
-})
-  .png()
-  .toBuffer();
+const raw =
+  Buffer.from("example");
 
 /* ==========================================
-   TEST 1
-   IMAGE PROCESSING AND PUBLICATION
+   TEST 1 — SCANNER OPERATING POLICY
    ========================================== */
 
 test(
-  "resize real PNG files and only serve current published images",
+  "Off sends nothing and policy changes prevent unscanned writes",
+
   async () => {
-    const f = setup();
+    const s = setup();
 
-    assert.equal(
-      (await f.save(photo)).status,
-      200,
+    const item = await s.inspectFile(
+      s.db,
+
+      "buyer",
+
+      "catalogue",
+
+      raw
     );
 
-    const res = await f.get();
+    assert.equal(
+      item.verdict,
 
-    assert.equal(res.status, 200);
+      "disabled"
+    );
 
-    const info = await sharp(
-      Buffer.from(
-        await res.arrayBuffer(),
+    assert.equal(
+      s.calls.length,
+
+      0
+    );
+
+    s.requireScan();
+
+    await assert.rejects(
+      s.checkRelease(
+        s.db,
+        s.tx,
+        item
       ),
-    ).metadata();
 
-    /* VERIFY WEBP CONVERSION */
-
-    assert.equal(
-      info.format,
-      "webp",
+      e => e.status === 503
     );
 
-    /* VERIFY AUTOMATIC IMAGE RESIZING */
+    await assert.rejects(
+      s.inspectFile(
+        s.db,
 
-    assert.equal(
-      info.width,
-      960,
+        "buyer",
+
+        "catalogue",
+
+        raw
+      ),
+
+      e => e.status === 503
     );
 
-    /* DISABLE PUBLIC CATALOGUE */
-
-    f.site.publicCatalogue.enabled = false;
-
-    /* IMAGE MUST NO LONGER BE AVAILABLE */
-
     assert.equal(
-      (await f.get()).status,
-      404,
+      s.rows.get(
+        "shieldUploadEvents/event"
+      ).decision,
+
+      "blocked"
     );
-  },
+
+    assert(
+      !s.rows.has(
+        "shieldQuarantine/catalogue-" +
+        item.digest
+      )
+    );
+  }
 );
 
 /* ==========================================
-   TEST 2
-   FILE TYPE AND VERSION VALIDATION
+   TEST 2 — LOCAL SCANNER STREAM
    ========================================== */
 
 test(
-  "reject incorrect file type and stale updates",
-  async () => {
-    const f = setup();
+  "Local stream includes length, payload and terminator",
 
-    /* REJECT INCORRECT IMAGE TYPE */
+  async () => {
+    const s = setup();
+
+    s.env.WEBSITE_SCANNER_MODE =
+      "local";
+
+    assert.equal(
+      await s.scanFile(raw),
+
+      "unavailable"
+    );
+
+    s.env.WEBSITE_CLAMD_SOCKET =
+      "/tmp/example.sock";
+
+    assert.equal(
+      await s.scanFile(raw),
+
+      "clean"
+    );
+
+    assert.equal(
+      s.frames[0].toString(),
+
+      "zINSTREAM\0"
+    );
+
+    assert.equal(
+      s.frames[1].readUInt32BE(),
+
+      raw.length
+    );
+
+    assert.deepEqual(
+      s.frames[2],
+
+      raw
+    );
+
+    assert.equal(
+      s.frames[3].readUInt32BE(),
+
+      0
+    );
+  }
+);
+
+/* ==========================================
+   TEST 3 — REMOTE SCANNER VALIDATION
+   ========================================== */
+
+test(
+  "Unknown remote verdicts and digest mismatches fail closed",
+
+  async () => {
+    const s = setup();
+
+    for (
+      const answer of [
+        "wrong",
+
+        "unknown"
+      ]
+    ) {
+      s.remote(answer);
+
+      await assert.rejects(
+        s.inspectFile(
+          s.db,
+
+          "buyer",
+
+          "catalogue",
+
+          raw
+        ),
+
+        e => e.status === 503
+      );
+    }
+  }
+);
+
+/* ==========================================
+   TEST 4 — FILE QUARANTINE
+   ========================================== */
+
+test(
+  "Threat blocks repeat submissions and an earlier clean result",
+
+  async () => {
+    const s = setup();
+
+    s.remote("clean");
+
+    const item =
+      await s.inspectFile(
+        s.db,
+
+        "buyer",
+
+        "catalogue",
+
+        raw
+      );
+
+    s.remote("threat");
+
+    await assert.rejects(
+      s.inspectFile(
+        s.db,
+
+        "buyer",
+
+        "catalogue",
+
+        raw
+      ),
+
+      e => e.status === 422
+    );
+
+    await assert.rejects(
+      s.checkRelease(
+        s.db,
+
+        s.tx,
+
+        item
+      ),
+
+      e => e.status === 422
+    );
+
+    await assert.rejects(
+      s.inspectFile(
+        s.db,
+
+        "buyer",
+
+        "catalogue",
+
+        raw
+      ),
+
+      e => e.status === 422
+    );
+
+    assert.equal(
+      s.calls.length,
+
+      2
+    );
+
+    assert.equal(
+      s.rows.get(
+        "shieldQuarantine/catalogue-" +
+        item.digest
+      ).decision,
+
+      "blocked"
+    );
+  }
+);
+
+/* ==========================================
+   TEST 5 — ACTUAL IMAGE PROCESSING
+   ========================================== */
+
+test(
+  "Product image route validates content, converts PNG and permits removal",
+
+  async () => {
+    const s = setup();
+
+    const png = await sharp({
+      create: {
+        width:
+          8,
+
+        height:
+          8,
+
+        channels:
+          3,
+
+        background:
+          "red"
+      }
+    })
+      .png()
+      .toBuffer();
+
+    const run = (
+      type,
+
+      query = "version=1"
+    ) =>
+      s.post(
+        new Request(
+          "https://example.org/?project=shop&id=item&" +
+          query,
+
+          {
+            method:
+              "POST",
+
+            headers: {
+              "content-type":
+                type
+            },
+
+            body:
+              png
+          }
+        )
+      );
+
+    s.requireScan();
+
+    /* Incorrect file type. */
 
     assert.equal(
       (
-        await f.save(
-          photo,
-          "image/jpeg",
+        await run("image/jpeg")
+      ).status,
+
+      400
+    );
+
+    /* Required scanner unavailable. */
+
+    assert.equal(
+      (
+        await run("image/png")
+      ).status,
+
+      503
+    );
+
+    assert(
+      !s.rows.has(
+        "_productImages/item"
+      )
+    );
+
+    /* Valid clean upload. */
+
+    s.remote("clean");
+
+    assert.equal(
+      (
+        await run("image/png")
+      ).status,
+
+      200
+    );
+
+    assert.equal(
+      (
+        await sharp(
+          s.rows.get(
+            "_productImages/item"
+          ).bytes
+        ).metadata()
+      ).format,
+
+      "webp"
+    );
+
+    /* Reject outdated product version. */
+
+    assert.equal(
+      (
+        await run("image/png")
+      ).status,
+
+      409
+    );
+
+    /* Image deletion during scanner outage. */
+
+    s.env.WEBSITE_SCANNER_MODE =
+      "off";
+
+    assert.equal(
+      (
+        await run(
+          "image/png",
+
+          "version=2&remove=true"
         )
       ).status,
-      400,
+
+      200
     );
 
-    /* ACCEPT VALID IMAGE */
-
-    assert.equal(
-      (await f.save(photo)).status,
-      200,
+    assert(
+      !s.rows.has(
+        "_productImages/item"
+      )
     );
-
-    /* REJECT OUTDATED PRODUCT VERSION */
-
-    assert.equal(
-      (await f.save(photo)).status,
-      409,
-    );
-  },
+  }
 );
 
 /* ==========================================
-   TEST 3
-   PRODUCT REMOVAL AND ORDER RETENTION
+   GENERATE REAL PRODUCT IMAGE
+   ========================================== */
+
+async function save(s) {
+  const png = await sharp({
+    create: {
+      width:
+        1250,
+
+      height:
+        220,
+
+      channels:
+        3,
+
+      background:
+        "blue"
+    }
+  })
+    .png()
+    .toBuffer();
+
+  const res = await s.post(
+    new Request(
+      "https://example.org/?project=shop&id=item&version=1",
+
+      {
+        method:
+          "POST",
+
+        headers: {
+          "Content-Type":
+            "image/png"
+        },
+
+        body:
+          png
+      }
+    )
+  );
+
+  assert.equal(
+    res.status,
+
+    200
+  );
+}
+
+/* ==========================================
+   TEST 6 — IMAGE PUBLICATION AND RESIZING
    ========================================== */
 
 test(
-  "removing the last published item preserves historical orders",
+  "Resize PNG and serve only current published images",
+
   async () => {
-    const f = setup();
+    const s = setup();
 
-    await f.save(photo);
+    await save(s);
 
-    assert.equal(
-      (await f.remove()).status,
-      200,
-    );
-
-    /* DISABLE EMPTY CATALOGUE */
+    const res =
+      await s.get();
 
     assert.equal(
-      f.site.publicCatalogue.enabled,
-      false,
+      res.status,
+
+      200
     );
 
-    /* REMOVE ASSOCIATED IMAGE */
+    const meta = await sharp(
+      Buffer.from(
+        await res.arrayBuffer()
+      )
+    ).metadata();
 
     assert.equal(
-      f.rows.has(
-        "root/_productImages/item",
-      ),
-      false,
-    );
+      meta.format,
 
-    /* REMOVE PRODUCT RECORD */
+      "webp"
+    );
 
     assert.equal(
-      f.rows.has(
-        "root/catalogue/item",
-      ),
-      false,
+      meta.width,
+
+      960
     );
 
-    /* PRESERVE HISTORICAL PURCHASES */
+    s.site.publicCatalogue.enabled =
+      false;
 
     assert.equal(
-      f.rows.has(
-        "root/orders/historical",
-      ),
-      true,
+      (
+        await s.get()
+      ).status,
+
+      404
     );
-  },
+  }
 );
 
 /* ==========================================
-   TEST 4
-   CONCURRENT PRODUCT UPDATE PROTECTION
+   TEST 7 — HISTORICAL ORDER PRESERVATION
    ========================================== */
 
 test(
-  "changed publication version prevents removal",
+  "Removing the last published product preserves historical orders",
+
   async () => {
-    const f = setup();
+    const s = setup();
 
-    f.site.publicCatalogue.version++;
-
-    /* REJECT CONFLICTING REMOVAL */
+    await save(s);
 
     assert.equal(
-      (await f.remove()).status,
-      409,
-    );
+      (
+        await s.remove()
+      ).status,
 
-    /* PRESERVE EXISTING PRODUCT */
+      200
+    );
 
     assert.equal(
-      f.rows.has(
-        "root/catalogue/item",
-      ),
-      true,
+      s.site.publicCatalogue.enabled,
+
+      false
     );
-  },
+
+    assert(
+      !s.rows.has(
+        "_productImages/item"
+      )
+    );
+
+    assert(
+      !s.rows.has(
+        "catalogue/item"
+      )
+    );
+
+    assert(
+      s.rows.has(
+        "orders/historical"
+      )
+    );
+  }
+);
+
+/* ==========================================
+   TEST 8 — CONCURRENT PRODUCT PROTECTION
+   ========================================== */
+
+test(
+  "Changed publication version prevents removal",
+
+  async () => {
+    const s = setup();
+
+    s.site.publicCatalogue.version++;
+
+    assert.equal(
+      (
+        await s.remove()
+      ).status,
+
+      409
+    );
+
+    assert(
+      s.rows.has(
+        "catalogue/item"
+      )
+    );
+  }
 );
