@@ -10,6 +10,10 @@ import {
   useParams
 } from "next/navigation";
 
+import type {
+  availability
+} from "@/lib/productInventory";
+
 export type Product = {
   imageId?: string;
   id: string;
@@ -17,6 +21,11 @@ export type Product = {
   sku: string;
   priceMinor: number;
   currency: string;
+
+  rules:
+    ReturnType<typeof availability> & {
+      paused: boolean;
+    };
 };
 
 const button =
@@ -29,47 +38,59 @@ function money(
   n: number,
   currency: string
 ) {
-  const fmt = new Intl.NumberFormat(
-    "en-ZA",
-    {
-      style: "currency",
-      currency,
-      currencyDisplay: "code"
-    }
-  );
+  const fmt =
+    new Intl.NumberFormat(
+      "en-ZA",
+      {
+        style: "currency",
+        currency,
+        currencyDisplay: "code"
+      }
+    );
 
   return fmt.format(
     n /
-    10 ** (
-      fmt.resolvedOptions()
-        .maximumFractionDigits ?? 2
-    )
+      10 ** (
+        fmt.resolvedOptions()
+          .maximumFractionDigits ?? 2
+      )
   );
 }
 
-async function direct(body: object) {
+async function post(
+  path: string,
+  body: object
+) {
   const res = await fetch(
-    "/api/shop/direct",
+    "/api/shop/" + path,
+
     {
       method: "POST",
+
+      cache: "no-store",
 
       headers: {
         "Content-Type":
           "application/json"
       },
 
-      cache: "no-store",
-
-      body: JSON.stringify(body)
+      body:
+        JSON.stringify(body)
     }
   );
 
   const data = await res.json();
 
   if (!res.ok) {
-    throw Error(
-      data.message ||
-      "Contact the seller before retrying."
+    throw Object.assign(
+      Error(
+        data.message ||
+        "Request failed."
+      ),
+
+      {
+        status: res.status
+      }
     );
   }
 
@@ -83,22 +104,29 @@ export default function Catalogue({
   shipping
 }: {
   shipping: ReturnType<
-    typeof import("@/lib/fulfilment").options
+    typeof import(
+      "@/lib/fulfilment"
+    ).options
   >;
 
   title: string;
+
   products: Product[];
+
   cartEnabled: boolean;
 }) {
-  const { release } = useParams<{
-    release: string;
-  }>();
+  const { release } =
+    useParams<{
+      release: string;
+    }>();
 
   const [search, filter] =
     useState("");
 
   const [cart, update] =
-    useState(new Map<string, number>());
+    useState(
+      new Map<string, number>()
+    );
 
   const [busy, lock] =
     useState(false);
@@ -112,35 +140,44 @@ export default function Catalogue({
   const [ticket, offer] =
     useState("");
 
-  const [retry, freeze] =
+  const [index, pick] =
+    useState(-1);
+
+  const [pending, save] =
+    useState<{
+      ticket: string;
+      email: string;
+      body: object;
+    } | null>(null);
+
+  const [uncertain, freeze] =
     useState(false);
+
+  const [code, enter] =
+    useState("");
 
   const sending = useRef(false);
 
-  const pending = useRef("");
-
   const lines = products.filter(
-    (p) => cart.has(p.id)
+    p => cart.has(p.id)
   );
 
-  const currency = lines[0]?.currency;
+  const currency =
+    lines[0]?.currency;
 
   const total = lines.reduce(
     (n, p) =>
       n +
-      p.priceMinor * cart.get(p.id)!,
+      p.priceMinor *
+      cart.get(p.id)!,
 
     0
   );
 
-  const [index, pick] =
-    useState(-1);
-
   const rates =
     currency === "ZAR" &&
-
     lines.every(
-      (l) =>
+      l =>
         shipping.eligible.includes(l.sku)
     )
       ? shipping.rates
@@ -148,8 +185,11 @@ export default function Catalogue({
 
   const rate = rates[index];
 
+  const sum =
+    total + (rate?.minor ?? 0);
+
   const visible = products.filter(
-    (p) =>
+    p =>
       (
         p.name +
         " " +
@@ -163,33 +203,52 @@ export default function Catalogue({
 
   function change(
     p: Product,
-    qty: number
+    q: number
   ) {
     if (
       !cartEnabled ||
-
       sending.current ||
-
-      pending.current ||
-
-      qty < 0 ||
-
-      qty > 9999
+      pending
     ) {
       return;
     }
 
-    pick(-1);
+    const r = p.rules;
+
+    if (
+      q &&
+      (
+        q < r.minimum ||
+
+        q > r.maxOrder ||
+
+        (q - r.minimum) %
+          r.increment ||
+
+        !Number.isSafeInteger(
+          total +
+          p.priceMinor *
+          (
+            q -
+            (cart.get(p.id) ?? 0)
+          )
+        )
+      )
+    ) {
+      return;
+    }
 
     const next = new Map(cart);
 
-    if (qty) {
-      next.set(p.id, qty);
+    if (q) {
+      next.set(p.id, q);
     } else {
       next.delete(p.id);
     }
 
     update(next);
+
+    pick(-1);
 
     say("");
 
@@ -199,23 +258,22 @@ export default function Catalogue({
   }
 
   async function submit(
-    e: FormEvent<HTMLFormElement>
+    e: FormEvent<HTMLFormElement>,
+    resend = false
   ) {
     e.preventDefault();
 
     if (
       sending.current ||
-
       !cartEnabled ||
-
-      !lines.length
+      !lines.length ||
+      !Number.isSafeInteger(sum)
     ) {
       return;
     }
 
-    const form = new FormData(
-      e.currentTarget
-    );
+    const confirming =
+      !!pending && !resend;
 
     sending.current = true;
 
@@ -224,88 +282,118 @@ export default function Catalogue({
     say("");
 
     try {
-      if (!pending.current) {
-        pending.current = JSON.stringify({
+      const form = new FormData(
+        e.currentTarget
+      );
+
+      const key =
+        pending?.ticket ??
+        crypto.randomUUID();
+
+      const email =
+        pending?.email ??
+        String(
+          form.get("email")
+        ).trim();
+
+      const body =
+        pending?.body ??
+        {
           release,
 
-          ticket:
-            crypto.randomUUID(),
+          ticket: key,
 
-          confirm: true,
+          email,
 
           name:
             String(
               form.get("name")
             ).trim(),
 
-          email:
-            String(
-              form.get("email")
-            ).trim(),
+          choice:
+            rate
+              ? {
+                  index,
 
-          choice: rate
-            ? {
-                index,
+                  version:
+                    shipping.version,
 
-                version:
-                  shipping.version,
+                  minor:
+                    rate.minor,
 
-                minor:
-                  rate.minor,
+                  address:
+                    form.get("address"),
 
-                address:
-                  form.get("address"),
+                  phone:
+                    form.get("phone")
+                }
+              : {
+                  index: -1
+                },
 
-                phone:
-                  form.get("phone")
-              }
-            : {
-                index: -1
-              },
+          items:
+            lines.map(
+              p => ({
+                id: p.id,
 
-          items: lines.map(
-            (p) => ({
-              ...p,
+                name: p.name,
 
-              quantity:
-                cart.get(p.id)
-            })
-          )
-        });
-      }
+                sku: p.sku,
 
-      const res = await fetch(
-        "/api/shop/orders",
+                currency:
+                  p.currency,
+
+                priceMinor:
+                  p.priceMinor,
+
+                quantity:
+                  cart.get(p.id)
+              })
+            )
+        };
+
+      const data = await post(
+        "orders",
+
         {
-          method: "POST",
+          ...body,
 
-          headers: {
-            "Content-Type":
-              "application/json"
-          },
+          action:
+            confirming
+              ? "confirm"
+              : "send",
 
-          body: pending.current
+          confirm:
+            confirming,
+
+          code:
+            confirming
+              ? code
+              : undefined
         }
       );
 
-      const data = await res.json();
+      if (
+        !confirming &&
+        data.sent === true
+      ) {
+        save({
+          ticket: key,
+          email,
+          body
+        });
 
-      if (!res.ok) {
-        if (
-          !retry &&
-          res.status >= 400 &&
-          res.status < 500
-        ) {
-          pending.current = "";
-        }
+        enter("");
 
-        throw Error(
-          data.message ||
-          "Order could not be confirmed."
+        say(
+          "Check your email. The code expires in 10 minutes."
         );
+
+        return;
       }
 
       if (
+        typeof data.id !== "string" ||
         !/^[a-f0-9]{64}$/.test(data.id)
       ) {
         throw Error(
@@ -313,38 +401,56 @@ export default function Catalogue({
         );
       }
 
-      const saved = JSON.parse(
-        pending.current
-      );
-
-      pending.current = "";
+      save(null);
 
       freeze(false);
+
+      enter("");
 
       show(data.id);
 
       update(new Map());
 
+      pick(-1);
+
       if (
         currency === "ZAR" &&
-        total + (rate?.minor ?? 0) > 0
+        sum > 0
       ) {
-        const result = await direct({
-          action: "available",
-          release
-        }).catch(() => null);
+        const result = await post(
+          "direct",
+
+          {
+            action: "available",
+            release
+          }
+        ).catch(() => null);
 
         if (result?.available) {
-          offer(saved.ticket);
+          offer(key);
         }
       }
-    } catch (e) {
-      freeze(!!pending.current);
+    } catch (err) {
+      const status = (
+        err as {
+          status?: number;
+        }
+      )?.status;
+
+      if (
+        confirming &&
+        (
+          !status ||
+          status >= 500
+        )
+      ) {
+        freeze(true);
+      }
 
       say(
-        e instanceof Error
-          ? e.message
-          : "Unable to confirm order."
+        err instanceof Error
+          ? err.message
+          : "Retry the same request."
       );
     } finally {
       sending.current = false;
@@ -354,7 +460,10 @@ export default function Catalogue({
   }
 
   async function pay() {
-    if (!ticket || sending.current) {
+    if (
+      !ticket ||
+      sending.current
+    ) {
       return;
     }
 
@@ -363,11 +472,17 @@ export default function Catalogue({
     lock(true);
 
     try {
-      const data = await direct({
-        action: "pay",
-        release,
-        ticket
-      });
+      const data = await post(
+        "direct",
+
+        {
+          action: "pay",
+
+          release,
+
+          ticket
+        }
+      );
 
       if (data.paid) {
         offer("");
@@ -385,11 +500,13 @@ export default function Catalogue({
         )
       ) {
         throw Error(
-          "Payment unavailable. Your order request remains saved."
+          "Payment unavailable. Your order remains saved."
         );
       }
 
-      window.location.assign(data.url);
+      window.location.assign(
+        data.url
+      );
     } catch (e) {
       say(
         e instanceof Error
@@ -415,7 +532,7 @@ export default function Catalogue({
         aria-label="Search catalogue"
         placeholder="Search by product or SKU"
         value={search}
-        onChange={(e) =>
+        onChange={e =>
           filter(e.target.value)
         }
       />
@@ -442,9 +559,8 @@ export default function Catalogue({
               </button>
 
               <p>
-                Check the amount on Paystack
-                before paying. Your selected
-                fulfilment option is included.
+                Check the amount including
+                delivery before paying.
               </p>
             </div>
           )}
@@ -465,17 +581,18 @@ export default function Catalogue({
           </h2>
 
           {!lines.length && (
-            <p>
-              Your cart is empty.
-            </p>
+            <p>Your cart is empty.</p>
           )}
 
           <fieldset
-            disabled={busy || retry}
+            disabled={busy || !!pending}
             className="space-y-3"
           >
-            {lines.map((p) => {
-              const q = cart.get(p.id)!;
+            {lines.map(p => {
+              const q =
+                cart.get(p.id)!;
+
+              const r = p.rules;
 
               return (
                 <div
@@ -491,9 +608,14 @@ export default function Catalogue({
                     aria-label={
                       "Decrease " + p.sku
                     }
-                    disabled={q === 1}
+                    disabled={
+                      q <= r.minimum
+                    }
                     onClick={() =>
-                      change(p, q - 1)
+                      change(
+                        p,
+                        q - r.increment
+                      )
                     }
                   >
                     −
@@ -507,13 +629,20 @@ export default function Catalogue({
                       "Increase " + p.sku
                     }
                     disabled={
-                      q >= 9999 ||
+                      q + r.increment >
+                        r.maxOrder ||
+
                       !Number.isSafeInteger(
-                        total + p.priceMinor
+                        total +
+                        p.priceMinor *
+                        r.increment
                       )
                     }
                     onClick={() =>
-                      change(p, q + 1)
+                      change(
+                        p,
+                        q + r.increment
+                      )
                     }
                   >
                     +
@@ -541,14 +670,24 @@ export default function Catalogue({
 
           {!!lines.length && (
             <form
-              onSubmit={submit}
+              onSubmit={e =>
+                submit(
+                  e,
+
+                  (
+                    e.nativeEvent as SubmitEvent
+                  ).submitter?.id ===
+                    "resend"
+                )
+              }
               className="space-y-4"
             >
               <p
                 aria-live="polite"
                 className="text-right text-xl font-bold"
               >
-                Subtotal {money(total, currency)}
+                Subtotal{" "}
+                {money(total, currency)}
               </p>
 
               <p>
@@ -561,7 +700,7 @@ export default function Catalogue({
               </h2>
 
               <fieldset
-                disabled={busy || retry}
+                disabled={busy || !!pending}
                 className="grid gap-4 sm:grid-cols-2"
               >
                 <label>
@@ -594,8 +733,10 @@ export default function Catalogue({
 
                   <select
                     className={input}
-                    value={rate ? index : -1}
-                    onChange={(e) =>
+                    value={
+                      rate ? index : -1
+                    }
+                    onChange={e =>
                       pick(
                         Number(e.target.value)
                       )
@@ -607,8 +748,8 @@ export default function Catalogue({
 
                     {rates.map((r, i) => (
                       <option
-                        value={i}
                         key={i}
+                        value={i}
                       >
                         {r.label}
                         {" · "}
@@ -636,9 +777,8 @@ export default function Catalogue({
                     </label>
 
                     <label>
-                      Full delivery address
-                      including suburb, town
-                      and postal code
+                      Full delivery address including
+                      suburb, town and postal code
 
                       <input
                         className={input}
@@ -649,129 +789,215 @@ export default function Catalogue({
                     </label>
 
                     <p>
-                      Your address and phone
-                      will be shared with the
-                      courier after payment.
+                      Your address and phone will be
+                      shared with the courier after
+                      payment.
                     </p>
                   </>
                 )}
 
                 <p>
                   Delivery{" "}
+
                   {money(
                     rate?.minor ?? 0,
                     currency
                   )}
 
-                  {" · "}
+                  {" · "}Total{" "}
 
-                  Total{" "}
-                  {money(
-                    total + (rate?.minor ?? 0),
-                    currency
-                  )}
+                  {Number.isSafeInteger(sum)
+                    ? money(sum, currency)
+                    : "Order too large"}
                 </p>
               </fieldset>
 
               <p>
-                The seller may email you to confirm
-                availability and delivery. Submitting
-                a request takes no payment.
+                The seller may email you about
+                availability and delivery.
+                Confirming an order takes no payment.
               </p>
 
-              {retry && (
-                <p>
-                  Retry this same request to avoid
-                  a duplicate order.
-                </p>
+              {pending && (
+                <label>
+                  Six-digit code sent to{" "}
+                  {pending.email}
+
+                  <input
+                    className={input}
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    readOnly={busy || uncertain}
+                    value={code}
+                    onChange={e =>
+                      enter(e.target.value)
+                    }
+                  />
+                </label>
               )}
 
               <button
-                disabled={busy}
+                disabled={
+                  busy ||
+                  !Number.isSafeInteger(sum)
+                }
                 className={button}
               >
                 {busy
-                  ? "Saving…"
-                  : retry
+                  ? "Please wait…"
+                  : uncertain
                     ? "Retry same order"
-                    : "Confirm order request"}
+                    : pending
+                      ? "Confirm order request"
+                      : "Email verification code"}
               </button>
+
+              {pending && !uncertain && (
+                <>
+                  <button
+                    id="resend"
+                    formNoValidate
+                    disabled={busy}
+                    className={button}
+                  >
+                    Resend code
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={button}
+                    onClick={() => {
+                      save(null);
+                      enter("");
+                      say("");
+                    }}
+                  >
+                    Edit cart
+                  </button>
+                </>
+              )}
+
+              {uncertain && (
+                <p>
+                  Retry this same order or contact
+                  the seller before starting
+                  another order.
+                </p>
+              )}
             </form>
           )}
         </section>
       )}
 
       {!visible.length && (
-        <p>
-          No matching products.
-        </p>
+        <p>No matching products.</p>
       )}
 
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {visible.map((p) => (
-          <article
-            key={p.id}
-            className="space-y-3 rounded-xl border border-slate-700 bg-slate-900 p-5 hover:border-cyan-600"
-          >
-            {p.imageId && (
-              <img
-                loading="lazy"
-                className="aspect-square w-full rounded-lg object-contain"
-                alt={p.name}
-                src={
-                  "/api/shop/images/" +
-                  release +
-                  "/" +
-                  p.id +
-                  "?v=" +
-                  p.imageId
-                }
-              />
-            )}
+        {visible.map(p => {
+          const r = p.rules;
 
-            <p>{p.sku}</p>
-
-            <h2 className="text-xl font-semibold">
-              {p.name}
-            </h2>
-
-            <p>
-              {money(
-                p.priceMinor,
-                p.currency
+          return (
+            <article
+              key={p.id}
+              className="space-y-3 rounded-xl border border-slate-700 bg-slate-900 p-5 hover:border-cyan-600"
+            >
+              {p.imageId && (
+                <img
+                  loading="lazy"
+                  className="aspect-square w-full rounded-lg object-contain"
+                  alt={p.name}
+                  src={
+                    "/api/shop/images/" +
+                    release +
+                    "/" +
+                    p.id +
+                    "?v=" +
+                    p.imageId
+                  }
+                />
               )}
-            </p>
 
-            {cartEnabled && (
-              <button
-                className={button}
-                disabled={
-                  busy ||
+              <p>{p.sku}</p>
 
-                  retry ||
+              <h2 className="text-xl font-semibold">
+                {p.name}
+              </h2>
 
-                  cart.has(p.id) ||
+              <p>
+                {money(
+                  p.priceMinor,
+                  p.currency
+                )}
+              </p>
 
-                  lines.length >= 25 ||
+              <p>
+                Minimum {r.minimum}
+                {" · "}
+                Maximum {r.maximum}
+                {" · "}
+                Step {r.increment}
+              </p>
 
-                  (
-                    !!currency &&
-                    currency !== p.currency
-                  ) ||
+              {r.available !== undefined && (
+                <p>
+                  {r.available} available
+                </p>
+              )}
 
-                  !Number.isSafeInteger(
-                    total + p.priceMinor
-                  )
-                }
-                onClick={() => change(p, 1)}
-              >
-                {cart.has(p.id)
-                  ? "In cart"
-                  : "Add to cart"}
-              </button>
-            )}
-          </article>
-        ))}
+              {r.backorders && (
+                <p>
+                  Backorders accepted
+                </p>
+              )}
+
+              {cartEnabled && (
+                <button
+                  className={button}
+                  disabled={
+                    busy ||
+
+                    !!pending ||
+
+                    !r.maxOrder ||
+
+                    cart.has(p.id) ||
+
+                    lines.length >= 25 ||
+
+                    (
+                      !!currency &&
+                      currency !== p.currency
+                    ) ||
+
+                    !Number.isSafeInteger(
+                      total +
+                      p.priceMinor *
+                      r.minimum
+                    )
+                  }
+                  onClick={() =>
+                    change(p, r.minimum)
+                  }
+                >
+                  {r.paused
+                    ? "Ordering paused"
+                    : !r.maxOrder
+                      ? "Unavailable"
+                      : cart.has(p.id)
+                        ? "In cart"
+                        : "Add " +
+                          r.minimum +
+                          " to cart"}
+                </button>
+              )}
+            </article>
+          );
+        })}
       </div>
     </section>
   );
