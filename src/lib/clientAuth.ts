@@ -5,9 +5,23 @@ import {
   initializeApp
 } from "firebase/app";
 
-import { getAuth } from "firebase/auth";
+import {
+  getAuth
+} from "firebase/auth";
+
+import {
+  watchPortal
+} from "./portalSession";
+
+/* ==========================================
+   STOCKAI-PRO CLIENT AUTHENTICATION
+   ========================================== */
 
 export function clientAuth() {
+  /* ========================================
+     EXISTING FIREBASE CONFIGURATION
+     ======================================== */
+
   const apiKey =
     process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
 
@@ -20,6 +34,10 @@ export function clientAuth() {
   const appId =
     process.env.NEXT_PUBLIC_FIREBASE_APP_ID;
 
+  /* ========================================
+     VALIDATE CONFIGURATION
+     ======================================== */
+
   if (
     !apiKey ||
     !projectId ||
@@ -29,18 +47,38 @@ export function clientAuth() {
     return null;
   }
 
+  /* ========================================
+     REUSE EXISTING FIREBASE APPLICATION
+     ======================================== */
+
   const name = "stockai-client";
 
-  return getAuth(
-    getApps().find(a => a.name === name) ??
-      initializeApp(
-        {
-          apiKey,
-          projectId,
-          authDomain,
-          appId
-        },
-        name
-      )
-  );
+  const app =
+    getApps().find(
+      a => a.name === name
+    ) ??
+
+    initializeApp(
+      {
+        apiKey,
+        projectId,
+        authDomain,
+        appId
+      },
+      name
+    );
+
+  /* ========================================
+     INITIALISE AUTHENTICATION
+     ======================================== */
+
+  const auth = getAuth(app);
+
+  /* ========================================
+     ENABLE AUTOMATIC SESSION PROTECTION
+     ======================================== */
+
+  watchPortal(auth);
+
+  return auth;
 }
