@@ -19,8 +19,7 @@ import {
 } from "@/lib/clientAuth";
 
 /* ==========================================
-   STOCKAI-PRO
-   WEBSITE BRIEF AND COMMERCIAL AGREEMENT
+   CUSTOMER QUOTATION TYPES
    ========================================== */
 
 type Line = {
@@ -78,23 +77,28 @@ type Review = Partial<Amounts> & {
   mode?: string;
   pages?: number;
   domain?: string;
+
   registration?: {
     host: string;
   };
+
   websiteTerms?: string;
   lines?: Line[];
   adjustment?: number;
 };
 
 /* ==========================================
-   SOUTH AFRICAN CURRENCY FORMATTING
+   FORMATTING AND STYLING
    ========================================== */
 
 const zar = (n: number) =>
-  (n / 100).toLocaleString("en-ZA", {
-    style: "currency",
-    currency: "ZAR"
-  });
+  (n / 100).toLocaleString(
+    "en-ZA",
+    {
+      style: "currency",
+      currency: "ZAR"
+    }
+  );
 
 const field =
   "block w-full rounded bg-slate-800 p-3";
@@ -120,10 +124,9 @@ async function call(
 
       headers: {
         Authorization:
-          "Bearer " + (await user.getIdToken()),
+          "Bearer " + await user.getIdToken(),
 
-        "Content-Type":
-          "application/json"
+        "Content-Type": "application/json"
       },
 
       body: body
@@ -152,7 +155,7 @@ async function call(
 }
 
 /* ==========================================
-   INTELLECTUAL PROPERTY TERMS
+   OWNERSHIP AND CONFIDENTIALITY TERMS
    ========================================== */
 
 function Terms({
@@ -164,9 +167,7 @@ function Terms({
 
   return (
     <div className="space-y-2 rounded bg-slate-950 p-3 break-words">
-      <p>
-        IP classification · {rights.kind}
-      </p>
+      <p>IP classification · {rights.kind}</p>
 
       <p>
         Shared technical statistics ·{" "}
@@ -174,15 +175,11 @@ function Terms({
       </p>
 
       {rights.detail && (
-        <p>
-          Requested scope · {rights.detail}
-        </p>
+        <p>Requested scope · {rights.detail}</p>
       )}
 
       {rights.reason && (
-        <p>
-          Owner response · {rights.reason}
-        </p>
+        <p>Owner response · {rights.reason}</p>
       )}
 
       <p>
@@ -193,7 +190,7 @@ function Terms({
 }
 
 /* ==========================================
-   APPROVED WEBSITE COMMERCIAL OFFER
+   WEBSITE PREVIEW AND FINAL ACCEPTANCE
    ========================================== */
 
 function WebsiteOffer({
@@ -216,12 +213,6 @@ function WebsiteOffer({
   const [consent, agree] =
     useState(false);
 
-  /*
-   * Observe the existing preview status
-   * without replacing its generation,
-   * revision or secure viewing workflow.
-   */
-
   const observe = useCallback(
     async (
       customer: User,
@@ -235,9 +226,7 @@ function WebsiteOffer({
       );
 
       if (
-        path.startsWith(
-          "website-preview-status?"
-        )
+        path.startsWith("website-preview-status?")
       ) {
         const approved =
           result.stage === "approved" &&
@@ -246,9 +235,7 @@ function WebsiteOffer({
           result.used <= 4;
 
         setRound(
-          approved
-            ? result.used
-            : undefined
+          approved ? result.used : undefined
         );
 
         if (!approved) {
@@ -302,7 +289,7 @@ function WebsiteOffer({
             <input
               type="checkbox"
               checked={consent}
-              onChange={(e) =>
+              onChange={e =>
                 agree(e.target.checked)
               }
             />{" "}
@@ -326,29 +313,28 @@ function WebsiteOffer({
 }
 
 /* ==========================================
-   WEBSITE PAYMENT CONTINUATION
+   VERIFIED WEBSITE PURCHASE INTERFACE
    ========================================== */
 
 function Checkout({
   user,
   id,
-  price
+  price,
+  version
 }: {
   user: User;
   id: string;
   price: number;
+  version: number;
 }) {
-  const [busy, lock] =
-    useState(false);
+  const [sent, setSent] = useState(false);
+  const [code, enter] = useState("");
 
-  const [verified, paid] =
-    useState(false);
-
-  const [message, say] =
-    useState("");
+  const [busy, lock] = useState(false);
+  const [verified, paid] = useState(false);
+  const [message, say] = useState("");
 
   const active = useRef(false);
-
   const mounted = useRef(false);
 
   useEffect(() => {
@@ -360,11 +346,11 @@ function Checkout({
   }, []);
 
   /* ========================================
-     INITIATE OR VERIFY WEBSITE PAYMENT
+     SEND CODE, INITIALISE OR VERIFY PAYMENT
      ======================================== */
 
   async function run(
-    action: "start" | "verify"
+    action: "send" | "start" | "verify"
   ) {
     if (
       active.current ||
@@ -375,9 +361,7 @@ function Checkout({
     }
 
     active.current = true;
-
     lock(true);
-
     say("");
 
     try {
@@ -386,10 +370,17 @@ function Checkout({
         "website-payment",
         {
           id,
-
           action,
+          price,
+          version,
 
-          confirm: action === "start"
+          code:
+            action === "start"
+              ? code
+              : undefined,
+
+          confirm:
+            action !== "verify"
         }
       );
 
@@ -401,15 +392,28 @@ function Checkout({
         );
       }
 
-      /* PAYMENT ALREADY VERIFIED */
+      /* Verification email successfully sent. */
 
-      if (result.verified === true) {
-        paid(true);
+      if (
+        action === "send" &&
+        result.sent === true
+      ) {
+        enter("");
+        setSent(true);
+
+        say(
+          "Check your email. The latest code expires in ten minutes."
+        );
 
         return;
       }
 
-      /* VALIDATE CHECKOUT RESPONSE */
+      /* Payment already confirmed. */
+
+      if (result.verified === true) {
+        paid(true);
+        return;
+      }
 
       if (
         action !== "start" ||
@@ -421,8 +425,6 @@ function Checkout({
       }
 
       const url = new URL(result.url);
-
-      /* ONLY ALLOW THE EXPECTED PAYSTACK HOST */
 
       if (
         url.origin !== "https://checkout.paystack.com" ||
@@ -444,14 +446,9 @@ function Checkout({
       );
     } finally {
       active.current = false;
-
       lock(false);
     }
   }
-
-  /* ========================================
-     VERIFIED PAYMENT DISPLAY
-     ======================================== */
 
   if (verified) {
     return (
@@ -481,10 +478,54 @@ function Checkout({
         type="button"
         disabled={busy}
         className={button}
-        onClick={() => void run("start")}
+        onClick={() => void run("send")}
       >
-        Continue to Paystack · {zar(price)}
+        {sent
+          ? "Resend code"
+          : "Email payment code"}{" "}
+        · {zar(price)}
       </button>
+
+      {sent && (
+        <form
+          className="space-y-2"
+          onSubmit={e => {
+            e.preventDefault();
+            void run("start");
+          }}
+        >
+          <label>
+            Six-digit email code
+
+            <input
+              className={field}
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              required
+              pattern="[0-9]{6}"
+              maxLength={6}
+              value={code}
+              disabled={busy}
+              onChange={e =>
+                enter(
+                  e.target.value.replace(
+                    /[^0-9]/g,
+                    ""
+                  )
+                )
+              }
+            />
+          </label>
+
+          <button
+            type="submit"
+            disabled={busy || code.length !== 6}
+            className={button}
+          >
+            Continue to Paystack · {zar(price)}
+          </button>
+        </form>
+      )}
 
       <button
         type="button"
@@ -496,16 +537,14 @@ function Checkout({
       </button>
 
       <p role="status">
-        {busy
-          ? "Checking payment…"
-          : message}
+        {busy ? "Checking payment…" : message}
       </p>
     </section>
   );
 }
 
 /* ==========================================
-   CUSTOMER QUOTATION ACCEPTANCE
+   AGREEMENT REVIEW AND ACCEPTANCE
    ========================================== */
 
 function Acceptance({
@@ -517,28 +556,17 @@ function Acceptance({
   id: string;
   website: boolean;
 }) {
-  const [data, set] =
-    useState<Review>();
-
-  const [kind, choose] =
-    useState("");
-
-  const [checked, check] =
-    useState(false);
-
-  const [busy, lock] =
-    useState(false);
-
-  const [error, say] =
-    useState("");
+  const [data, set] = useState<Review>();
+  const [kind, choose] = useState("");
+  const [checked, check] = useState(false);
+  const [busy, lock] = useState(false);
+  const [error, say] = useState("");
 
   async function review(body?: object) {
     if (busy) return;
 
     lock(true);
-
     say("");
-
     check(false);
 
     try {
@@ -546,17 +574,13 @@ function Acceptance({
         user,
 
         "accept" + (
-          body
-            ? ""
-            : "?id=" + id
+          body ? "" : "?id=" + id
         ),
 
         body
           ? {
               ...body,
-
               id,
-
               confirm: true
             }
           : undefined
@@ -564,10 +588,7 @@ function Acceptance({
 
       set(
         result.state === "cleared"
-          ? await call(
-              user,
-              "accept?id=" + id
-            )
+          ? await call(user, "accept?id=" + id)
           : result
       );
     } catch (e) {
@@ -583,10 +604,6 @@ function Acceptance({
     }
   }
 
-  /* ========================================
-     CUSTOMER AGREEMENT RECEIPT
-     ======================================== */
-
   const receipt = data?.receipt;
 
   if (receipt) {
@@ -595,8 +612,7 @@ function Acceptance({
         {!(
           website &&
           receipt.mode === "live" &&
-          receipt.status ===
-            "Awaiting verified payment"
+          receipt.status === "Awaiting verified payment"
         ) && (
           <h3>{receipt.status}</h3>
         )}
@@ -619,17 +635,18 @@ function Acceptance({
 
         {website &&
         receipt.mode === "live" &&
-        receipt.status ===
-          "Awaiting verified payment" ? (
+        receipt.status === "Awaiting verified payment" ? (
           <Checkout
+            key={receipt.acceptedAt}
+            version={receipt.version}
             user={user}
             id={id}
             price={receipt.price}
           />
         ) : (
           <p>
-            No payment has been collected
-            through this form.
+            No payment has been collected through
+            this form.
           </p>
         )}
       </div>
@@ -648,28 +665,22 @@ function Acceptance({
         Review IP requirements, final quote or receipt
       </button>
 
-      {/* CUSTOMER OWNERSHIP DECLARATION */}
-
       {data?.declare && (
         <form
           className="space-y-3"
-          onSubmit={(e) => {
+          onSubmit={e => {
             e.preventDefault();
 
-            const form =
-              new FormData(e.currentTarget);
+            const form = new FormData(
+              e.currentTarget
+            );
 
             void review({
               action: "declare",
-
               version: data.version,
-
               kind,
-
               share: form.has("share"),
-
-              detail:
-                form.get("detail") ?? ""
+              detail: form.get("detail") ?? ""
             });
           }}
         >
@@ -691,7 +702,7 @@ function Acceptance({
             required
             aria-label="Rights classification"
             value={kind}
-            onChange={(e) =>
+            onChange={e =>
               choose(e.target.value)
             }
           >
@@ -767,8 +778,6 @@ function Acceptance({
         </form>
       )}
 
-      {/* SUPER ADMIN REVIEW STATUS */}
-
       {data?.state === "pending" && (
         <p>
           Waiting for owner review. Check again
@@ -778,12 +787,10 @@ function Acceptance({
 
       {data?.state === "rejected" && (
         <p className="break-words">
-          Declined · {data.reason} Submit a revised
-          brief to change the request.
+          Declined · {data.reason} Submit a
+          revised brief to change the request.
         </p>
       )}
-
-      {/* FINAL COMMERCIAL QUOTATION */}
 
       {data?.digest &&
         data.price !== undefined &&
@@ -819,9 +826,7 @@ function Acceptance({
             {data.lines?.map((l, i) => (
               <p key={i}>
                 {l.label}
-
                 {" · "}
-
                 {zar(l.price)}
               </p>
             ))}
@@ -841,8 +846,6 @@ function Acceptance({
               {zar(data.monthly)} monthly
             </strong>
 
-            {/* LIVE WEBSITE PREVIEW AND APPROVAL */}
-
             {data.mode === "live" &&
             data.engine === "website" ? (
               data.version &&
@@ -852,12 +855,10 @@ function Acceptance({
                   price={data.price}
                   monthly={data.monthly}
 
-                  accept={(round) =>
+                  accept={round =>
                     void review({
                       action: "accept",
-
                       digest: data.digest,
-
                       round
                     })
                   }
@@ -877,8 +878,6 @@ function Acceptance({
               )
             ) : (
               <>
-                {/* EXISTING TEST AND OTHER ENGINE FLOW */}
-
                 <p>
                   {data.mode === "test"
                     ? "Test only. Confirming queues a demo without payment."
@@ -889,7 +888,7 @@ function Acceptance({
                   <input
                     type="checkbox"
                     checked={checked}
-                    onChange={(e) =>
+                    onChange={e =>
                       check(e.target.checked)
                     }
                   />{" "}
@@ -903,7 +902,6 @@ function Acceptance({
                   onClick={() =>
                     review({
                       action: "accept",
-
                       digest: data.digest
                     })
                   }
@@ -918,16 +916,14 @@ function Acceptance({
         )}
 
       <p role="status">
-        {busy
-          ? "Checking agreement…"
-          : error}
+        {busy ? "Checking agreement…" : error}
       </p>
     </fieldset>
   );
 }
 
 /* ==========================================
-   CUSTOMER PRICING AND PACKAGE SELECTION
+   PROJECT PRICING AND DOMAIN OPTIONS
    ========================================== */
 
 function Pricing({
@@ -935,20 +931,11 @@ function Pricing({
 }: {
   user: User;
 }) {
-  const [data, set] =
-    useState<Estimate>();
-
-  const [busy, lock] =
-    useState(false);
-
-  const [error, say] =
-    useState("");
-
-  const [pages, count] =
-    useState("");
-
-  const [name, setName] =
-    useState("");
+  const [data, set] = useState<Estimate>();
+  const [busy, lock] = useState(false);
+  const [error, say] = useState("");
+  const [pages, count] = useState("");
+  const [name, setName] = useState("");
 
   const [checked, check] = useState<{
     token: string;
@@ -957,18 +944,13 @@ function Pricing({
     renewal: number;
   }>();
 
-  const [domain, select] =
-    useState("");
-
-  const [confirmed, agree] =
-    useState(false);
+  const [domain, select] = useState("");
+  const [confirmed, agree] = useState(false);
 
   const website =
     data?.engine === "website";
 
-  async function load(
-    standard?: boolean
-  ) {
+  async function load(standard?: boolean) {
     if (busy) return;
 
     if (
@@ -984,42 +966,31 @@ function Pricing({
     }
 
     lock(true);
-
     say("");
 
     try {
       set(
         await call(
           user,
-
           "estimate",
 
           standard === undefined
             ? undefined
             : {
                 id: data?.id,
-
                 key: data?.key,
-
                 confirm: true,
-
                 standard,
-
                 pages: Number(pages),
-
                 domain,
-
                 token: checked?.token
               }
         )
       );
 
       count("");
-
       select("");
-
       check(undefined);
-
       agree(false);
     } catch (e) {
       say(
@@ -1073,14 +1044,12 @@ function Pricing({
             Brief version {data.version}
           </h3>
 
-          {/* NEW QUOTATION REQUEST */}
-
           {data.status === "new" && (
             <>
               {data.summary && (
                 <form
                   className="space-y-4"
-                  onSubmit={(e) => {
+                  onSubmit={e => {
                     e.preventDefault();
 
                     if (confirmed) {
@@ -1097,8 +1066,7 @@ function Pricing({
                   {website && (
                     <>
                       <label className="block">
-                        Total pages, including the
-                        homepage
+                        Total pages, including the homepage
 
                         <input
                           type="number"
@@ -1107,9 +1075,8 @@ function Pricing({
                           required
                           value={pages}
                           className={field}
-                          onChange={(e) => {
+                          onChange={e => {
                             count(e.target.value);
-
                             agree(false);
                           }}
                         />
@@ -1118,11 +1085,9 @@ function Pricing({
                       {data.registrationRequested &&
                         !data.suffixes?.length && (
                           <p>
-                            Your brief requests
-                            registration. Registration
-                            is paused. Revise the
-                            brief to use another
-                            domain option.
+                            Your brief requests registration.
+                            Registration is paused. Revise the
+                            brief to use another domain option.
                           </p>
                         )}
 
@@ -1131,9 +1096,8 @@ function Pricing({
                         aria-label="Domain"
                         value={domain}
                         className={field}
-                        onChange={(e) => {
+                        onChange={e => {
                           select(e.target.value);
-
                           agree(false);
                         }}
                       >
@@ -1142,18 +1106,14 @@ function Pricing({
                         </option>
 
                         <option
-                          disabled={
-                            data.registrationRequested
-                          }
+                          disabled={data.registrationRequested}
                           value="existing"
                         >
                           Use my existing domain
                         </option>
 
                         <option
-                          disabled={
-                            data.registrationRequested
-                          }
+                          disabled={data.registrationRequested}
                           value="subdomain"
                         >
                           StockAI-Pro subdomain
@@ -1178,11 +1138,9 @@ function Pricing({
                               className={field}
                               placeholder="business.co.za"
                               value={name}
-                              onChange={(e) => {
+                              onChange={e => {
                                 setName(e.target.value);
-
                                 check(undefined);
-
                                 agree(false);
                               }}
                             />
@@ -1193,11 +1151,8 @@ function Pricing({
                             className="py-2 text-cyan-200"
                             onClick={async () => {
                               lock(true);
-
                               check(undefined);
-
                               agree(false);
-
                               say("");
 
                               try {
@@ -1207,7 +1162,6 @@ function Pricing({
                                     "domain-quote",
                                     {
                                       id: data.id,
-
                                       host: name
                                     }
                                   )
@@ -1225,20 +1179,15 @@ function Pricing({
                           {checked && (
                             <p>
                               {checked.host} · R
-                              {(checked.price / 100)
-                                .toFixed(2)}{" "}
-                              for year one. Renewal
-                              currently R
-                              {(checked.renewal / 100)
-                                .toFixed(2)}{" "}
-                              per year. Request your
-                              quote within 15 minutes.
-                              Availability is checked
-                              again at payment.
-                              Registration follows
-                              payment and completion
-                              of the registrant form.
-                              The name is not reserved.
+                              {(checked.price / 100).toFixed(2)}
+                              {" "}for year one. Renewal currently R
+                              {(checked.renewal / 100).toFixed(2)}
+                              {" "}per year. Request your quote within
+                              15 minutes. Availability is checked
+                              again at payment. Registration follows
+                              payment and completion of the
+                              registrant form. The name is not
+                              reserved.
                             </p>
                           )}
                         </div>
@@ -1251,7 +1200,7 @@ function Pricing({
                       type="checkbox"
                       required
                       checked={confirmed}
-                      onChange={(e) =>
+                      onChange={e =>
                         agree(e.target.checked)
                       }
                     />{" "}
@@ -1284,8 +1233,6 @@ function Pricing({
             </>
           )}
 
-          {/* QUOTATION PROCESSING STATUS */}
-
           {data.status === "checking" && (
             <p>
               Awaiting pricing review.
@@ -1294,19 +1241,15 @@ function Pricing({
           )}
 
           {data.status === "pending" && (
-            <p>
-              Awaiting owner approval.
-            </p>
+            <p>Awaiting owner approval.</p>
           )}
 
           {data.status === "rejected" && (
             <p>
-              Quote declined. Contact support
-              to discuss changes.
+              Quote declined. Contact support to
+              discuss changes.
             </p>
           )}
-
-          {/* APPROVED QUOTATION BREAKDOWN */}
 
           {data.lines &&
             data.price !== undefined &&
@@ -1319,9 +1262,7 @@ function Pricing({
                 {data.lines.map((l, i) => (
                   <p key={i}>
                     {l.label}
-
                     {" · "}
-
                     {zar(l.price)}
                   </p>
                 ))}
@@ -1371,7 +1312,7 @@ function Pricing({
 }
 
 /* ==========================================
-   AUTHENTICATED BRIEF TEMPLATE
+   MAIN BRIEF TEMPLATE
    ========================================== */
 
 export default function BriefTemplate({
