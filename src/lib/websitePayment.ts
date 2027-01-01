@@ -1,17 +1,13 @@
 import "server-only";
 
-import {
-  current
-} from "./domainQuote";
+import { current } from "./domainQuote";
 
 import {
   available,
   connect
 } from "./domainsRegistrar";
 
-import {
-  randomUUID
-} from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import {
   FieldValue,
@@ -23,18 +19,9 @@ import {
   checkAccount
 } from "./productionAccess";
 
-import {
-  Blocked
-} from "./uploadShield";
+import { Blocked } from "./uploadShield";
 
-import {
-  safeId
-} from "./projectFinance";
-
-/* ==========================================
-   STOCKAI-PRO
-   WEBSITE BUILD PAYMENT ENGINE
-   ========================================== */
+import { safeId } from "./projectFinance";
 
 type Mode = "test" | "live";
 
@@ -52,7 +39,7 @@ type Payment = {
 };
 
 /* ==========================================
-   VERIFIED PAYMENT RETURN ADDRESS
+   PAYMENT RETURN ADDRESS
    ========================================== */
 
 function returnUrl() {
@@ -60,9 +47,7 @@ function returnUrl() {
     process.env.STOCKAI_PAYMENT_ORIGIN?.trim();
 
   try {
-    if (!origin) {
-      throw Error();
-    }
+    if (!origin) throw Error();
 
     const url = new URL(origin);
 
@@ -87,12 +72,11 @@ function returnUrl() {
 }
 
 /* ==========================================
-   VERIFY PAYSTACK OPERATING MODE
+   PAYSTACK MODE AND CREDENTIAL VALIDATION
    ========================================== */
 
 function keyFor(mode: Mode) {
-  const key =
-    process.env.PAYSTACK_SECRET_KEY;
+  const key = process.env.PAYSTACK_SECRET_KEY;
 
   if (!key?.startsWith("sk_" + mode + "_")) {
     throw new Blocked(
@@ -105,7 +89,7 @@ function keyFor(mode: Mode) {
 }
 
 /* ==========================================
-   PAYSTACK SERVER COMMUNICATION
+   PAYSTACK API CLIENT
    ========================================== */
 
 async function paystack(
@@ -117,19 +101,13 @@ async function paystack(
     "https://api.paystack.co/transaction/" + path,
     {
       method: body ? "POST" : "GET",
-
       redirect: "error",
-
       cache: "no-store",
-
       signal: AbortSignal.timeout(15000),
 
       headers: {
-        Authorization:
-          "Bearer " + keyFor(mode),
-
-        "Content-Type":
-          "application/json"
+        Authorization: "Bearer " + keyFor(mode),
+        "Content-Type": "application/json"
       },
 
       body: body
@@ -155,7 +133,7 @@ async function paystack(
 }
 
 /* ==========================================
-   VERIFY PAYSTACK CHECKOUT ADDRESS
+   VALIDATE CHECKOUT DESTINATION
    ========================================== */
 
 function checkoutUrl(value: string) {
@@ -177,7 +155,7 @@ function checkoutUrl(value: string) {
 }
 
 /* ==========================================
-   VERIFY ORIGINAL CUSTOMER AGREEMENT
+   PAYMENT AND AGREEMENT CONSISTENCY
    ========================================== */
 
 function matches(
@@ -186,66 +164,53 @@ function matches(
 ) {
   return (
     a?.owner === p.uid &&
-
     a?.digest === p.digest &&
-
     a?.terms?.id === p.id &&
-
     a?.receipt?.id === p.id &&
-
     a.terms.engine === "website" &&
-
     a.terms.currency === "ZAR" &&
-
     a.terms.mode === p.mode &&
-
     a.receipt.mode === p.mode &&
-
     a.receipt.project === p.project &&
-
     safeId(p.project) &&
-
     a.terms.price === p.amount &&
-
     a.receipt.price === p.amount &&
-
     Number.isSafeInteger(p.amount) &&
-
     p.amount > 0 &&
-
     /^[a-f0-9]{64}$/.test(p.digest)
   );
 }
 
 /* ==========================================
-   INITIALISE WEBSITE BUILD PAYMENT
+   START VERIFIED WEBSITE PAYMENT
    ========================================== */
 
 export async function startWebsitePayment(
   db: Firestore,
   uid: string,
   email: string,
-  id: string
+  id: string,
+
+  authorize: (
+    tx: FirebaseFirestore.Transaction,
+    g: FirebaseFirestore.DocumentData
+  ) => Promise<boolean>
 ) {
   const mode: Mode =
     process.env.CORE_TEST_CUSTOMER_UID === uid
       ? "test"
       : "live";
 
-  /* VERIFY PAYMENT ACTIVATION SWITCH */
-
-  if (process.env.CORE_WEBSITE_CHECKOUT !== mode) {
+  if (
+    process.env.CORE_WEBSITE_CHECKOUT !== mode
+  ) {
     throw new Blocked(
       "Website checkout is disabled.",
       409
     );
   }
 
-  /* VERIFY PROVIDER CREDENTIALS */
-
   keyFor(mode);
-
-  /* VERIFY AUTOMATED RETURN ADDRESS */
 
   const callback = returnUrl();
 
@@ -253,17 +218,11 @@ export async function startWebsitePayment(
     "coreWebsitePayments/" + id
   );
 
-  /* GENERATE UNIQUE PAYMENT REFERENCE */
-
   const reference =
     "stockai-web-" +
     id.slice(6) +
     "-" +
     randomUUID();
-
-  /* ========================================
-     RESERVE PAYMENT TRANSACTION
-     ======================================== */
 
   const initial = (
     await db.doc(
@@ -271,12 +230,13 @@ export async function startWebsitePayment(
     ).get()
   ).data();
 
-  if (
-    !initial ||
-    initial.owner !== uid
-  ) {
+  if (!initial || initial.owner !== uid) {
     throw new AccessDenied();
   }
+
+  /* ========================================
+     VALIDATE DOMAIN AVAILABILITY
+     ======================================== */
 
   const registration =
     initial.terms?.registration;
@@ -316,13 +276,13 @@ export async function startWebsitePayment(
     }
   }
 
+  /* ========================================
+     ATOMIC PAYMENT RESERVATION
+     ======================================== */
+
   const payment = await db.runTransaction(
-    async (tx) => {
-      await checkAccount(
-        db,
-        tx,
-        uid
-      );
+    async tx => {
+      await checkAccount(db, tx, uid);
 
       const [
         agreement,
@@ -331,17 +291,12 @@ export async function startWebsitePayment(
         engines
       ] = await tx.getAll(
         db.doc("coreAgreements/" + id),
-
         ref,
-
         db.doc("settings/platform"),
-
         db.doc("settings/coreEngines")
       );
 
       const a = agreement.data();
-
-      /* VERIFY AGREEMENT OWNERSHIP */
 
       if (!a || a.owner !== uid) {
         throw new AccessDenied();
@@ -379,15 +334,12 @@ export async function startWebsitePayment(
         }
       }
 
-      /* VERIFY PLATFORM OPERATING STATUS */
+      /* Verify platform operating switches. */
 
       if (
         !platform.exists ||
-
         platform.get("maintenance") === true ||
-
         engines.get("core") !== true ||
-
         engines.get("website") !== true
       ) {
         throw new Blocked(
@@ -396,34 +348,21 @@ export async function startWebsitePayment(
         );
       }
 
-      /* READ ACCEPTED PRICE FROM FIREBASE */
-
       const p: Payment = {
         id,
-
         uid,
 
-        email:
-          email.trim().toLowerCase(),
+        email: email.trim().toLowerCase(),
 
         mode,
-
         reference,
 
-        project:
-          a.receipt?.project,
+        project: a.receipt?.project,
+        amount: a.terms?.price,
+        digest: a.digest,
 
-        amount:
-          a.terms?.price,
-
-        digest:
-          a.digest,
-
-        state:
-          "initialising"
+        state: "initialising"
       };
-
-      /* VERIFY ACCEPTED COMMERCIAL TERMS */
 
       if (!matches(a, p)) {
         throw new Blocked(
@@ -441,11 +380,8 @@ export async function startWebsitePayment(
 
         if (
           old.id !== id ||
-
           old.mode !== mode ||
-
           !matches(a, old) ||
-
           old.email !== p.email
         ) {
           throw new Blocked(
@@ -454,13 +390,9 @@ export async function startWebsitePayment(
           );
         }
 
-        /* ALREADY PAID */
-
         if (old.state === "verified") {
           return old;
         }
-
-        /* VERIFY EXISTING AGREEMENT STATUS */
 
         if (
           a.paymentStatus !== (
@@ -475,12 +407,16 @@ export async function startWebsitePayment(
           );
         }
 
-        /* RETURN EXISTING CHECKOUT */
+        /* Fresh verification for pending links. */
 
         if (
           old.state === "pending" &&
           old.url
         ) {
+          if (!await authorize(tx, a)) {
+            return null;
+          }
+
           return old;
         }
 
@@ -489,8 +425,6 @@ export async function startWebsitePayment(
           409
         );
       }
-
-      /* VERIFY AGREEMENT IS UNPAID */
 
       if (
         a.paymentStatus !== (
@@ -505,7 +439,15 @@ export async function startWebsitePayment(
         );
       }
 
-      /* CREATE PAYMENT RESERVATION */
+      /* ====================================
+         CONSUME THE PURCHASE CODE
+         ==================================== */
+
+      if (!await authorize(tx, a)) {
+        return null;
+      }
+
+      /* Reserve payment in the same transaction. */
 
       tx.create(ref, {
         ...p,
@@ -518,9 +460,17 @@ export async function startWebsitePayment(
     }
   );
 
-  /* ========================================
-     RETURN EXISTING PAYMENT IF AVAILABLE
-     ======================================== */
+  /*
+     Reject outside the transaction so that
+     failed verification attempts are saved.
+  */
+
+  if (!payment) {
+    throw new Blocked(
+      "Invalid or expired code. Request a new code if needed.",
+      422
+    );
+  }
 
   if (payment.state === "verified") {
     return {
@@ -537,11 +487,7 @@ export async function startWebsitePayment(
   }
 
   /* ========================================
-     INITIALISE PAYSTACK TRANSACTION
-
-     Paystack redirects the customer to the
-     configured payment return page following
-     successful checkout.
+     INITIALISE PAYSTACK
      ======================================== */
 
   const data = await paystack(
@@ -549,22 +495,12 @@ export async function startWebsitePayment(
     "initialize",
     {
       reference,
-
-      amount:
-        payment.amount,
-
-      callback_url:
-        callback,
-
-      currency:
-        "ZAR",
-
-      email:
-        payment.email
+      amount: payment.amount,
+      callback_url: callback,
+      currency: "ZAR",
+      email: payment.email
     }
   );
-
-  /* VERIFY PROVIDER REFERENCE */
 
   if (data.reference !== reference) {
     throw new Blocked(
@@ -577,12 +513,8 @@ export async function startWebsitePayment(
     data.authorization_url
   );
 
-  /* ========================================
-     STORE CONFIRMED CHECKOUT ADDRESS
-     ======================================== */
-
   return db.runTransaction(
-    async (tx) => {
+    async tx => {
       const saved = await tx.get(ref);
 
       if (
@@ -590,8 +522,6 @@ export async function startWebsitePayment(
       ) {
         throw new AccessDenied();
       }
-
-      /* PAYMENT MAY ALREADY BE VERIFIED */
 
       if (saved.get("state") === "verified") {
         return {
@@ -623,10 +553,7 @@ export async function startWebsitePayment(
 }
 
 /* ==========================================
-   VERIFY WEBSITE BUILD PAYMENT
-
-   Supports manual customer verification
-   and automated payment return verification.
+   VERIFY WEBSITE PAYMENT
    ========================================== */
 
 export async function verifyWebsitePayment(
@@ -643,17 +570,10 @@ export async function verifyWebsitePayment(
     await ref.get()
   ).data() as Payment | undefined;
 
-  /* ========================================
-     VERIFY PAYMENT OWNERSHIP AND REFERENCE
-     ======================================== */
-
   if (
     !p ||
-
     p.uid !== uid ||
-
     p.id !== id ||
-
     (
       expectedReference !== undefined &&
       p.reference !== expectedReference
@@ -662,17 +582,11 @@ export async function verifyWebsitePayment(
     throw new AccessDenied();
   }
 
-  /* VALIDATE STORED TRANSACTION REFERENCE */
-
   if (
-    ![
-      "test",
-      "live"
-    ].includes(p.mode) ||
+    !["test", "live"].includes(p.mode) ||
 
-    !/^stockai-web-[a-f0-9]{64}-[a-f0-9-]{36}$/.test(
-      p.reference
-    ) ||
+    !/^stockai-web-[a-f0-9]{64}-[a-f0-9-]{36}$/
+      .test(p.reference) ||
 
     !p.reference.startsWith(
       "stockai-web-" + id.slice(6) + "-"
@@ -684,15 +598,15 @@ export async function verifyWebsitePayment(
     );
   }
 
-  // A verified callback can repair missing
-  // portal history without charging again.
+  /*
+     Verified callbacks can repair missing
+     portal payment history.
+  */
 
   if (p.state !== "verified") {
     if (
-      ![
-        "initialising",
-        "pending"
-      ].includes(p.state)
+      !["initialising", "pending"]
+        .includes(p.state)
     ) {
       throw new AccessDenied();
     }
@@ -709,23 +623,15 @@ export async function verifyWebsitePayment(
       );
     }
 
-    /* ======================================
-       VERIFY PAYMENT DETAILS
-       ====================================== */
-
     if (
       data.reference !== p.reference ||
-
       data.domain !== p.mode ||
-
       data.currency !== "ZAR" ||
-
       data.amount !== p.amount ||
-
       typeof data.customer?.email !== "string" ||
 
-      data.customer.email.trim().toLowerCase()
-        !== p.email
+      data.customer.email.trim().toLowerCase() !==
+        p.email
     ) {
       throw new Blocked(
         "Payment details require review. Do not pay again.",
@@ -738,12 +644,8 @@ export async function verifyWebsitePayment(
     "coreAgreements/" + id
   );
 
-  /* ========================================
-     ATOMIC PAYMENT CONFIRMATION
-     ======================================== */
-
   return db.runTransaction(
-    async (tx) => {
+    async tx => {
       const [
         saved,
         accepted
@@ -754,23 +656,14 @@ export async function verifyWebsitePayment(
 
       const a = accepted.data();
 
-      /* VERIFY AGREEMENT HAS NOT CHANGED */
-
       if (
         !matches(a, p) ||
-
         saved.get("reference") !== p.reference ||
-
         saved.get("uid") !== uid ||
-
         saved.get("mode") !== p.mode ||
-
         saved.get("email") !== p.email ||
-
         saved.get("amount") !== p.amount ||
-
         saved.get("digest") !== p.digest ||
-
         saved.get("project") !== p.project
       ) {
         throw new Blocked(
@@ -798,10 +691,8 @@ export async function verifyWebsitePayment(
       } else if (
         p.state === "verified" ||
 
-        ![
-          "initialising",
-          "pending"
-        ].includes(saved.get("state")) ||
+        !["initialising", "pending"]
+          .includes(saved.get("state")) ||
 
         a?.paymentStatus !== (
           p.mode === "test"
@@ -818,53 +709,52 @@ export async function verifyWebsitePayment(
       const now =
         FieldValue.serverTimestamp();
 
-      if (p.mode === "live") {
-        const history =
-          db.collection("payments");
+      /* ====================================
+         CREATE OR RECONCILE PAYMENT HISTORY
+         ==================================== */
 
-        const row =
-          history.doc(p.reference);
+      if (p.mode === "live") {
+        const history = db.collection(
+          "payments"
+        );
+
+        const row = history.doc(
+          p.reference
+        );
 
         const existing =
           await tx.get(row);
 
-        const byReference =
-          await tx.get(
-            history
-              .where(
-                "reference",
-                "==",
-                p.reference
-              )
-              .limit(2)
-          );
+        const byReference = await tx.get(
+          history
+            .where(
+              "reference",
+              "==",
+              p.reference
+            )
+            .limit(2)
+        );
 
-        const prior = existing.exists
-          ? existing
-          : byReference.docs[0];
+        const prior =
+          existing.exists
+            ? existing
+            : byReference.docs[0];
 
         if (prior) {
           const d = prior.data();
 
           if (
             byReference.docs.some(
-              (doc) => doc.id !== prior.id
+              doc => doc.id !== prior.id
             ) ||
 
             !d ||
-
             d.customerId !== uid ||
-
             d.reference !== p.reference ||
-
             d.amountCents !== p.amount ||
-
             d.currency !== "ZAR" ||
-
             d.mode !== "live" ||
-
             d.status !== "success" ||
-
             d.agreementId !== id
           ) {
             throw new Blocked(
@@ -889,35 +779,24 @@ export async function verifyWebsitePayment(
 
           tx.create(row, {
             customerId: uid,
-
             agreementId: id,
-
             project: p.project,
-
             reference: p.reference,
 
             title: "Website build",
-
             appId: "Website build",
 
             productType: "website",
-
             status: "success",
-
             mode: "live",
-
             currency: "ZAR",
-
             provider: "paystack",
 
             amount: p.amount / 100,
-
             amountCents: p.amount,
-
             onceOffCents: p.amount,
 
             createdAt: paidAt,
-
             paidAt
           });
         }
@@ -930,21 +809,14 @@ export async function verifyWebsitePayment(
         };
       }
 
-      /* UPDATE PAYMENT RECORD */
-
       tx.update(ref, {
         state: "verified",
-
         verifiedAt: now,
-
         url: FieldValue.delete()
       });
 
       /* ====================================
-         UPDATE LIVE CUSTOMER AGREEMENT
-
-         Test payments cannot activate
-         live production development.
+         ACTIVATE POST-PAYMENT WORKFLOW
          ==================================== */
 
       if (p.mode === "live") {
@@ -953,37 +825,26 @@ export async function verifyWebsitePayment(
             db.doc(
               "coreDomainRegistrations/" + id
             ),
+
             {
               owner: uid,
-
               job: id,
-
               reference: p.reference,
 
               registration:
                 a.terms.registration,
 
-              status:
-                "awaiting_details",
-
-              mailDue:
-                Date.now(),
-
-              createdAt:
-                now
+              status: "awaiting_details",
+              mailDue: Date.now(),
+              createdAt: now
             }
           );
         }
 
         tx.update(agreement, {
-          paymentStatus:
-            "verified",
-
-          paymentReference:
-            p.reference,
-
-          paymentVerifiedAt:
-            now,
+          paymentStatus: "verified",
+          paymentReference: p.reference,
+          paymentVerifiedAt: now,
 
           "receipt.status":
             "Payment verified. Awaiting development."
