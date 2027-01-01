@@ -1,9 +1,4 @@
 import {
-  quote,
-  empty
-} from "@/lib/fulfilment";
-
-import {
   isIP
 } from "node:net";
 
@@ -30,33 +25,48 @@ import {
   readJson
 } from "@/lib/uploadShield";
 
-/* ==========================================
-   STOCKAI-PRO
-   PUBLIC WEBSITE ORDER SUBMISSION
-   ========================================== */
+import {
+  quote,
+  empty
+} from "@/lib/fulfilment";
+
+import {
+  quantity
+} from "@/lib/productQuantity";
+
+import {
+  availability
+} from "@/lib/productInventory";
+
+import {
+  reservation
+} from "@/lib/stockReservation";
+
+import {
+  issuePurchase,
+  checkPurchase
+} from "@/lib/purchaseVerification";
+
+import {
+  deliverCode
+} from "@/lib/verificationDelivery";
 
 function reply(
   data: object,
   status = 200
 ) {
-  return Response.json(
-    data,
-    {
-      status,
+  return Response.json(data, {
+    status,
 
-      headers: {
-        "Cache-Control":
-          "private, no-store"
-      }
+    headers: {
+      "Cache-Control": "private, no-store"
     }
-  );
+  });
 }
 
-/* ==========================================
-   PUBLIC ORDER PROCESSING
-   ========================================== */
-
-export async function POST(req: Request) {
+export async function POST(
+  req: Request
+) {
   try {
     const {
       release,
@@ -65,15 +75,13 @@ export async function POST(req: Request) {
       email,
       items,
       choice,
-      confirm
+      confirm,
+      action,
+      code
     } = await readJson(
       req,
       32768
     );
-
-    /* ======================================
-       VALIDATE ORDER REQUEST
-       ====================================== */
 
     if (
       typeof release !== "string" ||
@@ -86,7 +94,15 @@ export async function POST(req: Request) {
         ticket
       ) ||
 
-      confirm !== true ||
+      ![
+        "send",
+        "confirm"
+      ].includes(action) ||
+
+      (
+        action === "confirm" &&
+        confirm !== true
+      ) ||
 
       !Array.isArray(items) ||
 
@@ -95,13 +111,9 @@ export async function POST(req: Request) {
       items.length > 25
     ) {
       throw new Blocked(
-        "Check the cart and confirm the order."
+        "Check your cart and verification step."
       );
     }
-
-    /* ======================================
-       VALIDATE CUSTOMER CONTACT DETAILS
-       ====================================== */
 
     if (
       typeof name !== "string" ||
@@ -116,39 +128,40 @@ export async function POST(req: Request) {
 
       email.length > 254 ||
 
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+      !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(
         email
-      ) ||
-
-      /[\x00-\x1f\x7f]/.test(email)
+      )
     ) {
       throw new Blocked(
-        "Enter your name and a valid email address."
+        "Enter your name and one valid email address."
       );
     }
 
-    /* ======================================
-       VALIDATE SHOPPING CART CONTENTS
-       ====================================== */
-
     const lines = items.map(
-      (item) => {
+      item => {
         if (
           !safeId(item?.id) ||
 
-          !Number.isSafeInteger(item.quantity) ||
+          !Number.isSafeInteger(
+            item.quantity
+          ) ||
 
           item.quantity < 1 ||
 
           item.quantity > 9999 ||
 
-          !Number.isSafeInteger(item.priceMinor) ||
+          !Number.isSafeInteger(
+            item.priceMinor
+          ) ||
 
           item.priceMinor < 0 ||
 
-          typeof item.currency !== "string" ||
+          typeof item.currency !==
+            "string" ||
 
-          !/^[A-Z]{3}$/.test(item.currency) ||
+          !/^[A-Z]{3}$/.test(
+            item.currency
+          ) ||
 
           typeof item.name !== "string" ||
 
@@ -190,15 +203,13 @@ export async function POST(req: Request) {
     const currency =
       lines[0].currency;
 
-    /* PREVENT DUPLICATES AND MIXED CURRENCIES */
-
     if (
       new Set(
-        lines.map((l) => l.id)
+        lines.map(l => l.id)
       ).size !== lines.length ||
 
       lines.some(
-        (l) => l.currency !== currency
+        l => l.currency !== currency
       )
     ) {
       throw new Blocked(
@@ -206,31 +217,25 @@ export async function POST(req: Request) {
       );
     }
 
-    /* ======================================
-       IDENTIFY REQUEST SOURCE
-       ====================================== */
-
     const ip = req.headers
       .get("x-vercel-forwarded-for")
       ?.split(",")[0]
       .trim();
 
     if (
-      process.env.NODE_ENV === "production" &&
+      process.env.NODE_ENV ===
+        "production" &&
+
       (
         !ip ||
         !isIP(ip)
       )
     ) {
       throw new Blocked(
-        "Checkout is unavailable.",
+        "Checkout unavailable.",
         503
       );
     }
-
-    /* ======================================
-       CREATE UNIQUE ORDER IDENTIFIERS
-       ====================================== */
 
     const db = database();
 
@@ -258,277 +263,355 @@ export async function POST(req: Request) {
       ])
     );
 
-    /* ======================================
-       ATOMIC ORDER TRANSACTION
-       ====================================== */
+    const result =
+      await db.runTransaction(
+        async tx => {
+          const plan = await tx.get(
+            db.doc(
+              "coreWebsiteConversionPlans/" +
+              release
+            )
+          );
 
-    const result = await db.runTransaction(
-      async (tx) => {
-        const plan = await tx.get(
-          db.doc(
-            "coreWebsiteConversionPlans/" +
-            release
-          )
-        );
+          const owner =
+            plan.get("owner");
 
-        const owner =
-          plan.get("owner");
+          const project =
+            plan.get("project");
 
-        const project =
-          plan.get("project");
+          const pub =
+            plan.get("publicCatalogue");
 
-        const pub =
-          plan.get("publicCatalogue");
+          const ids =
+            pub?.productIds;
 
-        const ids =
-          pub?.productIds;
-
-        /* VERIFY PUBLIC CATALOGUE */
-
-        if (
-          !safeId(owner) ||
-
-          !safeId(project) ||
-
-          pub?.enabled !== true ||
-
-          typeof pub.title !== "string" ||
-
-          !pub.title.trim() ||
-
-          pub.title.length > 160 ||
-
-          !Array.isArray(ids) ||
-
-          ids.length > 100 ||
-
-          !ids.every(safeId) ||
-
-          new Set(ids).size !== ids.length
-        ) {
-          throw new AccessDenied();
-        }
-
-        /* VERIFY WEBSITE AND CART ACCESS */
-
-        const {
-          root
-        } = await orderAccess(
-          db,
-          tx,
-          owner,
-          owner,
-          project
-        );
-
-        if (
-          (await tx.get(root))
-            .get("activeReviewId") !== release
-        ) {
-          throw new AccessDenied();
-        }
-
-        /* ==================================
-           ORDER AND PRIVATE CONTACT RECORDS
-           ================================== */
-
-        const order = root
-          .collection("orders")
-          .doc(id);
-
-        const detail = order
-          .collection("_private")
-          .doc("checkout");
-
-        const previous =
-          await tx.get(detail);
-
-        /* PREVENT REPEATED SUBMISSIONS */
-
-        if (previous.exists) {
           if (
-            previous.get("digest") !== digest
+            !safeId(owner) ||
+
+            !safeId(project) ||
+
+            pub?.enabled !== true ||
+
+            typeof pub.title !== "string" ||
+
+            !pub.title.trim() ||
+
+            pub.title.length > 160 ||
+
+            !Array.isArray(ids) ||
+
+            ids.length > 100 ||
+
+            !ids.every(safeId) ||
+
+            new Set(ids).size !== ids.length
           ) {
-            throw new Blocked(
-              "This order reference has already been used.",
-              409
-            );
+            throw new AccessDenied();
           }
 
-          return {
-            id
-          };
-        }
+          const { root } =
+            await orderAccess(
+              db,
+              tx,
+              owner,
+              owner,
+              project
+            );
 
-        /* PREVENT PRIVATE PRODUCT ORDERS */
+          if (
+            (
+              await tx.get(root)
+            ).get("activeReviewId") !==
+              release
+          ) {
+            throw new AccessDenied();
+          }
 
-        if (
-          lines.some(
-            (l) => !ids.includes(l.id)
-          )
-        ) {
-          throw new AccessDenied();
-        }
+          const order = root
+            .collection("orders")
+            .doc(id);
 
-        /* ==================================
-           ORDER SUBMISSION RATE LIMIT
-           ================================== */
+          const detail = order
+            .collection("_private")
+            .doc("checkout");
 
-        const limit = root
-          .collection("_checkoutLimits")
-          .doc(
-            fingerprint(ip || "local")
-          );
+          const previous =
+            await tx.get(detail);
 
-        const counter =
-          await tx.get(limit);
-
-        const minute =
-          Math.floor(Date.now() / 60000);
-
-        const count =
-          counter.get("minute") === minute
-            ? counter.get("count")
-            : 0;
-
-        if (count >= 5) {
-          throw new Blocked(
-            "Please wait one minute before retrying.",
-            429
-          );
-        }
-
-        /* ==================================
-           VERIFY AUTHORITATIVE PRODUCT DATA
-           ================================== */
-
-        const products = await tx.getAll(
-          ...lines.map(
-            (l) =>
-              root
-                .collection("catalogue")
-                .doc(l.id)
-          )
-        );
-
-        const now =
-          FieldValue.serverTimestamp();
-
-        let totalMinor = 0;
-
-        const entries = products.map(
-          (doc, i) => {
-            const p = doc.data();
-
-            const l = lines[i];
-
+          if (previous.exists) {
             if (
-              !p ||
-
-              p.priceMinor !== l.priceMinor ||
-
-              p.currency !== currency ||
-
-              p.name !== l.name ||
-
-              p.sku !== l.sku
+              previous.get("digest") !==
+              digest
             ) {
               throw new Blocked(
-                "A product changed. Reload and review your cart.",
+                "Order reference already used.",
                 409
               );
             }
 
-            totalMinor +=
-              p.priceMinor * l.quantity;
-
-            if (
-              !Number.isSafeInteger(totalMinor)
-            ) {
-              throw new Blocked(
-                "Order total too large."
-              );
-            }
-
             return {
-              orderId:
-                id,
-
-              productId:
-                doc.id,
-
-              quantity:
-                l.quantity,
-
-              unitMinor:
-                p.priceMinor,
-
-              createdAt:
-                now
+              kind: "saved" as const
             };
           }
-        );
 
-        /* ==================================
-           VERIFY DELIVERY SETTINGS AND COSTS
-           ================================== */
-
-        const config = await tx.get(
-          root
-            .collection("_system")
-            .doc("fulfilment-v1")
-        );
-
-        let fulfilment;
-
-        try {
-          fulfilment = quote(
-            config.get("settings") ?? empty,
-
-            config.get("version") ?? "",
-
-            choice,
-
-            currency,
-
-            lines
-          );
-        } catch {
-          throw new Blocked(
-            "Check delivery details or refresh for current rates.",
-            409
-          );
-        }
-
-        totalMinor += fulfilment.minor;
-
-        if (!Number.isSafeInteger(totalMinor)) {
-          throw new Blocked(
-            "Order too large."
-          );
-        }
-
-        /* ==================================
-           UPDATE SUBMISSION COUNTER
-           ================================== */
-
-        tx.set(
-          limit,
-          {
-            minute,
-
-            count:
-              count + 1
+          if (
+            lines.some(
+              l => !ids.includes(l.id)
+            )
+          ) {
+            throw new AccessDenied();
           }
-        );
 
-        /* ==================================
-           CREATE ORDER HEADER
-           ================================== */
+          const limit = root
+            .collection("_checkoutLimits")
+            .doc(
+              fingerprint(ip || "local")
+            );
 
-        tx.create(
-          order,
-          {
+          const counter =
+            await tx.get(limit);
+
+          const minute = Math.floor(
+            Date.now() / 60000
+          );
+
+          const count =
+            counter.get("minute") === minute
+              ? counter.get("count")
+              : 0;
+
+          if (count >= 5) {
+            throw new Blocked(
+              "Wait one minute before retrying.",
+              429
+            );
+          }
+
+          const docs = await tx.getAll(
+            ...lines.map(
+              l =>
+                root
+                  .collection("catalogue")
+                  .doc(l.id)
+            )
+          );
+
+          const now =
+            FieldValue.serverTimestamp();
+
+          let totalMinor = 0;
+
+          let tracked = false;
+
+          const entries = docs.map(
+            (doc, i) => {
+              const p = doc.data();
+
+              const l = lines[i];
+
+              if (
+                !p ||
+
+                p.priceMinor !==
+                  l.priceMinor ||
+
+                p.currency !== currency ||
+
+                p.name !== l.name ||
+
+                p.sku !== l.sku
+              ) {
+                throw new Blocked(
+                  "Product changed. Reload the catalogue.",
+                  409
+                );
+              }
+
+              try {
+                quantity(
+                  l.quantity,
+                  p.limits
+                );
+
+                if (
+                  l.quantity >
+                  availability(
+                    p.stock,
+                    p.limits
+                  ).maxOrder
+                ) {
+                  throw Error();
+                }
+              } catch {
+                throw new Blocked(
+                  "Quantity or stock changed. Reload the catalogue.",
+                  409
+                );
+              }
+
+              if (p.stock !== undefined) {
+                tracked = true;
+              }
+
+              totalMinor +=
+                p.priceMinor *
+                l.quantity;
+
+              if (
+                !Number.isSafeInteger(
+                  totalMinor
+                )
+              ) {
+                throw new Blocked(
+                  "Order too large."
+                );
+              }
+
+              return {
+                orderId:
+                  id,
+
+                productId:
+                  doc.id,
+
+                quantity:
+                  l.quantity,
+
+                unitMinor:
+                  p.priceMinor,
+
+                createdAt:
+                  now
+              };
+            }
+          );
+
+          if (
+            tracked &&
+            (
+              await tx.get(
+                db.doc(
+                  "settings/coreEngines"
+                )
+              )
+            ).get(
+              "inventorySettlement"
+            ) !== true
+          ) {
+            throw new Blocked(
+              "Stock checkout is awaiting activation.",
+              409
+            );
+          }
+
+          const config = await tx.get(
+            root
+              .collection("_system")
+              .doc("fulfilment-v1")
+          );
+
+          let fulfilment;
+
+          try {
+            fulfilment = quote(
+              config.get("settings") ??
+                empty,
+
+              config.get("version") ??
+                "",
+
+              choice,
+
+              currency,
+
+              lines
+            );
+          } catch {
+            throw new Blocked(
+              "Check delivery details or refresh for current rates.",
+              409
+            );
+          }
+
+          totalMinor +=
+            fulfilment.minor;
+
+          if (
+            !Number.isSafeInteger(
+              totalMinor
+            )
+          ) {
+            throw new Blocked(
+              "Order too large."
+            );
+          }
+
+          const binding = fingerprint(
+            JSON.stringify([
+              id,
+              digest,
+              totalMinor,
+              fulfilment,
+              tracked
+            ])
+          );
+
+          if (action === "send") {
+            const delivery =
+              await issuePurchase(
+                db,
+                tx,
+                id,
+                binding,
+                email,
+                ip || "local"
+              );
+
+            return {
+              kind: "send" as const,
+              delivery
+            };
+          }
+
+          const proof =
+            await checkPurchase(
+              db,
+              tx,
+              id,
+              binding,
+              code
+            );
+
+          if (!proof) {
+            return {
+              kind: "invalid" as const
+            };
+          }
+
+          if (
+            tracked &&
+            await reservation(
+              db,
+              tx,
+              order,
+              "hold",
+              lines
+            ) !== "held"
+          ) {
+            throw new Blocked(
+              "Stock hold unavailable.",
+              409
+            );
+          }
+
+          tx.delete(proof);
+
+          tx.set(limit, {
+            minute,
+            count: count + 1
+          });
+
+          tx.create(order, {
             customerKey:
               "guest_" + id,
 
@@ -541,16 +624,9 @@ export async function POST(req: Request) {
 
             createdAt:
               now
-          }
-        );
+          });
 
-        /* ==================================
-           SAVE PRIVATE CUSTOMER DETAILS
-           ================================== */
-
-        tx.create(
-          detail,
-          {
+          tx.create(detail, {
             name:
               name.trim(),
 
@@ -571,63 +647,81 @@ export async function POST(req: Request) {
             paymentStatus:
               "unpaid",
 
-            createdAt:
-              now
-          }
-        );
+            emailVerifiedAt:
+              now,
 
-        /* ==================================
-           SAVE ORDER LINE ITEMS
-           ================================== */
-
-        entries.forEach(
-          (entry, i) =>
-            tx.create(
-              root
-                .collection("orderItems")
-                .doc(id + "_" + i),
-
-              entry
-            )
-        );
-
-        /* ==================================
-           RECORD ORDER AUDIT EVENT
-           ================================== */
-
-        tx.create(
-          root
-            .collection("auditEvents")
-            .doc("order_" + id),
-
-          {
-            actor:
-              "guest",
-
-            action:
-              "public_order_requested",
-
-            target:
-              "orders/" + id,
+            stockReserved:
+              tracked,
 
             createdAt:
               now
-          }
-        );
+          });
 
-        return {
-          id
-        };
-      }
-    );
+          entries.forEach(
+            (entry, i) =>
+              tx.create(
+                root
+                  .collection("orderItems")
+                  .doc(id + "_" + i),
 
-    return reply(result);
+                entry
+              )
+          );
+
+          tx.create(
+            root
+              .collection("auditEvents")
+              .doc("order_" + id),
+
+            {
+              actor:
+                "guest",
+
+              action:
+                "public_order_requested",
+
+              target:
+                "orders/" + id,
+
+              createdAt:
+                now
+            }
+          );
+
+          return {
+            kind: "saved" as const
+          };
+        }
+      );
+
+    if (result.kind === "invalid") {
+      return reply(
+        {
+          message:
+            "Incorrect or expired code. Request a new code if needed."
+        },
+        422
+      );
+    }
+
+    if (result.kind === "send") {
+      await deliverCode(
+        email,
+        result.delivery.code,
+        result.delivery.key
+      );
+
+      return reply({
+        sent: true
+      });
+    }
+
+    return reply({ id });
   } catch (e) {
     if (e instanceof Blocked) {
       return reply(
         {
-          message:
-            e.message
+          message: e.message
         },
         e.status
       );
@@ -646,7 +740,7 @@ export async function POST(req: Request) {
     return reply(
       {
         message:
-          "Could not confirm the result. Retry this same order."
+          "Result unknown. Retry the same request."
       },
       503
     );
