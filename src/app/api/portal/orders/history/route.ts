@@ -1,36 +1,32 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { identity } from "@/lib/identity";
 import { safeId } from "@/lib/projectFinance";
-import { AccessDenied, productionAccess } from "@/lib/productionAccess";
-import { Blocked, readJson } from "@/lib/uploadShield";
 
-/* ==========================================
-   STOCKAI-PRO WEBSITE ORDER MANAGEMENT
-   ========================================== */
+import {
+  AccessDenied,
+  productionAccess
+} from "@/lib/productionAccess";
 
-const transitions = new Map<string, string[]>([
-  ["requested", ["confirmed", "cancelled"]],
-  ["confirmed", ["fulfilled", "cancelled"]],
-  ["fulfilled", []],
-  ["cancelled", []],
-]);
+import {
+  Blocked,
+  readJson
+} from "@/lib/uploadShield";
 
-/* ==========================================
-   PRIVATE API RESPONSE
-   ========================================== */
+import {
+  stockState,
+  settleStock
+} from "@/lib/paymentStock";
 
-function reply(data: object, status = 200) {
-  return Response.json(data, {
+const reply = (
+  data: object,
+  status = 200
+) =>
+  Response.json(data, {
     status,
     headers: {
-      "Cache-Control": "private, no-store",
-    },
+      "Cache-Control": "private, no-store"
+    }
   });
-}
-
-/* ==========================================
-   CUSTOMER ORDER HISTORY API
-   ========================================== */
 
 export async function POST(req: Request) {
   try {
@@ -48,10 +44,8 @@ export async function POST(req: Request) {
       id,
       after,
       expected,
-      next,
+      next
     } = await readJson(req, 4096);
-
-    /* VERIFY REQUEST */
 
     if (
       !safeId(project) ||
@@ -60,265 +54,421 @@ export async function POST(req: Request) {
       throw new Blocked("Invalid request.");
     }
 
-    const result = await db.runTransaction(async (tx) => {
-      /* VERIFY CUSTOMER WEBSITE ACCESS */
+    const result =
+      await db.runTransaction(async tx => {
+        const { root } =
+          await productionAccess(
+            db,
+            tx,
+            uid,
+            uid,
+            project,
 
-      const { root } = await productionAccess(
-        db,
-        tx,
-        uid,
-        uid,
-        project,
-        action === "update" ? "write" : "read",
-        "shop",
-      );
+            action === "update"
+              ? "write"
+              : "read",
 
-      const orders = root.collection("orders");
+            "shop"
+          );
 
-      /* ==================================
-         LOAD ORDER HISTORY
-         ================================== */
+        const orders =
+          root.collection("orders");
 
-      if (action === "list") {
-        let query = orders.orderBy("createdAt", "desc");
+        if (action === "list") {
+          let query = orders.orderBy(
+            "createdAt",
+            "desc"
+          );
 
-        if (after) {
-          if (!safeId(after)) {
-            throw new Blocked("Invalid page.");
+          if (after) {
+            if (!safeId(after)) {
+              throw new Blocked("Invalid page.");
+            }
+
+            const cursor = await tx.get(
+              orders.doc(after)
+            );
+
+            if (!cursor.exists) {
+              throw new Blocked(
+                "Refresh the order list.",
+                409
+              );
+            }
+
+            query = query.startAfter(cursor);
           }
 
-          const cursor = await tx.get(orders.doc(after));
+          const page = await tx.get(
+            query.limit(11)
+          );
 
-          if (!cursor.exists) {
-            throw new Blocked("Refresh the order list.", 409);
-          }
+          const docs = page.docs.slice(0, 10);
 
-          query = query.startAfter(cursor);
+          const states = docs.length
+            ? await tx.getAll(
+                ...docs.map(
+                  d =>
+                    d.ref
+                      .collection("_private")
+                      .doc("checkout")
+                )
+              )
+            : [];
+
+          return {
+            rows: docs.map((d, i) => ({
+              id: d.id,
+
+              review:
+                states[i].get("paymentReview") === true,
+
+              courier:
+                states[i].get("courierStatus") ?? "",
+
+              payment:
+                states[i].get("paymentStatus") ?? "",
+
+              customer:
+                d.get("customerKey"),
+
+              date:
+                d.get("createdAt").toMillis(),
+
+              total:
+                d.get("totalMinor"),
+
+              currency:
+                d.get("currency"),
+
+              status:
+                states[i].get("status") ??
+                "requested"
+            })),
+
+            after:
+              page.size > 10
+                ? docs[9].id
+                : ""
+          };
         }
 
-        const page = await tx.get(query.limit(11));
+        if (!safeId(id)) {
+          throw new Blocked("Invalid order.");
+        }
 
-        const docs = page.docs.slice(0, 10);
+        const ref = orders.doc(id);
 
-        const states = docs.length
-          ? await tx.getAll(
-              ...docs.map((d) =>
-                d.ref.collection("_private").doc("checkout"),
-              ),
-            )
-          : [];
+        const info = ref
+          .collection("_private")
+          .doc("checkout");
 
-        return {
-          rows: docs.map((d, i) => ({
-            id: d.id,
+        const [order, detail] =
+          await tx.getAll(ref, info);
 
-            review:
-              states[i].get("paymentReview") === true,
-
-            courier:
-              states[i].get("courierStatus") ?? "",
-
-            payment:
-              states[i].get("paymentStatus") ?? "",
-
-            customer: d.get("customerKey"),
-
-            date: d.get("createdAt").toMillis(),
-
-            total: d.get("totalMinor"),
-
-            currency: d.get("currency"),
-
-            status:
-              states[i].get("status") ?? "requested",
-          })),
-
-          after: page.size > 10 ? docs[9].id : "",
-        };
-      }
-
-      /* ==================================
-         VERIFY INDIVIDUAL ORDER
-         ================================== */
-
-      if (!safeId(id)) {
-        throw new Blocked("Invalid order.");
-      }
-
-      const ref = orders.doc(id);
-
-      const info = ref
-        .collection("_private")
-        .doc("checkout");
-
-      const [order, checkout] = await tx.getAll(
-        ref,
-        info,
-      );
-
-      if (!order.exists) {
-        throw new Blocked("Order unavailable.", 404);
-      }
-
-      const status =
-        checkout.get("status") ?? "requested";
-
-      const allowed = transitions.get(status) ?? [];
-
-      /* ==================================
-         UPDATE ORDER STATUS
-         ================================== */
-
-      if (action === "update") {
-        if (
-          status !== expected ||
-          !allowed.includes(next)
-        ) {
+        if (!order.exists) {
           throw new Blocked(
-            "Status changed or action unavailable. Refresh orders.",
-            409,
+            "Order unavailable.",
+            404
           );
         }
 
-        const now = FieldValue.serverTimestamp();
+        const status =
+          detail.get("status") ?? "requested";
 
-        /* PRESERVE EXISTING CONTACT
-           AND PAYMENT INFORMATION */
+        const payment =
+          detail.get("paymentStatus") ??
+          "not recorded";
 
-        tx.set(
-          info,
-          {
-            status: next,
-            updatedAt: now,
-            updatedBy: uid,
-          },
-          {
-            merge: true,
-          },
+        const stock = await stockState(
+          db,
+          tx,
+          order,
+          detail
         );
 
-        /* RECORD ORDER STATUS HISTORY */
+        const review =
+          detail.get("paymentReview") === true ||
+          stock === "review";
 
-        tx.create(
-          root.collection("auditEvents").doc(),
-          {
-            actor: uid,
-            action: "order_status_changed",
-            target: "orders/" + id,
-            from: status,
-            to: next,
-            createdAt: now,
-          },
+        const allowed: string[] = [];
+
+        if (
+          !review &&
+          (
+            status === "requested" ||
+            status === "confirmed"
+          )
+        ) {
+          const paid =
+            payment === "paid" &&
+            (
+              stock === "untracked" ||
+              stock === "sold"
+            );
+
+          const offline =
+            !detail.get("paymentReference") &&
+            [
+              "unpaid",
+              "not recorded"
+            ].includes(payment);
+
+          const open =
+            stock === "held" ||
+            stock === "untracked";
+
+          if (
+            status === "requested" &&
+            (
+              paid ||
+              (
+                open &&
+                (
+                  offline ||
+                  payment === "pending"
+                )
+              )
+            )
+          ) {
+            allowed.push("confirmed");
+          }
+
+          if (
+            status === "confirmed" &&
+            (
+              paid ||
+              (
+                offline &&
+                open
+              )
+            )
+          ) {
+            allowed.push("fulfilled");
+          }
+
+          if (
+            ![
+              "paid",
+              "paid_after_cancellation",
+              "paid_stock_review"
+            ].includes(payment) &&
+
+            stock !== "sold"
+          ) {
+            allowed.push("cancelled");
+          }
+        }
+
+        if (action === "update") {
+          if (
+            status !== expected ||
+            !allowed.includes(next)
+          ) {
+            throw new Blocked(
+              "Status, payment or stock changed. Refresh orders.",
+              409
+            );
+          }
+
+          const patch:
+            Record<string, unknown> = {};
+
+          if (
+            next === "cancelled" &&
+            stock !== "untracked"
+          ) {
+            const state = await settleStock(
+              db,
+              tx,
+              order,
+              detail,
+              false
+            );
+
+            if (
+              !["expired", "released"].includes(state)
+            ) {
+              throw new Blocked(
+                "Review stock first.",
+                409
+              );
+            }
+
+            patch.stockSettlement = state;
+          }
+
+          if (
+            next === "fulfilled" &&
+            stock === "held"
+          ) {
+            if (
+              await settleStock(
+                db,
+                tx,
+                order,
+                detail,
+                true
+              ) !== "sold"
+            ) {
+              throw new Blocked(
+                "Stock hold expired.",
+                409
+              );
+            }
+
+            patch.stockSettlement = "sold";
+          }
+
+          const now =
+            FieldValue.serverTimestamp();
+
+          tx.set(
+            info,
+
+            {
+              ...patch,
+
+              status: next,
+
+              updatedAt: now,
+
+              updatedBy: uid
+            },
+
+            {
+              merge: true
+            }
+          );
+
+          tx.create(
+            root.collection("auditEvents").doc(),
+
+            {
+              actor: uid,
+
+              action:
+                "order_status_changed",
+
+              target:
+                "orders/" + id,
+
+              from: status,
+
+              to: next,
+
+              payment,
+
+              ...patch,
+
+              createdAt: now
+            }
+          );
+
+          return {
+            status: next,
+            payment
+          };
+        }
+
+        const items = await tx.get(
+          root
+            .collection("orderItems")
+            .where("orderId", "==", id)
+            .limit(26)
+        );
+
+        if (
+          !items.size ||
+          items.size > 25 ||
+          items.docs.some(
+            d => !safeId(d.get("productId"))
+          )
+        ) {
+          throw new Blocked(
+            "Order lines require review.",
+            409
+          );
+        }
+
+        const products = await tx.getAll(
+          ...items.docs.map(
+            d =>
+              root
+                .collection("catalogue")
+                .doc(d.get("productId"))
+          )
         );
 
         return {
-          status: next,
-        };
-      }
+          status,
 
-      /* ==================================
-         LOAD ORDER LINE ITEMS
-         ================================== */
+          allowed,
 
-      const items = await tx.get(
-        root
-          .collection("orderItems")
-          .where("orderId", "==", id)
-          .limit(26),
-      );
+          review,
 
-      if (
-        !items.size ||
-        items.size > 25 ||
-        items.docs.some(
-          (d) => !safeId(d.get("productId")),
-        )
-      ) {
-        throw new Blocked(
-          "Order lines require review.",
-          409,
-        );
-      }
+          stock,
 
-      /* LOAD CURRENT PRODUCT NAMES */
+          payment,
 
-      const products = await tx.getAll(
-        ...items.docs.map((d) =>
-          root
-            .collection("catalogue")
-            .doc(d.get("productId")),
-        ),
-      );
+          reference:
+            detail.get("paymentReference") ?? "",
 
-      /* ==================================
-         RETURN ORDER DETAILS
-         ================================== */
+          fulfilment:
+            detail.get("fulfilment") ?? null,
 
-      return {
-        status,
+          courier:
+            detail.get("courierStatus") ?? "",
 
-        allowed,
+          confirmedAt:
+            detail
+              .get("courierConfirmedAt")
+              ?.toMillis() ?? 0,
 
-        review:
-          checkout.get("paymentReview") === true,
-
-        reference:
-          checkout.get("paymentReference") ?? "",
-
-        fulfilment:
-          checkout.get("fulfilment") ?? null,
-
-        courier:
-          checkout.get("courierStatus") ?? "",
-
-        confirmedAt:
-          checkout
-            .get("courierConfirmedAt")
-            ?.toMillis() ?? 0,
-
-        failures:
-          checkout.get("mailFailures") ?? [],
-
-        name:
-          checkout.get("name") ?? "",
-
-        email:
-          checkout.get("email") ?? "",
-
-        payment:
-          checkout.get("paymentStatus") ??
-          "not recorded",
-
-        lines: items.docs.map((d, i) => ({
-          id: d.id,
-
-          product: d.get("productId"),
+          failures:
+            detail.get("mailFailures") ?? [],
 
           name:
-            checkout
-              .get("receiptLines")
-              ?.find(
-                (l: { id: string }) =>
-                  l.id === d.get("productId"),
-              )?.name ??
-            products[i].get("name") ??
-            "Removed product",
+            detail.get("name") ?? "",
 
-          quantity: d.get("quantity"),
+          email:
+            detail.get("email") ?? "",
 
-          unit: d.get("unitMinor"),
-        })),
-      };
-    });
+          lines: items.docs.map(
+            (d, i) => ({
+              id: d.id,
+
+              product:
+                d.get("productId"),
+
+              name:
+                detail
+                  .get("receiptLines")
+                  ?.find(
+                    (l: { id: string }) =>
+                      l.id === d.get("productId")
+                  )?.name ??
+
+                products[i].get("name") ??
+
+                "Removed product",
+
+              quantity:
+                d.get("quantity"),
+
+              unit:
+                d.get("unitMinor")
+            })
+          )
+        };
+      });
 
     return reply(result);
   } catch (e) {
     if (e instanceof Blocked) {
       return reply(
-        {
-          message: e.message,
-        },
-        e.status,
+        { message: e.message },
+        e.status
       );
     }
 
@@ -326,18 +476,18 @@ export async function POST(req: Request) {
       return reply(
         {
           message:
-            "Check website and catalogue access.",
+            "Check website and catalogue access."
         },
-        403,
+        403
       );
     }
 
     return reply(
       {
         message:
-          "Could not confirm the result. Refresh orders.",
+          "Could not confirm the result. Refresh orders."
       },
-      503,
+      503
     );
   }
 }
