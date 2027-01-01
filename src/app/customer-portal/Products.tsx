@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useRef,
   useState
 } from "react";
 
@@ -12,12 +13,27 @@ import {
   clientAuth
 } from "@/lib/clientAuth";
 
+import {
+  limits,
+  type Limits
+} from "@/lib/productQuantity";
+
+import type {
+  Stock
+} from "@/lib/productInventory";
+
+type Inventory = {
+  limits: Limits;
+  stock: Stock | null;
+  lowStock: boolean;
+  revision: string;
+};
+
 type Product = {
   id: string;
-
   version: number;
-
   imageId?: string;
+  inventory?: Inventory;
 
   values: {
     name: string;
@@ -40,7 +56,9 @@ type Props = {
     productIds: string[];
   };
 
-  changed: (p: Product | null) => void;
+  changed: (
+    p: Product | null
+  ) => void;
 };
 
 const field =
@@ -59,38 +77,40 @@ export default function Products({
   const [message, say] =
     useState("");
 
+  const pending = useRef(false);
+
   const {
     id,
     version,
-    values: v
+    values: v,
+    inventory: inv
   } = product;
+
+  const s = inv?.stock;
 
   const digits =
     new Intl.NumberFormat(
       "en-ZA",
       {
-        style:
-          "currency",
-
-        currency:
-          v.currency
+        style: "currency",
+        currency: v.currency
       }
-    ).resolvedOptions()
+    )
+      .resolvedOptions()
       .maximumFractionDigits ?? 2;
 
   async function run(
     action: string,
     form?: FormData
   ) {
-    if (busy) return;
+    if (pending.current) return;
 
     if (
       action === "delete" &&
-
       !confirm(
         "Remove " +
         v.name +
-        " from this catalogue and delete its image? This cannot be undone. Existing orders are retained."
+        " and its image permanently? Existing orders are retained."
       )
     ) {
       return;
@@ -105,6 +125,8 @@ export default function Products({
       return;
     }
 
+    pending.current = true;
+
     lock(true);
 
     say("");
@@ -117,20 +139,21 @@ export default function Products({
         const token =
           await user.getIdToken();
 
-        if (
-          clientAuth()?.currentUser?.uid !==
-          user.uid
-        ) {
-          throw Error(
-            "Sign in again."
-          );
+        const signed = () =>
+          clientAuth()?.currentUser?.uid ===
+          user.uid;
+
+        if (!signed()) {
+          throw Error("Sign in again.");
         }
 
         const res = await fetch(
           "/api/portal/" + path,
+
           {
-            method:
-              "POST",
+            method: "POST",
+
+            cache: "no-store",
 
             headers: {
               Authorization:
@@ -152,6 +175,10 @@ export default function Products({
         const result =
           await res.json();
 
+        if (!signed()) {
+          throw Error("Sign in again.");
+        }
+
         if (!res.ok) {
           throw Error(
             result.message ||
@@ -162,10 +189,37 @@ export default function Products({
         return result;
       }
 
+      const base = {
+        owner: user.uid,
+
+        project,
+
+        collection: "catalogue"
+      };
+
+      const release =
+        publication.release;
+
+      if (action === "refresh") {
+        changed(
+          await send(
+            "production-records",
+            {
+              ...base,
+              id,
+              action: "get"
+            }
+          )
+        );
+
+        say("Product refreshed.");
+
+        return;
+      }
+
       if (action === "delete") {
         await send(
           "products",
-
           {
             id,
 
@@ -173,11 +227,9 @@ export default function Products({
 
             project,
 
-            confirm:
-              true,
+            confirm: true,
 
-            release:
-              publication.release,
+            release,
 
             publicationVersion:
               publication.version
@@ -189,7 +241,136 @@ export default function Products({
         return;
       }
 
-      if (action === "edit") {
+      if (
+        action === "inventory" &&
+        form &&
+        inv
+      ) {
+        const count = (
+          key: string
+        ) => {
+          const raw = String(
+            form.get(key)
+          );
+
+          if (
+            !/^-?\d+$/.test(raw) ||
+
+            !Number.isSafeInteger(
+              Number(raw)
+            )
+          ) {
+            throw Error(
+              "Enter whole numbers."
+            );
+          }
+
+          return Number(raw);
+        };
+
+        const rules = limits({
+          minimum:
+            count("minimum"),
+
+          maximum:
+            count("maximum"),
+
+          increment:
+            count("increment")
+        });
+
+        const stock =
+          form.has("track")
+            ? {
+                onHand:
+                  count("onHand"),
+
+                lowAt:
+                  count("lowAt"),
+
+                backorders:
+                  form.has("backorders"),
+
+                showCount:
+                  form.has("showCount")
+              }
+            : null;
+
+        const summary = stock
+          ? "On hand " +
+            stock.onHand +
+            ", low at " +
+            stock.lowAt +
+            ", backorders " +
+            (
+              stock.backorders
+                ? "on"
+                : "off"
+            ) +
+            ", public count " +
+            (
+              stock.showCount
+                ? "on"
+                : "off"
+            )
+          : "Tracking off. Any stored stock count will be removed.";
+
+        if (
+          !confirm(
+            v.name +
+            " · " +
+            v.sku +
+            "\nMinimum " +
+            rules.minimum +
+            ", maximum " +
+            rules.maximum +
+            ", increment " +
+            rules.increment +
+            "\n" +
+            summary +
+            "\nSave these settings?"
+          )
+        ) {
+          return;
+        }
+
+        const result = await send(
+          "catalogue",
+          {
+            action,
+
+            project,
+
+            id,
+
+            release,
+
+            version,
+
+            confirm: true,
+
+            inventory: {
+              revision:
+                inv.revision,
+
+              limits:
+                rules,
+
+              stock
+            }
+          }
+        );
+
+        changed({
+          ...product,
+
+          version:
+            result.version,
+
+          inventory:
+            result.inventory
+        });
+      } else if (action === "edit") {
         const price = String(
           form?.get("price")
         ).trim();
@@ -209,9 +390,7 @@ export default function Products({
 
         if (
           !/^\d+(\.\d+)?$/.test(price) ||
-
           decimal.length > digits ||
-
           !Number.isSafeInteger(priceMinor)
         ) {
           throw Error(
@@ -219,19 +398,8 @@ export default function Products({
           );
         }
 
-        const base = {
-          owner:
-            user.uid,
-
-          project,
-
-          collection:
-            "catalogue"
-        };
-
         const draft = await send(
           "production-records",
-
           {
             ...base,
 
@@ -239,8 +407,7 @@ export default function Products({
 
             version,
 
-            action:
-              "prepare",
+            action: "prepare",
 
             values: {
               ...v,
@@ -259,22 +426,14 @@ export default function Products({
         if (
           !confirm(
             "Save " +
-
             draft.values.name +
-
             " (" +
-
             draft.values.sku +
-
             ") at " +
-
             v.currency +
-
             " " +
-
             price +
-
-            "? Changes to published products appear on the next page load."
+            "? Published changes appear on the next page load."
           )
         ) {
           return;
@@ -282,18 +441,15 @@ export default function Products({
 
         const saved = await send(
           "production-records",
-
           {
             ...base,
 
-            action:
-              "confirm",
+            action: "confirm",
 
             ticket:
               draft.ticket,
 
-            confirm:
-              true
+            confirm: true
           }
         );
 
@@ -306,18 +462,18 @@ export default function Products({
           values:
             draft.values
         });
-      } else {
+      } else if (
+        action === "photo" ||
+        action === "clear"
+      ) {
         const file =
           form?.get("photo");
 
         if (
           action === "photo" &&
-
           (
             !(file instanceof File) ||
-
             !file.size ||
-
             file.size > 4194304
           )
         ) {
@@ -328,18 +484,17 @@ export default function Products({
 
         const result = await send(
           "product-images?" +
+            new URLSearchParams({
+              project,
 
-          new URLSearchParams({
-            project,
+              id,
 
-            id,
+              version:
+                String(version),
 
-            version:
-              String(version),
-
-            remove:
-              String(action === "clear")
-          }),
+              remove:
+                String(action === "clear")
+            }),
 
           file instanceof File
             ? file
@@ -355,11 +510,13 @@ export default function Products({
           imageId:
             result.imageId
         });
+      } else {
+        throw Error(
+          "Refresh the product."
+        );
       }
 
-      say(
-        "Changes saved."
-      );
+      say("Changes saved.");
     } catch (e) {
       say(
         e instanceof Error
@@ -367,6 +524,8 @@ export default function Products({
           : "Refresh and try again."
       );
     } finally {
+      pending.current = false;
+
       lock(false);
     }
   }
@@ -374,7 +533,13 @@ export default function Products({
   return (
     <details className="rounded-lg bg-slate-950 p-3">
       <summary className="cursor-pointer text-cyan-200">
-        Edit product, image or remove
+        Edit product, inventory, image or remove
+
+        {inv?.lowStock && (
+          <strong className="text-amber-300">
+            {" "}· Low stock
+          </strong>
+        )}
       </summary>
 
       <fieldset
@@ -384,15 +549,12 @@ export default function Products({
         <form
           key={version}
           className="grid gap-2 sm:grid-cols-2"
-          onSubmit={(e) => {
+          onSubmit={e => {
             e.preventDefault();
 
             void run(
               "edit",
-
-              new FormData(
-                e.currentTarget
-              )
+              new FormData(e.currentTarget)
             );
           }}
         >
@@ -442,13 +604,162 @@ export default function Products({
           </button>
         </form>
 
+        <button
+          type="button"
+          onClick={() => run("refresh")}
+        >
+          Refresh product and inventory
+        </button>
+
+        {inv && (
+          <form
+            key={id + inv.revision}
+            className="grid gap-3 rounded-lg border border-slate-700 p-3"
+            onSubmit={e => {
+              e.preventDefault();
+
+              void run(
+                "inventory",
+                new FormData(
+                  e.currentTarget
+                )
+              );
+            }}
+          >
+            <strong>
+              Order quantities
+            </strong>
+
+            <p>
+              Increments start at the minimum.
+              Save inventory separately.
+            </p>
+
+            {(
+              [
+                "minimum",
+                "maximum",
+                "increment"
+              ] as const
+            ).map(k => (
+              <label
+                key={k}
+                className="capitalize"
+              >
+                {k}
+
+                <input
+                  className={field}
+                  required
+                  name={k}
+                  type="number"
+                  min={1}
+                  max={9999}
+                  step={1}
+                  defaultValue={
+                    inv.limits[k]
+                  }
+                />
+              </label>
+            ))}
+
+            <label>
+              <input
+                type="checkbox"
+                name="track"
+                defaultChecked={!!s}
+              />
+
+              {" "}Track stock
+            </label>
+
+            {s && (
+              <p>
+                Reserved {s.reserved}
+                {" "}· Available{" "}
+                {Math.max(
+                  0,
+                  s.onHand - s.reserved
+                )}
+
+                {s.onHand < 0
+                  ? " · Outstanding " +
+                    (-s.onHand)
+                  : ""}
+              </p>
+            )}
+
+            <label>
+              Units on hand
+
+              <input
+                className={field}
+                name="onHand"
+                type="number"
+                step={1}
+                min={
+                  Math.min(
+                    0,
+                    s?.onHand ?? 0
+                  )
+                }
+                defaultValue={
+                  s?.onHand ?? 0
+                }
+              />
+            </label>
+
+            <label>
+              Low stock threshold
+
+              <input
+                className={field}
+                name="lowAt"
+                type="number"
+                min={0}
+                step={1}
+                defaultValue={
+                  s?.lowAt ?? 0
+                }
+              />
+            </label>
+
+            <label>
+              <input
+                type="checkbox"
+                name="backorders"
+                defaultChecked={
+                  s?.backorders
+                }
+              />
+
+              {" "}Allow backorders
+            </label>
+
+            <label>
+              <input
+                type="checkbox"
+                name="showCount"
+                defaultChecked={
+                  s?.showCount
+                }
+              />
+
+              {" "}Show available count publicly
+            </label>
+
+            <button>
+              Save inventory
+            </button>
+          </form>
+        )}
+
         <form
-          onSubmit={(e) => {
+          onSubmit={e => {
             e.preventDefault();
 
             void run(
               "photo",
-
               new FormData(
                 e.currentTarget
               )
@@ -491,9 +802,7 @@ export default function Products({
         </button>
 
         <p role="status">
-          {busy
-            ? "Saving…"
-            : message}
+          {busy ? "Saving…" : message}
         </p>
       </fieldset>
     </details>
