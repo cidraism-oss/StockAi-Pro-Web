@@ -11,7 +11,6 @@ import type {
 export class Blocked extends Error {
   constructor(
     message: string,
-
     readonly status = 400
   ) {
     super(message);
@@ -27,26 +26,26 @@ export const fingerprint = (
 
 export async function reject(
   db: Firestore,
-
   actor: string,
-
   area: "bank" | "catalogue",
-
   reason: string,
-
   digest = ""
 ) {
+  if (
+    digest &&
+    !/^[a-f0-9]{64}$/.test(digest)
+  ) {
+    throw new Blocked(
+      "Invalid fingerprint."
+    );
+  }
+
   const item = {
     actor,
-
     area,
-
     decision: "blocked",
-
     reason,
-
     digest,
-
     at: Date.now()
   };
 
@@ -56,7 +55,6 @@ export async function reject(
     db.collection(
       "shieldUploadEvents"
     ).doc(),
-
     item
   );
 
@@ -64,12 +62,14 @@ export async function reject(
     batch.set(
       db.doc(
         "shieldQuarantine/" +
-        area +
-        "-" +
-        digest
+          area +
+          "-" +
+          digest
       ),
-
-      item
+      item,
+      {
+        merge: true
+      }
     );
   }
 
@@ -78,63 +78,71 @@ export async function reject(
 
 export async function readBody(
   req: Request,
-
   type: string,
-
   limit: number
 ) {
   if (
-    req.headers
-      .get("content-type")
+    !Number.isSafeInteger(limit) ||
+    limit < 1
+  ) {
+    throw new Blocked(
+      "Invalid request limit."
+    );
+  }
+
+  const h = req.headers;
+
+  if (
+    h.get("content-type")
       ?.split(";")[0]
       .trim()
       .toLowerCase() !== type ||
 
     (
-      req.headers.get(
-        "content-encoding"
-      ) ?? "identity"
-    ) !== "identity"
+      h.get("content-encoding") ??
+      "identity"
+    ).toLowerCase() !== "identity"
   ) {
     throw new Blocked(
       "Unsupported request format.",
-
       415
     );
   }
 
-  const size =
-    req.headers.get(
-      "content-length"
-    );
+  const size = h.get(
+    "content-length"
+  );
 
   if (
     size !== null &&
-
     (
       !/^\d+$/.test(size) ||
-
       Number(size) > limit
     )
   ) {
     throw new Blocked(
       "Request too large.",
-
       413
     );
   }
 
-  if (!req.body) {
+  if (
+    !req.body ||
+    req.signal.aborted
+  ) {
     throw new Blocked(
       "Missing body."
     );
   }
 
+  const buffer = Buffer.alloc(
+    size === null
+      ? limit
+      : Number(size)
+  );
+
   const reader =
     req.body.getReader();
-
-  const buffer =
-    Buffer.alloc(limit);
 
   let length = 0;
 
@@ -142,47 +150,46 @@ export async function readBody(
     while (true) {
       const {
         done,
-
         value
       } = await reader.read();
 
-      if (done) {
-        break;
-      }
+      if (done) break;
 
-      if (
-        length + value.length >
-        limit
-      ) {
+      length += value.length;
+
+      if (length > buffer.length) {
         await reader
           .cancel()
           .catch(() => {});
 
         throw new Blocked(
-          "Request too large.",
-
+          "Request exceeds declared size.",
           413
         );
       }
 
       buffer.set(
         value,
-
-        length
+        length - value.length
       );
-
-      length += value.length;
     }
+  } catch (e) {
+    if (e instanceof Blocked) {
+      throw e;
+    }
+
+    throw new Blocked(
+      "Interrupted request."
+    );
   } finally {
     reader.releaseLock();
   }
 
   if (
+    req.signal.aborted ||
     !length ||
-
     (
       size !== null &&
-
       Number(size) !== length
     )
   ) {
@@ -193,21 +200,17 @@ export async function readBody(
 
   return buffer.subarray(
     0,
-
     length
   );
 }
 
 export async function readJson(
   req: Request,
-
   limit: number
 ) {
   const bytes = await readBody(
     req,
-
     "application/json",
-
     limit
   );
 
@@ -215,7 +218,6 @@ export async function readJson(
     const value = JSON.parse(
       new TextDecoder(
         "utf-8",
-
         {
           fatal: true
         }
@@ -224,9 +226,7 @@ export async function readJson(
 
     if (
       value &&
-
       typeof value === "object" &&
-
       !Array.isArray(value)
     ) {
       return value;
