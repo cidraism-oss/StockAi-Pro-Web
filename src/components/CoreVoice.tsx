@@ -6,11 +6,21 @@ import {
   useState
 } from "react";
 
+import {
+  useLanguage
+} from "../i18n/Language";
+
+import {
+  normalVoice
+} from "../lib/voiceCommands";
+
+import {
+  voiceText
+} from "../lib/voiceTranslations";
+
 type Mic = {
   lang: string;
-
   start(): void;
-
   abort(): void;
 
   onresult: (e: {
@@ -23,7 +33,6 @@ type Mic = {
   }) => void;
 
   onerror: () => void;
-
   onend: () => void;
 };
 
@@ -41,15 +50,8 @@ function recognition() {
   );
 }
 
-export function voiceAction(
-  input: string
-) {
-  switch (
-    input
-      .trim()
-      .toLowerCase()
-      .replace(/[.!?]+$/, "")
-  ) {
+export function voiceAction(input: string) {
+  switch (normalVoice(input)) {
     case "core read draft":
       return "draft";
 
@@ -64,18 +66,156 @@ export function voiceAction(
   }
 }
 
+export function useVoiceInput(
+  receive: (text: string) => void,
+  change?: (value: boolean) => void
+) {
+  const { lang } = useLanguage();
+
+  const t = voiceText(lang);
+
+  const mic = useRef<Mic | null>(null);
+
+  const [available, availableSet] =
+    useState(false);
+
+  const [active, setActive] =
+    useState(false);
+
+  const [status, say] =
+    useState("");
+
+  function stop(message = "Stopped.") {
+    const old = mic.current;
+
+    mic.current = null;
+
+    try {
+      old?.abort();
+    } catch {}
+
+    if (old) change?.(false);
+
+    setActive(false);
+    say(message);
+  }
+
+  useEffect(() => {
+    availableSet(Boolean(recognition()));
+
+    const reset = () => stop("");
+
+    const hide = () => {
+      if (document.hidden) reset();
+    };
+
+    window.addEventListener(
+      "stockai-voice",
+      reset
+    );
+
+    document.addEventListener(
+      "visibilitychange",
+      hide
+    );
+
+    return () => {
+      window.removeEventListener(
+        "stockai-voice",
+        reset
+      );
+
+      document.removeEventListener(
+        "visibilitychange",
+        hide
+      );
+
+      reset();
+    };
+  }, [lang]);
+
+  function listen() {
+    window.dispatchEvent(
+      new Event("stockai-voice")
+    );
+
+    const C = recognition();
+
+    if (!C) {
+      return stop("Please type instead.");
+    }
+
+    try {
+      const session = new C();
+
+      mic.current = session;
+
+      session.lang = t.locale;
+
+      session.onresult = e => {
+        if (mic.current !== session) {
+          return;
+        }
+
+        const text = Array.from(e.results)
+          .filter(r => r.isFinal)
+          .map(r => r[0].transcript)
+          .join(" ")
+          .trim();
+
+        if (text) {
+          stop("");
+          receive(text);
+        }
+      };
+
+      session.onerror = () => {
+        if (mic.current === session) {
+          stop(
+            "Check microphone permission or type."
+          );
+        }
+      };
+
+      session.onend = () => {
+        if (mic.current === session) {
+          stop(
+            "No speech captured. Try again or type."
+          );
+        }
+      };
+
+      change?.(true);
+
+      setActive(true);
+
+      say("Listening…");
+
+      session.start();
+    } catch {
+      stop(
+        "Microphone unavailable. Please type."
+      );
+    }
+  }
+
+  return {
+    available,
+    active,
+    status,
+    say,
+    stop,
+    listen,
+    t
+  };
+}
+
 type Props = {
   draft: string;
-
   reply?: string;
-
   append: (text: string) => void;
-
   listening: boolean;
-
-  setListening: (
-    value: boolean
-  ) => void;
+  setListening: (v: boolean) => void;
 };
 
 export default function CoreVoice({
@@ -85,17 +225,10 @@ export default function CoreVoice({
   listening,
   setListening
 }: Props) {
-  const mic = useRef<Mic | null>(
-    null
-  );
-
   const speech =
     useRef<SpeechSynthesisUtterance | null>(
       null
     );
-
-  const [input, setInput] =
-    useState(false);
 
   const [output, setOutput] =
     useState(false);
@@ -103,18 +236,30 @@ export default function CoreVoice({
   const [rate, setRate] =
     useState(1);
 
-  const [status, setStatus] =
-    useState("");
+  const v = useVoiceInput(
+    text => {
+      switch (voiceAction(text)) {
+        case "cancel":
+          return stop();
 
-  function release() {
-    const current = mic.current;
+        case "draft":
+          return read(draft);
 
-    mic.current = null;
+        case "reply":
+          return read(reply);
 
-    try {
-      current?.abort();
-    } catch {}
+        default:
+          append(text);
 
+          v.say(
+            "Review the draft before saving."
+          );
+      }
+    },
+    setListening
+  );
+
+  function silence() {
     if (speech.current) {
       speech.current = null;
 
@@ -123,10 +268,6 @@ export default function CoreVoice({
   }
 
   useEffect(() => {
-    setInput(
-      Boolean(recognition())
-    );
-
     setOutput(
       Boolean(
         window.speechSynthesis &&
@@ -135,67 +276,68 @@ export default function CoreVoice({
     );
 
     try {
-      const saved = Number(
+      const n = Number(
         localStorage.getItem(
           "core.voice.rate"
         )
       );
 
-      if (
-        [0.8, 1, 1.2].includes(saved)
-      ) {
-        setRate(saved);
+      if ([0.8, 1, 1.2].includes(n)) {
+        setRate(n);
       }
     } catch {}
 
-    return release;
+    window.addEventListener(
+      "stockai-voice",
+      silence
+    );
+
+    return () => {
+      window.removeEventListener(
+        "stockai-voice",
+        silence
+      );
+
+      silence();
+    };
   }, []);
 
   function stop() {
-    release();
-
-    setListening(false);
-
-    setStatus("Stopped.");
+    silence();
+    v.stop();
   }
 
   function read(text?: string) {
-    stop();
+    window.dispatchEvent(
+      new Event("stockai-voice")
+    );
 
     if (!output) {
-      return setStatus(
+      return v.say(
         "Playback unavailable. Use the text below."
       );
     }
 
     if (!text?.trim()) {
-      return setStatus(
+      return v.say(
         "Nothing to read yet."
       );
     }
 
     try {
       const item =
-        new SpeechSynthesisUtterance(
-          text
-        );
+        new SpeechSynthesisUtterance(text);
 
       speech.current = item;
 
-      item.lang = "en-ZA";
-
+      item.lang = v.t.locale;
       item.rate = rate;
 
-      const finish = (
-        message: string
-      ) => {
-        if (speech.current !== item) {
-          return;
+      const finish = (message: string) => {
+        if (speech.current === item) {
+          speech.current = null;
+          v.say(message);
         }
-
-        speech.current = null;
-
-        setStatus(message);
       };
 
       item.onend = () =>
@@ -206,160 +348,51 @@ export default function CoreVoice({
           "Playback failed. Try the read button."
         );
 
-      setStatus("Reading aloud…");
+      v.say("Reading aloud…");
 
-      window.speechSynthesis.speak(
-        item
-      );
+      window.speechSynthesis.speak(item);
     } catch {
-      stop();
+      silence();
 
-      setStatus(
-        "Playback unavailable."
-      );
-    }
-  }
-
-  function listen() {
-    stop();
-
-    const Recognizer = recognition();
-
-    if (!Recognizer) {
-      return setStatus(
-        "Please type your note."
-      );
-    }
-
-    try {
-      const session =
-        new Recognizer();
-
-      mic.current = session;
-
-      session.lang = "en-ZA";
-
-      session.onresult = e => {
-        if (mic.current !== session) {
-          return;
-        }
-
-        const text = Array
-          .from(e.results)
-          .filter(r => r.isFinal)
-          .map(r => r[0].transcript)
-          .join(" ")
-          .trim();
-
-        if (!text) return;
-
-        stop();
-
-        switch (voiceAction(text)) {
-          case "cancel":
-            return;
-
-          case "draft":
-            return read(draft);
-
-          case "reply":
-            return read(reply);
-        }
-
-        append(text);
-
-        setStatus(
-          "Review the draft before saving."
-        );
-      };
-
-      session.onerror = () => {
-        if (
-          mic.current !== session
-        ) {
-          return;
-        }
-
-        stop();
-
-        setStatus(
-          "Could not hear you. Check microphone permission or type."
-        );
-      };
-
-      session.onend = () => {
-        if (
-          mic.current !== session
-        ) {
-          return;
-        }
-
-        mic.current = null;
-
-        setListening(false);
-
-        setStatus(
-          "No speech captured. Try again or type."
-        );
-      };
-
-      setListening(true);
-
-      setStatus("Listening…");
-
-      session.start();
-    } catch {
-      stop();
-
-      setStatus(
-        "Microphone unavailable. Type your note below."
-      );
+      v.say("Playback unavailable.");
     }
   }
 
   return (
     <aside className="space-y-3 rounded-xl border border-cyan-800 bg-slate-950/80 p-4">
       <h2 className="font-semibold text-cyan-200">
-        CORE voice · English (SA)
+        CORE {v.t.voice} · {v.t.locale}
       </h2>
 
       <p className="text-sm">
-        Your browser may send speech
-        or playback text to its voice
-        provider. Avoid confidential
-        details. Use Stop to interrupt.
+        Your browser may send speech or playback
+        text to its voice provider. Avoid
+        confidential details.
       </p>
 
-      {input ? (
-        <p>
-          Choose Listen and dictate,
-          or say “Core read draft”,
-          “Core read reply” or
-          “Core cancel”.
-        </p>
-      ) : (
-        <p>
-          Use the keyboard for input.
-        </p>
-      )}
+      <p>
+        {v.available
+          ? 'Dictate or say “Core read draft”, “Core read reply” or “Core cancel”.'
+          : "Use the keyboard for input."}
+      </p>
 
       <div className="flex flex-wrap items-center gap-4 text-cyan-200">
-        {input && (
+        {v.available && (
           <button
             type="button"
-            disabled={listening}
-            onClick={listen}
+            disabled={listening || v.active}
+            onClick={v.listen}
           >
-            Listen
+            {v.t.listen}
           </button>
         )}
 
-        {(input || output) && (
+        {(v.available || output) && (
           <button
             type="button"
             onClick={stop}
           >
-            Stop
+            {v.t.stop}
           </button>
         )}
 
@@ -367,9 +400,7 @@ export default function CoreVoice({
           <>
             <button
               type="button"
-              onClick={() =>
-                read(draft)
-              }
+              onClick={() => read(draft)}
             >
               Read draft
             </button>
@@ -377,9 +408,7 @@ export default function CoreVoice({
             {reply && (
               <button
                 type="button"
-                onClick={() =>
-                  read(reply)
-                }
+                onClick={() => read(reply)}
               >
                 Read CORE reply
               </button>
@@ -391,9 +420,7 @@ export default function CoreVoice({
               value={rate}
               onChange={e => {
                 setRate(
-                  Number(
-                    e.target.value
-                  )
+                  Number(e.target.value)
                 );
 
                 try {
@@ -404,23 +431,18 @@ export default function CoreVoice({
                 } catch {}
               }}
             >
-              {[0.8, 1, 1.2].map(
-                n => (
-                  <option
-                    key={n}
-                    value={n}
-                  >
-                    {n}×
-                  </option>
-                )
-              )}
+              {[0.8, 1, 1.2].map(n => (
+                <option key={n} value={n}>
+                  {n}×
+                </option>
+              ))}
             </select>
           </>
         )}
       </div>
 
       <p role="status">
-        {status}
+        {v.status}
       </p>
     </aside>
   );
