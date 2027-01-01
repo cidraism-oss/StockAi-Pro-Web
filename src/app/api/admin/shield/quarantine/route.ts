@@ -1,43 +1,62 @@
-import { FieldPath } from "firebase-admin/firestore";
-import { identity } from "@/lib/identity";
-import { Blocked, readJson } from "@/lib/uploadShield";
+import {
+  FieldPath
+} from "firebase-admin/firestore";
 
-const key = /^(bank|catalogue)-[a-f0-9]{64}$/;
+import {
+  identity
+} from "@/lib/identity";
 
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, {
+import {
+  Blocked,
+  readJson
+} from "@/lib/uploadShield";
+
+const key =
+  /^(bank|catalogue)-[a-f0-9]{64}$/;
+
+const reply = (
+  data: object,
+  status = 200
+) =>
+  Response.json(data, {
     status,
     headers: {
       "Cache-Control": "private, no-store"
     }
   });
 
-function version(t?: {
-  seconds: number;
-  nanoseconds: number;
-}) {
-  return t
+const version = (
+  t?: {
+    seconds: number;
+    nanoseconds: number;
+  }
+) =>
+  t
     ? t.seconds + ":" + t.nanoseconds
     : "";
-}
 
 async function handle(req: Request) {
   try {
-    const user = await identity(req);
+    const u = await identity(req);
 
     if (
-      user?.role !== "admin" ||
+      u?.role !== "admin" ||
       !process.env.STOCKAI_OWNER_UID ||
-      user.uid !== process.env.STOCKAI_OWNER_UID
+      u.uid !== process.env.STOCKAI_OWNER_UID ||
+      (
+        req.headers.has("sec-fetch-site") &&
+        req.headers.get("sec-fetch-site") !==
+          "same-origin"
+      )
     ) {
       return reply({}, 403);
     }
 
-    const blocks = user.db.collection(
+    const blocks = u.db.collection(
       "shieldQuarantine"
     );
 
-    const audit = user.db.collection(
+    const audit = u.db.collection(
       "shieldQuarantineAudit"
     );
 
@@ -54,27 +73,32 @@ async function handle(req: Request) {
         FieldPath.documentId()
       );
 
-      const [page, history] = await Promise.all([
-        (
-          after
-            ? q.startAfter(after)
-            : q
-        ).limit(21).get(),
+      const [page, history] =
+        await Promise.all([
+          (
+            after
+              ? q.startAfter(after)
+              : q
+          ).limit(21).get(),
 
-        audit
-          .orderBy("at", "desc")
-          .limit(10)
-          .get()
-      ]);
+          audit
+            .orderBy("at", "desc")
+            .limit(10)
+            .get()
+        ]);
 
       return reply({
-        rows: page.docs.slice(0, 20).map(d => ({
-          id: d.id,
-          version: version(d.updateTime),
-          at: d.get("at"),
-          actor: d.get("actor"),
-          reason: d.get("reason")
-        })),
+        rows: page.docs
+          .slice(0, 20)
+          .map(d => ({
+            id: d.id,
+            version: version(d.updateTime),
+            at: d.get("at"),
+            actor: d.get("actor"),
+            reason: d.get("reason"),
+            lastReview:
+              d.get("lastReview") ?? null
+          })),
 
         next:
           page.size > 20
@@ -116,49 +140,51 @@ async function handle(req: Request) {
     }
 
     const ref = blocks.doc(id);
+
     const event = audit.doc();
 
-    const saved = await user.db.runTransaction(
-      async tx => {
-        const d = await tx.get(ref);
+    const saved =
+      await u.db.runTransaction(
+        async tx => {
+          const d = await tx.get(ref);
 
-        if (
-          !d.exists ||
-          version(d.updateTime) !== seen ||
-          d.get("decision") !== "blocked" ||
-          id !==
-            d.get("area") +
-              "-" +
-              d.get("digest")
-        ) {
-          return false;
-        }
+          if (
+            !d.exists ||
+            version(d.updateTime) !== seen ||
+            d.get("decision") !== "blocked" ||
+            id !==
+              d.get("area") +
+                "-" +
+                d.get("digest")
+          ) {
+            return false;
+          }
 
-        tx.create(event, {
-          id,
-          action,
-          note: note.trim(),
-          by: user.uid,
-          at: Date.now(),
-
-          actor: d.get("actor"),
-          reason: d.get("reason"),
-          blockedAt: d.get("at"),
-
-          version: seen
-        });
-
-        if (action === "release") {
-          tx.delete(ref);
-        } else {
-          tx.update(ref, {
-            lastReview: event.id
+          tx.create(event, {
+            id,
+            action,
+            note: note.trim(),
+            by: u.uid,
+            at: Date.now(),
+            actor: d.get("actor"),
+            reason: d.get("reason"),
+            blockedAt: d.get("at"),
+            version: seen,
+            previousReview:
+              d.get("lastReview") ?? null
           });
-        }
 
-        return true;
-      }
-    );
+          if (action === "release") {
+            tx.delete(ref);
+          } else {
+            tx.update(ref, {
+              lastReview: event.id
+            });
+          }
+
+          return true;
+        }
+      );
 
     return reply(
       { saved },
