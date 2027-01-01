@@ -21,13 +21,10 @@ import {
 } from "@/lib/uploadShield";
 
 import {
-  validateRecord
+  validateRecord,
+  inventoryView,
+  editInventory
 } from "@/lib/businessRecords";
-
-/* ==========================================
-   STOCKAI-PRO
-   CUSTOMER CATALOGUE PUBLICATION
-   ========================================== */
 
 function reply(
   data: object,
@@ -37,13 +34,14 @@ function reply(
     status,
 
     headers: {
-      "Cache-Control":
-        "private, no-store"
+      "Cache-Control": "private, no-store"
     }
   });
 }
 
-export async function POST(req: Request) {
+export async function POST(
+  req: Request
+) {
   try {
     const user = await identity(req);
 
@@ -61,14 +59,15 @@ export async function POST(req: Request) {
     const {
       project,
       action
-    } = b;
+    } = b ?? {};
 
     if (
       !safeId(project) ||
       ![
         "load",
         "publish",
-        "hide"
+        "hide",
+        "inventory"
       ].includes(action)
     ) {
       throw new Blocked(
@@ -76,182 +75,279 @@ export async function POST(req: Request) {
       );
     }
 
-    const result = await db.runTransaction(
-      async (tx) => {
-        /* VERIFY CUSTOMER WEBSITE ACCESS */
+    const result =
+      await db.runTransaction(
+        async tx => {
+          const { root } =
+            await productionAccess(
+              db,
+              tx,
+              uid,
+              uid,
+              project,
 
-        const { root } = await productionAccess(
-          db,
-          tx,
-          uid,
-          uid,
-          project,
-          action === "load"
-            ? "read"
-            : "write",
-          "shop"
-        );
+              action === "load"
+                ? "read"
+                : "write",
 
-        /* IDENTIFY ACTIVE WEBSITE RELEASE */
+              "shop"
+            );
 
-        const release = (
-          await tx.get(root)
-        ).get("activeReviewId");
+          const release = (
+            await tx.get(root)
+          ).get("activeReviewId");
 
-        const ref = db.doc(
-          "coreWebsiteConversionPlans/" +
-          release
-        );
-
-        const plan = await tx.get(ref);
-
-        if (
-          plan.get("owner") !== uid ||
-          plan.get("project") !== project
-        ) {
-          throw new AccessDenied();
-        }
-
-        const old =
-          plan.get("publicCatalogue");
-
-        const version =
-          old?.version ?? 0;
-
-        const current = {
-          release,
-
-          version,
-
-          enabled:
-            old?.enabled === true,
-
-          title:
-            old?.title ?? "",
-
-          productIds:
-            old?.productIds ?? []
-        };
-
-        /* RETURN EXISTING PUBLICATION */
-
-        if (action === "load") {
-          return current;
-        }
-
-        /* PREVENT CONCURRENT OVERWRITES */
-
-        if (
-          b.release !== release ||
-
-          b.version !== version ||
-
-          !Number.isSafeInteger(version) ||
-
-          version >= Number.MAX_SAFE_INTEGER
-        ) {
-          throw new Blocked(
-            "Publication changed. Refresh first.",
-            409
+          const ref = db.doc(
+            "coreWebsiteConversionPlans/" +
+            release
           );
-        }
 
-        const enabled =
-          action === "publish";
+          const plan = await tx.get(ref);
 
-        const title = enabled
-          ? b.title
-          : current.title;
-
-        const ids = enabled
-          ? b.productIds
-          : current.productIds;
-
-        /* VALIDATE SELECTED PRODUCTS */
-
-        if (enabled) {
           if (
-            typeof title !== "string" ||
-
-            !title.trim() ||
-
-            title.length > 160 ||
-
-            !Array.isArray(ids) ||
-
-            !ids.length ||
-
-            ids.length > 100 ||
-
-            !ids.every(safeId) ||
-
-            new Set(ids).size !== ids.length
+            plan.get("owner") !== uid ||
+            plan.get("project") !== project
           ) {
+            throw new AccessDenied();
+          }
+
+          const old =
+            plan.get("publicCatalogue");
+
+          const version =
+            old?.version ?? 0;
+
+          const current = {
+            release,
+
+            version,
+
+            enabled:
+              old?.enabled === true,
+
+            title:
+              old?.title ?? "",
+
+            productIds:
+              old?.productIds ?? []
+          };
+
+          if (action === "load") {
+            return current;
+          }
+
+          if (b.release !== release) {
             throw new Blocked(
-              "Enter a title and select 1 to 100 products."
+              "Website changed. Refresh first.",
+              409
             );
           }
 
-          const docs = await tx.getAll(
-            ...ids.map(
-              (id) =>
-                root
-                  .collection("catalogue")
-                  .doc(id)
-            )
-          );
+          const audit = root
+            .collection("auditEvents")
+            .doc();
 
-          for (const d of docs) {
-            if (!d.exists) {
+          const now =
+            FieldValue.serverTimestamp();
+
+          if (action === "inventory") {
+            if (
+              b.confirm !== true ||
+              !safeId(b.id) ||
+              !Number.isSafeInteger(
+                b.version
+              ) ||
+              b.version < 1 ||
+              b.version >=
+                Number.MAX_SAFE_INTEGER
+            ) {
               throw new Blocked(
-                "A product was removed. Refresh first.",
+                "Confirm the product and version."
+              );
+            }
+
+            const product = root
+              .collection("catalogue")
+              .doc(b.id);
+
+            const row =
+              await tx.get(product);
+
+            if (
+              !row.exists ||
+              row.get("version") !==
+                b.version
+            ) {
+              throw new Blocked(
+                "Product changed. Refresh first.",
                 409
               );
             }
 
-            const {
-              name,
-              sku,
-              priceMinor,
-              currency
-            } = d.data()!;
+            const before =
+              inventoryView(
+                row.get("limits"),
+                row.get("stock")
+              );
 
-            validateRecord(
-              "catalogue",
-              {
+            const inventory =
+              editInventory(
+                before,
+                b.inventory
+              );
+
+            const next = b.version + 1;
+
+            tx.update(product, {
+              limits:
+                inventory.limits,
+
+              stock:
+                inventory.stock ??
+                FieldValue.delete(),
+
+              lowStock:
+                inventory.lowStock,
+
+              version:
+                next,
+
+              updatedAt:
+                now
+            });
+
+            tx.create(audit, {
+              actor: uid,
+
+              action:
+                "inventory_updated",
+
+              target:
+                product.path,
+
+              before,
+
+              after:
+                inventory,
+
+              version:
+                next,
+
+              createdAt:
+                now
+            });
+
+            return {
+              version: next,
+              inventory
+            };
+          }
+
+          if (
+            b.version !== version ||
+
+            !Number.isSafeInteger(
+              version
+            ) ||
+
+            version >=
+              Number.MAX_SAFE_INTEGER
+          ) {
+            throw new Blocked(
+              "Publication changed. Refresh first.",
+              409
+            );
+          }
+
+          const enabled =
+            action === "publish";
+
+          const title = enabled
+            ? b.title
+            : current.title;
+
+          const ids = enabled
+            ? b.productIds
+            : current.productIds;
+
+          if (enabled) {
+            if (
+              typeof title !== "string" ||
+              !title.trim() ||
+              title.length > 160 ||
+              !Array.isArray(ids) ||
+              !ids.length ||
+              ids.length > 100 ||
+              !ids.every(safeId) ||
+              new Set(ids).size !==
+                ids.length
+            ) {
+              throw new Blocked(
+                "Enter a title and select 1 to 100 products."
+              );
+            }
+
+            const docs =
+              await tx.getAll(
+                ...ids.map(
+                  id =>
+                    root
+                      .collection("catalogue")
+                      .doc(id)
+                )
+              );
+
+            for (const d of docs) {
+              if (!d.exists) {
+                throw new Blocked(
+                  "A product was removed. Refresh first.",
+                  409
+                );
+              }
+
+              const {
                 name,
                 sku,
                 priceMinor,
                 currency
-              }
-            );
+              } = d.data()!;
+
+              validateRecord(
+                "catalogue",
+                {
+                  name,
+                  sku,
+                  priceMinor,
+                  currency
+                }
+              );
+
+              inventoryView(
+                d.get("limits"),
+                d.get("stock")
+              );
+            }
           }
-        }
 
-        /* SAVE PUBLIC CATALOGUE SETTINGS */
+          const publication = {
+            enabled,
 
-        const publication = {
-          enabled,
+            title:
+              title.trim(),
 
-          title: title.trim(),
+            productIds:
+              ids,
 
-          productIds: ids,
+            version:
+              version + 1
+          };
 
-          version: version + 1
-        };
+          tx.update(ref, {
+            publicCatalogue:
+              publication
+          });
 
-        tx.update(ref, {
-          publicCatalogue: publication
-        });
-
-        /* RECORD PUBLICATION HISTORY */
-
-        tx.create(
-          root
-            .collection("auditEvents")
-            .doc(),
-
-          {
+          tx.create(audit, {
             actor: uid,
 
             action: enabled
@@ -265,16 +361,15 @@ export async function POST(req: Request) {
               publication.version,
 
             createdAt:
-              FieldValue.serverTimestamp()
-          }
-        );
+              now
+          });
 
-        return {
-          release,
-          ...publication
-        };
-      }
-    );
+          return {
+            release,
+            ...publication
+          };
+        }
+      );
 
     return reply(result);
   } catch (e) {
