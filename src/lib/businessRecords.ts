@@ -1,41 +1,36 @@
 import {
-  Blocked
+  Blocked,
+  fingerprint
 } from "./uploadShield";
 
 import {
   schema
 } from "./databaseSchema";
 
-/* ==========================================
-   STOCKAI CORE
-   PRODUCTION BUSINESS RECORD VALIDATION
-   ========================================== */
+import {
+  limits
+} from "./productQuantity";
+
+import {
+  stock,
+  lowStock
+} from "./productInventory";
 
 const features = {
   catalogue: "shop",
-
   vehicles: "tracking",
-
   reservations: "booking"
 } as const;
 
 export type Collection =
   keyof typeof features;
 
-/* ==========================================
-   VERIFY APPROVED DATABASE COLLECTION
-   ========================================== */
-
 export function collectionName(
   value: unknown
 ): Collection {
   if (
     typeof value !== "string" ||
-
-    !Object.hasOwn(
-      features,
-      value
-    )
+    !Object.hasOwn(features, value)
   ) {
     throw new Blocked(
       "Unsupported collection.",
@@ -46,16 +41,10 @@ export function collectionName(
   return value as Collection;
 }
 
-/* ==========================================
-   IDENTIFY REQUIRED MODULE PERMISSION
-   ========================================== */
-
 export function featureFor(
   name: Collection
 ) {
-  if (
-    schema[name].appendOnly
-  ) {
+  if (schema[name].appendOnly) {
     throw new Blocked(
       "Protected collection.",
       403
@@ -65,100 +54,60 @@ export function featureFor(
   return features[name];
 }
 
-/* ==========================================
-   VALIDATE BUSINESS TEXT
-   ========================================== */
-
 function text(
   value: unknown,
-
   max: number
 ) {
   if (
     typeof value !== "string" ||
-
     !value.trim() ||
-
     value.length > max ||
-
-    /[\u0000-\u001f\u007f]/.test(
-      value
-    )
+    /[\u0000-\u001f\u007f]/.test(value)
   ) {
-    throw new Blocked(
-      "Invalid text."
-    );
+    throw new Blocked("Invalid text.");
   }
 
   return value.trim();
 }
 
-/* ==========================================
-   VALIDATE BUSINESS DATE AND TIME
-   ========================================== */
-
-function instant(
-  value: unknown
-) {
+function instant(value: unknown) {
   if (
     typeof value !== "number" ||
-
     !Number.isSafeInteger(value) ||
-
     value < 0 ||
-
     value > 253402300799999
   ) {
-    throw new Blocked(
-      "Invalid date."
-    );
+    throw new Blocked("Invalid date.");
   }
 
   return value;
 }
 
-/* ==========================================
-   VALIDATE INDIVIDUAL BUSINESS RECORD
-   ========================================== */
-
 export function validateRecord(
   name: Collection,
-
   input: unknown
 ) {
   if (
     !input ||
-
     typeof input !== "object" ||
-
     Array.isArray(input)
   ) {
-    throw new Blocked(
-      "Record required."
-    );
+    throw new Blocked("Record required.");
   }
 
   const v =
     input as Record<string, unknown>;
 
-  /* RETRIEVE APPROVED DATABASE FIELDS */
-
   const fields = Object.keys(
     schema[name].fields
   ).filter(
-    field =>
-      field !== "createdAt"
+    k => k !== "createdAt"
   );
 
-  /* PREVENT UNAUTHORISED FIELD CHANGES */
-
   if (
-    Object.keys(v).length !==
-      fields.length ||
-
+    Object.keys(v).length !== fields.length ||
     fields.some(
-      field =>
-        !Object.hasOwn(v, field)
+      k => !Object.hasOwn(v, k)
     )
   ) {
     throw new Blocked(
@@ -166,13 +115,7 @@ export function validateRecord(
     );
   }
 
-  /* ========================================
-     PRODUCT CATALOGUE VALIDATION
-     ======================================== */
-
-  if (
-    name === "catalogue"
-  ) {
+  if (name === "catalogue") {
     const sku = text(
       v.sku,
       64
@@ -183,26 +126,13 @@ export function validateRecord(
       3
     ).toUpperCase();
 
-    const priceMinor =
-      v.priceMinor;
-
-    /* VERIFY PRODUCT IDENTITY AND PRICE */
+    const priceMinor = v.priceMinor;
 
     if (
-      !/^[A-Z0-9][A-Z0-9._-]*$/.test(
-        sku
-      ) ||
-
-      !/^[A-Z]{3}$/.test(
-        currency
-      ) ||
-
+      !/^[A-Z0-9][A-Z0-9._-]*$/.test(sku) ||
+      !/^[A-Z]{3}$/.test(currency) ||
       typeof priceMinor !== "number" ||
-
-      !Number.isSafeInteger(
-        priceMinor
-      ) ||
-
+      !Number.isSafeInteger(priceMinor) ||
       priceMinor < 0
     ) {
       throw new Blocked(
@@ -212,34 +142,19 @@ export function validateRecord(
 
     return {
       sku,
-
-      name:
-        text(v.name, 160),
-
+      name: text(v.name, 160),
       currency,
-
       priceMinor
     };
   }
 
-  /* ========================================
-     VEHICLE REGISTRATION VALIDATION
-     ======================================== */
-
-  if (
-    name === "vehicles"
-  ) {
+  if (name === "vehicles") {
     const registration = text(
       v.registration,
       32
     )
-
       .toUpperCase()
-
-      .replace(
-        /[ -]/g,
-        ""
-      );
+      .replace(/[ -]/g, "");
 
     if (
       !/^[A-Z0-9]{2,32}$/.test(
@@ -256,44 +171,175 @@ export function validateRecord(
     };
   }
 
-  /* ========================================
-     BOOKING AND RESERVATION VALIDATION
-     ======================================== */
+  const startsAt = instant(v.startsAt);
 
-  const startsAt = instant(
-    v.startsAt
-  );
+  const endsAt = instant(v.endsAt);
 
-  const endsAt = instant(
-    v.endsAt
-  );
-
-  /* VERIFY BOOKING DURATION */
-
-  if (
-    startsAt >= endsAt
-  ) {
+  if (startsAt >= endsAt) {
     throw new Blocked(
       "End must follow start."
     );
   }
 
   return {
-    resource:
-      text(
-        v.resource,
-        100
-      )
-
-        .replace(
-          /\s+/g,
-          " "
-        )
-
-        .toLowerCase(),
+    resource: text(
+      v.resource,
+      100
+    )
+      .replace(/\s+/g, " ")
+      .toLowerCase(),
 
     startsAt,
 
     endsAt
   };
+}
+
+export function inventoryView(
+  rules: unknown,
+  input: unknown
+) {
+  try {
+    const value = {
+      limits: limits(rules),
+
+      stock:
+        input === undefined
+          ? null
+          : stock(input)
+    };
+
+    return {
+      ...value,
+
+      lowStock:
+        value.stock
+          ? lowStock(value.stock)
+          : false,
+
+      revision:
+        fingerprint(
+          JSON.stringify(value)
+        )
+    };
+  } catch {
+    throw new Blocked(
+      "Invalid inventory settings.",
+      409
+    );
+  }
+}
+
+export function editInventory(
+  current: ReturnType<typeof inventoryView>,
+  input: unknown
+) {
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Array.isArray(input)
+  ) {
+    throw new Blocked(
+      "Inventory required."
+    );
+  }
+
+  const v =
+    input as Record<string, unknown>;
+
+  if (
+    v.revision !== current.revision
+  ) {
+    throw new Blocked(
+      "Stock changed. Refresh first.",
+      409
+    );
+  }
+
+  if (
+    Object.keys(v).length !== 3 ||
+    !v.limits ||
+    Object.keys(v.limits).length !== 3 ||
+    !Object.hasOwn(v, "stock")
+  ) {
+    throw new Blocked(
+      "Check inventory fields."
+    );
+  }
+
+  const previous = current.stock;
+
+  if (v.stock === null) {
+    if (
+      previous &&
+      (
+        previous.reserved !== 0 ||
+        previous.onHand < 0
+      )
+    ) {
+      throw new Blocked(
+        "Resolve reservations and backorders first.",
+        409
+      );
+    }
+
+    return inventoryView(
+      v.limits,
+      undefined
+    );
+  }
+
+  const s =
+    v.stock as Record<string, unknown>;
+
+  if (
+    !s ||
+    typeof s !== "object" ||
+    Array.isArray(s) ||
+    Object.keys(s).length !== 4 ||
+    ![
+      "onHand",
+      "lowAt",
+      "showCount",
+      "backorders"
+    ].every(
+      k => Object.hasOwn(s, k)
+    )
+  ) {
+    throw new Blocked(
+      "Check stock fields."
+    );
+  }
+
+  const next = inventoryView(
+    v.limits,
+    {
+      ...s,
+
+      reserved:
+        previous?.reserved ?? 0
+    }
+  );
+
+  const n = next.stock!;
+
+  if (
+    n.onHand <
+      Math.min(
+        previous?.onHand ?? 0,
+        0
+      ) ||
+
+    (
+      !n.backorders &&
+      n.onHand < n.reserved
+    )
+  ) {
+    throw new Blocked(
+      "Insufficient units for outstanding orders.",
+      409
+    );
+  }
+
+  return next;
 }
