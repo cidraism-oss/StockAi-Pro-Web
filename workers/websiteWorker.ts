@@ -5,7 +5,9 @@ import {
 } from "node:crypto";
 
 import type {
-  Firestore
+  Firestore,
+  Transaction,
+  DocumentSnapshot
 } from "firebase-admin/firestore";
 
 import {
@@ -23,8 +25,17 @@ import {
 } from "../src/lib/coreTasks";
 
 import {
+  configureGeneration,
   runWebsiteStep
 } from "../src/lib/generationWorker";
+
+import {
+  assembleWebsite
+} from "../src/lib/websiteAssembly";
+
+import {
+  localAIProvider
+} from "../src/lib/localAIProvider";
 
 import {
   AccessDenied
@@ -39,41 +50,43 @@ import {
   isolatedHandlers
 } from "./isolatedChecks";
 
-/* ==========================================
-   STOCKAI-PRO
-   DEDICATED WEBSITE DEVELOPMENT WORKER
-   ========================================== */
-
-type Extensions = Required<
+type Extensions =
+  Required<
+    Pick<
+      Handlers,
+      "assistant" |
+      "voice" |
+      "packageDemo"
+    >
+  > &
   Pick<
     Handlers,
-
-    | "assistant"
-    | "voice"
-    | "packageDemo"
-  >
-> & Pick<
-  Handlers,
-  "finance"
->;
-
-/*
-  Registration must remain side-effect free.
-
-  Firestore may retry the transaction.
-*/
+    "finance"
+  >;
 
 export type Register = (
   db: Firestore,
-
   id: string,
-
   token: string
 ) => Extensions;
 
-/* ==========================================
-   RUN AUTHORISED WEBSITE DEVELOPMENT JOB
-   ========================================== */
+type Pool = {
+  claim: (
+    tx: Transaction,
+
+    job: DocumentSnapshot,
+
+    token: string
+  ) => Promise<boolean>;
+
+  renew: (
+    id: string,
+
+    token: string,
+
+    release?: boolean
+  ) => Promise<boolean>;
+};
 
 export async function runWebsiteJob(
   db: Firestore,
@@ -82,10 +95,10 @@ export async function runWebsiteJob(
 
   image: string,
 
-  register: Register
-) {
-  /* VERIFY WORKER CONFIGURATION */
+  register: Register,
 
+  pool?: Pool
+) {
   if (
     (
       mode !== "test" &&
@@ -101,9 +114,11 @@ export async function runWebsiteJob(
     );
   }
 
-  /* ========================================
-     RETRIEVE NEXT WEBSITE DEVELOPMENT JOB
-     ======================================== */
+  configureGeneration({
+    assemble: assembleWebsite,
+
+    local: localAIProvider(db)
+  });
 
   const queue = db
     .collection("coreBuildJobs")
@@ -139,309 +154,269 @@ export async function runWebsiteJob(
 
     .limit(1);
 
-  /* ========================================
-     ATOMIC WORKER CLAIM
-     ======================================== */
-
-  const claim = await db.runTransaction(
-    async tx => {
-      const flags = await tx.get(
-        db.doc(
-          "settings/coreEngines"
-        )
-      );
-
-      /* VERIFY CORE AND WEBSITE ENGINE */
-
-      if (
-        !enabled(
-          flags.data() ?? {},
-          "website"
-        )
-      ) {
-        return {
-          state: "disabled"
-        } as const;
-      }
-
-      const [job] = (
-        await tx.get(queue)
-      ).docs;
-
-      if (!job) {
-        return {
-          state: "idle"
-        } as const;
-      }
-
-      const id = job.id;
-
-      const attempts =
-        job.get("attempts");
-
-      const index =
-        job.get("workflow.index") ?? 0;
-
-      const finance =
-        Boolean(job.get("finance"));
-
-      /* ====================================
-         VERIFY DEVELOPMENT QUEUE INTEGRITY
-         ==================================== */
-
-      if (
-        !validId(id) ||
-
-        job.get("scope.quoteId") !== id ||
-
-        job.get("scope.assistant") !== true ||
-
-        job.get("scope.voice") !== true ||
-
-        job.get("active") ||
-
-        job.get("token") ||
-
-        job.get("retryAt") ||
-
-        !Number.isSafeInteger(attempts) ||
-
-        attempts < 0 ||
-
-        !Number.isInteger(index) ||
-
-        index < 0 ||
-
-        index >= (
-          finance
-            ? 9
-            : 8
-        ) ||
-
-        (
-          job.get("workflow") &&
-
-          job.get(
-            "workflow.version"
-          ) !== 1
-        )
-      ) {
-        tx.update(
-          job.ref,
-
-          {
-            status: "held",
-
-            stage:
-              "Review required: queue data",
-
-            updated:
-              Date.now()
-          }
+  const claim =
+    await db.runTransaction(
+      async tx => {
+        const flags = await tx.get(
+          db.doc(
+            "settings/coreEngines"
+          )
         );
 
-        return {
-          state: "held",
+        if (
+          !enabled(
+            flags.data() ?? {},
+            "website"
+          ) ||
 
-          id
-        } as const;
-      }
+          (
+            pool &&
+            flags.get(
+              "websiteWorkerPool"
+            ) !== true
+          )
+        ) {
+          return {
+            state: "disabled"
+          } as const;
+        }
 
-      /* ====================================
-         VERIFY PRE-PAYMENT WEBSITE PERMIT
-         ==================================== */
+        const [job] = (
+          await tx.get(queue)
+        ).docs;
 
-      if (isPreviewJob(job)) {
-        try {
-          await checkPreviewWorker(
-            db,
+        if (!job) {
+          return {
+            state: "idle"
+          } as const;
+        }
 
-            tx,
+        const id = job.id;
 
-            job
-          );
+        const attempts =
+          job.get("attempts");
 
-        } catch (e) {
-          if (
-            !(e instanceof AccessDenied)
-          ) {
-            throw e;
-          }
+        const index =
+          job.get(
+            "workflow.index"
+          ) ?? 0;
 
-          /* HOLD EXPIRED OR INVALID PREVIEWS */
+        const finance = Boolean(
+          job.get("finance")
+        );
 
+        function hold(
+          stage: string
+        ) {
           tx.update(
             job.ref,
-
             {
               status: "held",
 
-              stage:
-                "Preview authorisation required",
+              stage,
 
-              updated:
-                Date.now(),
+              updated: Date.now(),
 
-              retryable:
-                false
+              retryable: false
             }
           );
 
           return {
             state: "held",
-
             id
           } as const;
         }
-      }
 
-      /* ====================================
-         REGISTER DEVELOPMENT HANDLERS
-         ==================================== */
+        if (
+          !validId(id) ||
 
-      const token =
-        randomUUID();
+          job.get("scope.quoteId") !== id ||
 
-      const extra = register(
-        db,
+          job.get("scope.assistant") !== true ||
 
-        id,
+          job.get("scope.voice") !== true ||
 
-        token
-      );
+          job.get("active") ||
 
-      const handlers: Handlers = {
-        assistant:
-          extra?.assistant,
+          job.get("token") ||
 
-        voice:
-          extra?.voice,
+          job.get("retryAt") ||
 
-        finance:
-          extra?.finance,
+          !Number.isSafeInteger(attempts) ||
 
-        packageDemo:
-          extra?.packageDemo,
+          attempts < 0 ||
 
-        ...isolatedHandlers(
+          !Number.isSafeInteger(
+            attempts + 1
+          ) ||
+
+          !Number.isInteger(index) ||
+
+          index < 0 ||
+
+          index >= (
+            finance ? 9 : 8
+          ) ||
+
+          (
+            job.get("workflow") &&
+
+            job.get(
+              "workflow.version"
+            ) !== 1
+          )
+        ) {
+          return hold(
+            "Review required: queue data"
+          );
+        }
+
+        if (isPreviewJob(job)) {
+          try {
+            await checkPreviewWorker(
+              db,
+              tx,
+              job
+            );
+          } catch (e) {
+            if (
+              !(e instanceof AccessDenied)
+            ) {
+              throw e;
+            }
+
+            return hold(
+              "Preview authorisation required"
+            );
+          }
+        }
+
+        const token = randomUUID();
+
+        const extra = register(
           db,
+          id,
+          token
+        );
+
+        const handlers: Handlers = {
+          assistant:
+            extra?.assistant,
+
+          voice:
+            extra?.voice,
+
+          finance:
+            extra?.finance,
+
+          packageDemo:
+            extra?.packageDemo,
+
+          ...isolatedHandlers(
+            db,
+            id,
+            token,
+            image
+          )
+        };
+
+        for (
+          const key of [
+            "assistant",
+            "voice",
+            "finance",
+            "isolation",
+            "tests",
+            "packageDemo"
+          ] as const
+        ) {
+          if (
+            key === "finance" &&
+            !finance
+          ) {
+            continue;
+          }
+
+          if (
+            typeof handlers[key] !==
+              "function"
+          ) {
+            return {
+              state: "unconfigured",
+              stage: key
+            } as const;
+          }
+        }
+
+        if (
+          index <= 2 &&
+
+          !await templatesReady(
+            db,
+            tx
+          )
+        ) {
+          return {
+            state: "disabled"
+          } as const;
+        }
+
+        if (pool) {
+          if (
+            !await pool.claim(
+              tx,
+              job,
+              token
+            )
+          ) {
+            return {
+              state: "idle"
+            } as const;
+          }
+        } else {
+          tx.update(
+            job.ref,
+
+            {
+              status: "running",
+
+              token,
+
+              workerId: null,
+
+              attempts: attempts + 1,
+
+              updated: Date.now(),
+
+              stage: "Starting",
+
+              retryable: false,
+
+              workflow:
+                job.get("workflow") ?? {
+                  version: 1,
+
+                  index: 0,
+
+                  receipts: {}
+                }
+            }
+          );
+        }
+
+        return {
+          state: "claimed",
 
           id,
 
           token,
 
-          image
-        )
-      };
+          handlers,
 
-      /* VERIFY REQUIRED ENGINE HANDLERS */
-
-      for (
-        const key of [
-          "assistant",
-
-          "voice",
-
-          "finance",
-
-          "isolation",
-
-          "tests",
-
-          "packageDemo"
-        ] as const
-      ) {
-        if (
-          key === "finance" &&
-          !finance
-        ) {
-          continue;
-        }
-
-        if (
-          typeof handlers[key] !==
-          "function"
-        ) {
-          return {
-            state:
-              "unconfigured",
-
-            stage:
-              key
-          } as const;
-        }
-      }
-
-      /* ====================================
-         STOCKAI-SHIELD TEMPLATE VERIFICATION
-         ==================================== */
-
-      if (
-        index <= 2 &&
-
-        !await templatesReady(
-          db,
-
-          tx
-        )
-      ) {
-        return {
-          state: "disabled"
+          index
         } as const;
       }
-
-      /* ====================================
-         ACTIVATE DEVELOPMENT WORKER
-         ==================================== */
-
-      tx.update(
-        job.ref,
-
-        {
-          status: "running",
-
-          token,
-
-          attempts:
-            attempts + 1,
-
-          updated:
-            Date.now(),
-
-          stage:
-            "Starting",
-
-          retryable:
-            false,
-
-          workflow:
-            job.get("workflow") ?? {
-              version: 1,
-
-              index: 0,
-
-              receipts: {}
-            }
-        }
-      );
-
-      return {
-        state: "claimed",
-
-        id,
-
-        token,
-
-        handlers,
-
-        index
-      } as const;
-    }
-  );
-
-  /* ========================================
-     RETURN UNAVAILABLE WORKER STATUS
-     ======================================== */
+    );
 
   if (claim.state !== "claimed") {
     return claim;
@@ -449,79 +424,125 @@ export async function runWebsiteJob(
 
   const {
     id,
-
     token,
-
     handlers
   } = claim;
 
-  /* ========================================
-     EXECUTE WEBSITE DEVELOPMENT WORKFLOW
-     ======================================== */
+  let lost = false;
 
-  for (
-    let i = claim.index;
+  let pending:
+    | Promise<void>
+    | undefined;
 
-    i < 9;
-
-    i++
-  ) {
-    const result =
-      i < 3
-
-        ? await runWebsiteStep(
-            db,
-
-            id,
-
-            token
-          )
-
-        : await runNextTask(
-            db,
-
-            id,
-
-            token,
-
-            handlers
-          );
-
-    /* CONTINUE ACTIVE DEVELOPMENT */
-
+  function renew() {
     if (
-      result.state === "running"
+      pool &&
+      !lost &&
+      !pending
     ) {
-      continue;
+      pending = pool
+        .renew(id, token)
+
+        .then(
+          ok => {
+            if (!ok) {
+              lost = true;
+            }
+          },
+
+          () => {
+            lost = true;
+          }
+        )
+
+        .finally(() => {
+          pending = undefined;
+        });
     }
 
-    /* RETURN FINAL WORKER RESULT */
+    return pending;
+  }
 
-    if (
-      result.state === "failed" ||
+  const timer = pool
+    ? setInterval(
+        renew,
+        30000
+      )
+    : undefined;
 
-      result.state === "completed"
+  try {
+    for (
+      let i = claim.index;
+      i < 9;
+      i++
     ) {
-      return {
-        id,
+      await renew();
 
-        state:
-          result.state,
+      if (lost) {
+        throw Error(
+          "Worker reservation lost"
+        );
+      }
 
-        stage:
-          result.stage,
+      const result =
+        i < 3
 
-        progress:
-          result.progress
-      };
+          ? await runWebsiteStep(
+              db,
+              id,
+              token
+            )
+
+          : await runNextTask(
+              db,
+              id,
+              token,
+              handlers
+            );
+
+      if (
+        result.state === "running"
+      ) {
+        continue;
+      }
+
+      if (
+        result.state === "failed" ||
+
+        result.state === "completed"
+      ) {
+        return {
+          id,
+
+          state: result.state,
+
+          stage: result.stage,
+
+          progress: result.progress
+        };
+      }
+
+      throw Error(
+        "Unexpected website workflow transition"
+      );
     }
 
     throw Error(
-      "Unexpected website workflow transition"
+      "Website workflow exceeded stage limit"
     );
-  }
+  } finally {
+    clearInterval(timer);
 
-  throw Error(
-    "Website workflow exceeded stage limit"
-  );
+    await pending;
+
+    if (pool) {
+      await pool
+        .renew(
+          id,
+          token,
+          true
+        )
+        .catch(() => false);
+    }
+  }
 }
