@@ -21,36 +21,31 @@ import {
   productionAccess
 } from "@/lib/productionAccess";
 
+import {
+  availability
+} from "@/lib/productInventory";
+
 import Catalogue, {
   type Product
 } from "./Catalogue";
-
-/* ==========================================
-   STOCKAI-PRO
-   PUBLIC WEBSITE PRODUCT CATALOGUE
-   ========================================== */
 
 export const dynamic = "force-dynamic";
 
 export const runtime = "nodejs";
 
-/* ==========================================
-   LOAD AUTHORISED CUSTOMER STOREFRONT
-   ========================================== */
-
-async function loadShop(release: string) {
-  if (!/^[a-f0-9]{64}$/.test(release)) {
+async function loadShop(
+  release: string
+) {
+  if (
+    !/^[a-f0-9]{64}$/.test(release)
+  ) {
     return null;
   }
 
   const db = database();
 
   return db.runTransaction(
-    async (tx) => {
-      /* ====================================
-         IDENTIFY WEBSITE RELEASE
-         ==================================== */
-
+    async tx => {
       const plan = await tx.get(
         db.doc(
           "coreWebsiteConversionPlans/" +
@@ -64,25 +59,21 @@ async function loadShop(release: string) {
       const project =
         plan.get("project");
 
-      const publication =
+      const pub =
         plan.get("publicCatalogue");
 
       const ids: unknown =
-        publication?.productIds;
+        pub?.productIds;
 
       const title: unknown =
-        publication?.title;
-
-      /* ====================================
-         VERIFY CATALOGUE AUTHORISATION
-         ==================================== */
+        pub?.title;
 
       if (
         !safeId(owner) ||
 
         !safeId(project) ||
 
-        publication?.enabled !== true ||
+        pub?.enabled !== true ||
 
         typeof title !== "string" ||
 
@@ -101,10 +92,6 @@ async function loadShop(release: string) {
         return null;
       }
 
-      /* ====================================
-         VERIFY LIVE PRODUCTION ACCESS
-         ==================================== */
-
       const {
         root,
         approved
@@ -118,130 +105,153 @@ async function loadShop(release: string) {
         "shop"
       );
 
-      /* ====================================
-         LOAD CUSTOMER FEATURE SETTINGS
-         ==================================== */
-
       const [
         env,
-        row
+        row,
+        cfg,
+        flags
       ] = await tx.getAll(
         root,
 
         root
           .collection("_system")
-          .doc("features-v1")
+          .doc("features-v1"),
+
+        root
+          .collection("_system")
+          .doc("fulfilment-v1"),
+
+        db.doc("settings/coreEngines")
       );
 
       if (
-        env.get("activeReviewId") !== release
+        env.get("activeReviewId") !==
+        release
       ) {
         return null;
       }
 
-      const settings = featureSettings(
-        row,
-        env.get("schemaId"),
-        approved
-      );
-
-      /* ====================================
-         RETRIEVE APPROVED PUBLIC PRODUCTS
-         ==================================== */
+      const settings =
+        featureSettings(
+          row,
+          env.get("schemaId"),
+          approved
+        );
 
       const products: Product[] = [];
 
-      if (ids.length) {
-        const docs = await tx.getAll(
-          ...ids.map(
-            (id) =>
-              root
-                .collection("catalogue")
-                .doc(id)
+      const docs = ids.length
+        ? await tx.getAll(
+            ...ids.map(
+              id =>
+                root
+                  .collection("catalogue")
+                  .doc(id)
+            )
           )
-        );
+        : [];
 
-        for (const doc of docs) {
-          const {
-            name,
-            sku,
-            priceMinor,
-            currency
-          } = doc.data() ?? {};
+      for (const doc of docs) {
+        const {
+          name,
+          sku,
+          priceMinor,
+          currency,
+          imageId,
+          stock,
+          limits
+        } = doc.data() ?? {};
 
-          /* VERIFY PRODUCT DATA */
+        if (
+          typeof name !== "string" ||
 
-          if (
-            typeof name !== "string" ||
+          !name.trim() ||
 
-            !name.trim() ||
+          name.length > 160 ||
 
-            name.length > 160 ||
+          typeof sku !== "string" ||
 
-            typeof sku !== "string" ||
+          !/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(
+            sku
+          ) ||
 
-            !/^[A-Z0-9][A-Z0-9._-]{0,63}$/.test(
-              sku
-            ) ||
+          typeof currency !== "string" ||
 
-            typeof currency !== "string" ||
+          !/^[A-Z]{3}$/.test(currency) ||
 
-            !/^[A-Z]{3}$/.test(currency) ||
+          !Number.isSafeInteger(priceMinor) ||
 
-            !Number.isSafeInteger(priceMinor) ||
+          priceMinor < 0
+        ) {
+          continue;
+        }
 
-            priceMinor < 0
-          ) {
-            continue;
-          }
+        try {
+          const a = availability(
+            stock,
+            limits
+          );
 
-          /* PUBLIC PRODUCT INFORMATION */
+          const paused =
+            stock !== undefined &&
+            flags.get(
+              "inventorySettlement"
+            ) !== true;
+
+          const cap =
+            paused || !a.maxOrder
+              ? 0
+              : a.available === undefined
+                ? a.maximum
+                : a.maxOrder;
 
           products.push({
             id: doc.id,
 
-            ...(
-              doc.get("imageId")
-                ? {
-                    imageId:
-                      doc.get("imageId")
-                  }
-                : {}
-            ),
-
             name,
 
             sku,
 
             priceMinor,
 
-            currency
+            currency,
+
+            ...(
+              imageId
+                ? { imageId }
+                : {}
+            ),
+
+            rules: {
+              ...a,
+
+              maxOrder:
+                cap,
+
+              paused
+            }
           });
+        } catch {
+          continue;
         }
       }
 
-      /* ====================================
-         RETURN CUSTOMER STOREFRONT
-         ==================================== */
-
-      const cfg = await tx.get(
-        root
-          .collection("_system")
-          .doc("fulfilment-v1")
-      );
-
       return {
-        shipping: options(
-          cfg.get("settings") ?? empty,
-          cfg.get("version") ?? ""
-        ),
+        shipping:
+          options(
+            cfg.get("settings") ?? empty,
+            cfg.get("version") ?? ""
+          ),
 
-        title: title.trim(),
+        title:
+          title.trim(),
 
         products,
 
         cartEnabled:
-          settings.enabled.includes("cart")
+          settings.enabled.includes(
+            "cart"
+          )
       };
     },
 
@@ -251,10 +261,6 @@ async function loadShop(release: string) {
   );
 }
 
-/* ==========================================
-   PUBLIC WEBSITE SHOP PAGE
-   ========================================== */
-
 export default async function ShopPage({
   params
 }: {
@@ -262,16 +268,17 @@ export default async function ShopPage({
     release: string;
   }>;
 }) {
-  const { release } = await params;
+  const { release } =
+    await params;
 
   const shop = await loadShop(
     release
-  ).catch((error) => {
-    if (error instanceof AccessDenied) {
+  ).catch(e => {
+    if (e instanceof AccessDenied) {
       return null;
     }
 
-    throw error;
+    throw e;
   });
 
   if (!shop) {
