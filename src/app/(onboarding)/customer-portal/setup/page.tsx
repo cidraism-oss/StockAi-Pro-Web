@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useRef,
   useState,
   type FormEvent
 } from "react";
@@ -10,7 +11,7 @@ import {
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signOut,
+  sendEmailVerification,
   type User
 } from "firebase/auth";
 
@@ -18,48 +19,44 @@ import {
   clientAuth
 } from "@/lib/clientAuth";
 
-const field = `
-  mt-2
-  w-full
-  rounded-xl
-  border
-  border-white/20
-  bg-black/40
-  p-3
-`;
+import VerificationDialog, {
+  leavePortal,
+  verifyPortal
+} from "@/components/VerificationDialog";
 
-const button = `
-  w-full
-  rounded-xl
-  bg-cyan-300
-  p-3
-  font-semibold
-  text-slate-950
-  disabled:opacity-50
-`;
+const field =
+  "mt-2 w-full rounded-xl border border-white/20 bg-black/40 p-3";
+
+const button =
+  "w-full rounded-xl bg-cyan-300 p-3 font-semibold text-slate-950 disabled:opacity-50";
 
 export default function WebsiteSetup() {
-  const [id, setId] = useState("");
+  const [id, setId] =
+    useState("");
 
   const [user, setUser] =
     useState<User | null>(null);
 
-  const [busy, setBusy] =
-    useState(true);
+  const [busy, lock] =
+    useState(false);
 
-  const [message, setMessage] =
+  const [verify, challenge] =
+    useState(false);
+
+  const [message, say] =
     useState(
       "Checking your invitation link…"
     );
 
+  const pending = useRef(false);
+
   useEffect(() => {
-    const key =
-      new URLSearchParams(
-        window.location.search
-      ).get("invite") || "";
+    const key = new URLSearchParams(
+      window.location.search
+    ).get("invite") || "";
 
     if (!/^[a-f0-9]{64}$/.test(key)) {
-      setMessage(
+      say(
         "Open the complete invitation link in your purchase email."
       );
 
@@ -69,7 +66,7 @@ export default function WebsiteSetup() {
     const auth = clientAuth();
 
     if (!auth) {
-      setMessage(
+      say(
         "Sign-in is unavailable. Please try again later."
       );
 
@@ -78,64 +75,81 @@ export default function WebsiteSetup() {
 
     return onAuthStateChanged(
       auth,
+
       current => {
         setId(key);
+
         setUser(current);
-        setMessage("");
-        setBusy(false);
+
+        challenge(false);
+
+        say("");
       }
     );
   }, []);
 
-  async function submit(
-    event: FormEvent<HTMLFormElement>
+  async function run(
+    action: string,
+    form?: FormData
   ) {
-    event.preventDefault();
-
     const auth = clientAuth();
 
-    if (!auth || busy || !id) {
+    if (
+      !auth ||
+      pending.current ||
+      !id
+    ) {
       return;
     }
 
-    const data = new FormData(
-      event.currentTarget
-    );
+    pending.current = true;
 
-    const action = (
-      event.nativeEvent as SubmitEvent
-    ).submitter?.getAttribute("value");
+    lock(true);
 
-    setBusy(true);
-    setMessage("");
+    say("");
 
     try {
       if (!user) {
         const email = String(
-          data.get("email") || ""
+          form?.get("email") || ""
         ).trim();
 
-        if (action === "reset") {
-          if (!email) {
-            return setMessage(
-              "Enter your purchase email first."
-            );
-          }
+        if (!email) {
+          say(
+            "Enter your purchase email first."
+          );
 
+          return;
+        }
+
+        if (action === "reset") {
           await sendPasswordResetEmail(
             auth,
             email
-          );
+          ).catch(e => {
+            if (
+              e.code !== "auth/user-not-found"
+            ) {
+              throw e;
+            }
+          });
 
-          setMessage(
-            "Check your inbox, set your password and return here to sign in."
+          say(
+            "If registered, check your inbox, set your password and return here to sign in."
           );
         } else {
+          await verifyPortal(
+            null,
+            "logout"
+          );
+
           await signInWithEmailAndPassword(
             auth,
+
             email,
+
             String(
-              data.get("password") || ""
+              form?.get("password") || ""
             )
           );
         }
@@ -144,18 +158,57 @@ export default function WebsiteSetup() {
       }
 
       if (action === "switch") {
-        await signOut(auth);
+        await leavePortal(auth);
+
+        return;
+      }
+
+      await user.reload();
+
+      if (
+        auth.currentUser?.uid !== user.uid
+      ) {
+        throw Error();
+      }
+
+      if (!user.emailVerified) {
+        if (action === "resend") {
+          await sendEmailVerification(user);
+        }
+
+        say(
+          "Verify your purchase email before completing setup."
+        );
+
+        return;
+      }
+
+      const verification =
+        await verifyPortal(
+          user,
+          "status"
+        );
+
+      if (!verification.verified) {
+        challenge(true);
 
         return;
       }
 
       const token =
-        await user.getIdToken(true);
+        await user.getIdToken();
 
       const res = await fetch(
         "/api/portal/website-invitation",
+
         {
           method: "POST",
+
+          cache: "no-store",
+
+          redirect: "error",
+
+          referrerPolicy: "no-referrer",
 
           headers: {
             Authorization:
@@ -168,9 +221,7 @@ export default function WebsiteSetup() {
           body: JSON.stringify({
             id,
             confirm: true
-          }),
-
-          referrerPolicy: "no-referrer"
+          })
         }
       );
 
@@ -180,9 +231,9 @@ export default function WebsiteSetup() {
         !res.ok ||
         result.accepted !== true
       ) {
-        setMessage(
+        say(
           result.error ||
-            "Please try again."
+          "Check your invitation and sign-in."
         );
 
         return;
@@ -196,156 +247,163 @@ export default function WebsiteSetup() {
         );
       }
     } catch {
-      setMessage(
+      say(
         user
           ? "Please sign in again and retry."
           : "Check your email and password or try again later."
       );
     } finally {
-      setBusy(false);
+      pending.current = false;
+
+      lock(false);
     }
   }
 
+  function submit(
+    e: FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault();
+
+    const action = (
+      e.nativeEvent as SubmitEvent
+    ).submitter?.getAttribute(
+      "value"
+    ) || "continue";
+
+    void run(
+      action,
+
+      new FormData(
+        e.currentTarget
+      )
+    );
+  }
+
   return (
-    <section
-      className="
-        mx-auto
-        my-16
-        max-w-md
-        rounded-3xl
-        border
-        border-cyan-300/20
-        bg-slate-950/85
-        p-7
-        text-white
-        shadow-xl
-        backdrop-blur
-      "
-    >
-      <p
-        className="
-          text-sm
-          font-semibold
-          tracking-widest
-          text-cyan-300
-        "
-      >
+    <section className="mx-auto my-16 max-w-md rounded-3xl border border-cyan-300/20 bg-slate-950/85 p-7 text-white shadow-xl backdrop-blur">
+      <p className="text-sm font-semibold tracking-widest text-cyan-300">
         STOCKAI-PRO
       </p>
 
-      <h1
-        className="
-          mt-3
-          text-3xl
-          font-bold
-        "
-      >
+      <h1 className="mt-3 mb-6 text-3xl font-bold">
         Set up your portal
       </h1>
 
       {id && (
-        <form
-          onSubmit={submit}
-          className="mt-6"
-        >
-          <fieldset
-            disabled={busy}
-            className="space-y-5"
+        verify && user ? (
+          <VerificationDialog
+            key={user.uid}
+
+            user={user}
+
+            cancel={() =>
+              void run("switch")
+            }
+
+            done={() => {
+              challenge(false);
+
+              say(
+                "Browser verified. Confirm your account to finish setup."
+              );
+            }}
+          />
+        ) : (
+          <form
+            method="post"
+            onSubmit={submit}
           >
-            {user ? (
-              <>
-                <p className="break-words">
-                  Signed in as {user.email}.
-                  Confirm this is the account
-                  you used to buy your website.
-                </p>
+            <fieldset
+              disabled={busy}
+              className="space-y-5"
+            >
+              {user ? (
+                <>
+                  <p className="break-words">
+                    Signed in as {user.email}.
+                    Confirm this is the account
+                    you used to buy your website.
+                  </p>
 
-                <button
-                  type="submit"
-                  value="accept"
-                  className={button}
-                >
-                  Finish setup and open dashboard
-                </button>
+                  <button
+                    value="accept"
+                    className={button}
+                  >
+                    Finish setup and open dashboard
+                  </button>
 
-                <button
-                  type="submit"
-                  value="switch"
-                  className="
-                    text-cyan-200
-                    underline
-                  "
-                >
-                  Use another account
-                </button>
-              </>
-            ) : (
-              <>
-                <p>
-                  Use the same email and password
-                  you used to purchase your website.
-                </p>
+                  {!user.emailVerified && (
+                    <button value="resend">
+                      Resend verification email
+                    </button>
+                  )}
 
-                <label className="block">
-                  Email
+                  <button
+                    value="switch"
+                    className="text-cyan-200 underline"
+                  >
+                    Use another account
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Use the same email and password
+                    you used to purchase your website.
+                  </p>
 
-                  <input
-                    className={field}
-                    name="email"
-                    type="email"
-                    autoComplete="username"
-                    required
-                  />
-                </label>
+                  <label className="block">
+                    Email
 
-                <label className="block">
-                  Password
+                    <input
+                      className={field}
+                      name="email"
+                      type="email"
+                      autoComplete="username"
+                      required
+                    />
+                  </label>
 
-                  <input
-                    className={field}
-                    name="password"
-                    type="password"
-                    autoComplete="current-password"
-                    required
-                  />
-                </label>
+                  <label className="block">
+                    Password
 
-                <button
-                  type="submit"
-                  value="login"
-                  className={button}
-                >
-                  Sign in
-                </button>
+                    <input
+                      className={field}
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                    />
+                  </label>
 
-                <button
-                  type="submit"
-                  value="reset"
-                  formNoValidate
-                  className="
-                    text-cyan-200
-                    underline
-                  "
-                >
-                  Email me a password reset link
-                </button>
-              </>
-            )}
-          </fieldset>
-        </form>
+                  <button
+                    value="login"
+                    className={button}
+                  >
+                    Sign in
+                  </button>
+
+                  <button
+                    value="reset"
+                    formNoValidate
+                    className="text-cyan-200 underline"
+                  >
+                    Email me a password reset link
+                  </button>
+                </>
+              )}
+            </fieldset>
+          </form>
+        )
       )}
 
       <p
         role="status"
-        className="
-          mt-4
-          text-sm
-          text-cyan-100
-        "
+        className="mt-4 text-sm text-cyan-100"
       >
-        {message || (
-          busy ? "Please wait…" : ""
-        )}
+        {busy
+          ? "Please wait…"
+          : message}
       </p>
     </section>
   );
