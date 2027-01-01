@@ -1,61 +1,30 @@
 import {
-  randomBytes as courierToken,
-  createHash as tokenHash
+  randomBytes,
+  createHash
 } from "node:crypto";
 
-import {
-  recipients
-} from "@/lib/fulfilment";
-
-import {
-  safeId
-} from "@/lib/projectFinance";
-
-import {
-  Blocked,
-  fingerprint
-} from "@/lib/uploadShield";
-
-import {
-  FieldValue
-} from "firebase-admin/firestore";
-
-import {
-  database
-} from "@/lib/store";
-
-import {
-  AccessDenied
-} from "@/lib/productionAccess";
-
-import {
-  merchant
-} from "./merchantProvider";
-
-/* ==========================================
-   STOCKAI-PRO
-   MERCHANT PAYMENT RECONCILIATION
-   ========================================== */
+import { recipients } from "@/lib/fulfilment";
+import { safeId } from "@/lib/projectFinance";
+import { Blocked, fingerprint } from "@/lib/uploadShield";
+import { FieldValue } from "firebase-admin/firestore";
+import { database } from "@/lib/store";
+import { AccessDenied } from "@/lib/productionAccess";
+import { merchant } from "./merchantProvider";
+import { settleStock } from "./paymentStock";
 
 const reply = (
-  body: object,
+  message: string,
   status = 200
 ) =>
   Response.json(
-    body,
+    { message },
     {
       status,
-
       headers: {
-        "Cache-Control":
-          "private, no-store"
+        "Cache-Control": "private, no-store"
       }
     }
   );
-
-/* ==========================================
-   MERCHANT PAYSTACK COMMUNICATION
-   ========================================== */
 
 export async function paystack(
   key: string,
@@ -63,34 +32,22 @@ export async function paystack(
   payload?: object
 ) {
   const res = await fetch(
-    "https://api.paystack.co/transaction/" +
-    path,
-
+    "https://api.paystack.co/transaction/" + path,
     {
-      method:
-        payload ? "POST" : "GET",
+      method: payload ? "POST" : "GET",
 
       headers: {
-        Authorization:
-          "Bearer " + key,
-
-        "Content-Type":
-          "application/json"
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/json"
       },
 
-      body:
-        payload
-          ? JSON.stringify(payload)
-          : undefined,
+      body: payload
+        ? JSON.stringify(payload)
+        : undefined,
 
-      redirect:
-        "error",
-
-      cache:
-        "no-store",
-
-      signal:
-        AbortSignal.timeout(10000)
+      redirect: "error",
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000)
     }
   );
 
@@ -98,9 +55,7 @@ export async function paystack(
 
   if (
     !res.ok ||
-
     result.status !== true ||
-
     !result.data
   ) {
     throw new Blocked(
@@ -112,68 +67,46 @@ export async function paystack(
   return result.data;
 }
 
-/* ==========================================
-   VERIFY MERCHANT PAYMENT
-   ========================================== */
-
 export async function verify(
   code: string,
   key: string,
   reference: string
 ) {
-  if (
-    !/^shop-[0-9a-f]{32}$/.test(reference)
-  ) {
+  if (!/^shop-[0-9a-f]{32}$/.test(reference)) {
     throw new AccessDenied();
   }
 
   const db = database();
 
   const ref = db.doc(
-    "shopPaymentReferences/" +
-    reference
+    "shopPaymentReferences/" + reference
   );
 
   const record = await ref.get();
 
-  /* VERIFY MERCHANT PAYMENT OWNERSHIP */
-
   if (
     !record.exists ||
-
     record.get("code") !== code ||
-
     record.get("keyId") !== fingerprint(key)
   ) {
     throw new AccessDenied();
   }
 
-  /* RETRIEVE VERIFIED PROVIDER TRANSACTION */
-
   const data = await paystack(
     key,
-
     "verify/" + reference
   );
 
-  const mode =
-    key.startsWith("sk_live_")
-      ? "live"
-      : "test";
-
-  /* VERIFY PAYMENT AMOUNT AND CUSTOMER */
+  const mode = key.startsWith("sk_live_")
+    ? "live"
+    : "test";
 
   if (
     data.reference !== reference ||
-
     data.domain !== mode ||
-
     record.get("mode") !== mode ||
-
     data.amount !== record.get("total") ||
-
     data.currency !== record.get("currency") ||
-
     data.customer?.email?.toLowerCase() !==
       record.get("email")
   ) {
@@ -183,25 +116,15 @@ export async function verify(
     );
   }
 
-  /* REQUIRE SUCCESSFUL PAYMENT */
-
   if (data.status !== "success") {
     return reply(
-      {
-        message:
-          "Payment not verified. Check Paystack before fulfilment."
-      },
-
+      "Payment not verified. Check Paystack before fulfilment.",
       409
     );
   }
 
-  /* ========================================
-     ATOMIC PAYMENT RECONCILIATION
-     ======================================== */
-
-  await db.runTransaction(
-    async (tx) => {
+  const status = await db.runTransaction(
+    async tx => {
       const entry = await tx.get(ref);
 
       const {
@@ -210,40 +133,22 @@ export async function verify(
         id
       } = entry.data() ?? {};
 
-      /* VERIFY ORIGINAL MERCHANT CONNECTION */
-
       if (
         !safeId(owner) ||
-
         !safeId(project) ||
-
         !safeId(id) ||
-
         fingerprint(
-          JSON.stringify([
-            owner,
-            project
-          ])
+          JSON.stringify([owner, project])
         ) !== code ||
-
         entry.get("code") !== code ||
-
-        entry.get("keyId") !==
-          fingerprint(key) ||
-
-        entry.get("total") !==
-          data.amount ||
-
-        entry.get("currency") !==
-          data.currency ||
-
-        entry.get("email") !==
-          record.get("email")
+        entry.get("keyId") !== fingerprint(key) ||
+        entry.get("mode") !== mode ||
+        entry.get("total") !== data.amount ||
+        entry.get("currency") !== data.currency ||
+        entry.get("email") !== record.get("email")
       ) {
         throw new AccessDenied();
       }
-
-      /* IDENTIFY MERCHANT PRODUCTION WEBSITE */
 
       const root = db.doc(
         "tenants/" +
@@ -261,28 +166,15 @@ export async function verify(
         .collection("_private")
         .doc("checkout");
 
-      const [
-        header,
-        detail
-      ] = await tx.getAll(
-        order,
-        info
-      );
-
-      /* VERIFY ORIGINAL ORDER */
+      const [header, detail] =
+        await tx.getAll(order, info);
 
       if (
-        detail.get("paymentReference") !==
-          reference ||
-
+        detail.get("paymentReference") !== reference ||
         detail.get("email")?.toLowerCase() !==
           entry.get("email") ||
-
-        header.get("totalMinor") !==
-          data.amount ||
-
-        header.get("currency") !==
-          data.currency
+        header.get("totalMinor") !== data.amount ||
+        header.get("currency") !== data.currency
       ) {
         throw new Blocked(
           "Order changed. Review payment manually.",
@@ -290,364 +182,259 @@ export async function verify(
         );
       }
 
-      /* PREVENT DUPLICATE PROCESSING */
-
       if (entry.get("verified")) {
-        return;
+        return detail.get("paymentStatus");
       }
 
-      const now =
-        FieldValue.serverTimestamp();
+      const cancelled =
+        detail.get("status") === "cancelled";
 
-      /* ====================================
-         DETERMINE FINAL PAYMENT STATUS
-         ==================================== */
+      const live =
+        mode === "live" && !cancelled;
+
+      const stock =
+        detail.get("stockReserved") === true
+          ? await settleStock(
+              db,
+              tx,
+              header,
+              detail,
+              live
+            )
+          : "untracked";
 
       const paymentStatus =
         mode === "test"
           ? "test_verified"
-          : detail.get("status") === "cancelled"
+          : cancelled
             ? "paid_after_cancellation"
-            : "paid";
+            : stock === "sold" ||
+              stock === "untracked"
+              ? "paid"
+              : "paid_stock_review";
 
-      /* ====================================
-         PREPARE ORDER NOTIFICATIONS
-         ==================================== */
+      const review =
+        paymentStatus === "paid_stock_review" ||
+        paymentStatus === "paid_after_cancellation";
+
+      const now =
+        FieldValue.serverTimestamp();
 
       const shipping =
         detail.get("fulfilment");
 
-      if (shipping) {
+      if (shipping && paymentStatus === "paid") {
         for (
           const role of recipients(
             paymentStatus,
             shipping.method
           )
         ) {
-          const job = db
-            .collection("shopMail")
-            .doc();
-
-          /* COURIER ACKNOWLEDGEMENT TOKEN */
-
           const token =
             role === "courier"
-              ? courierToken(32).toString("hex")
+              ? randomBytes(32).toString("hex")
               : "";
 
-          /* CREATE EMAIL DISPATCH REQUEST */
-
           tx.create(
-            job,
-
+            db.collection("shopMail").doc(),
             {
               owner,
-
-              path:
-                info.path,
-
+              path: info.path,
               role,
-
               reference,
-
               token,
-
-              due:
-                Date.now(),
-
-              attempts:
-                0
+              due: Date.now(),
+              attempts: 0
             }
           );
-
-          /* ==================================
-             CREATE COURIER CONFIRMATION RECORD
-             ================================== */
 
           if (token) {
             tx.create(
               db
-                .collection(
-                  "shopAcknowledgements"
-                )
+                .collection("shopAcknowledgements")
                 .doc(
-                  tokenHash("sha256")
+                  createHash("sha256")
                     .update(token)
                     .digest("hex")
                 ),
 
               {
-                path:
-                  info.path,
-
+                path: info.path,
                 reference,
 
                 expires:
-                  Date.now() +
-                  7 * 86400000
+                  Date.now() + 7 * 86400000
               }
             );
 
-            tx.update(
-              info,
-
-              {
-                courierStatus:
-                  "Awaiting courier confirmation"
-              }
-            );
+            tx.update(info, {
+              courierStatus:
+                "Awaiting courier confirmation"
+            });
           }
         }
       }
 
-      /* ====================================
-         UPDATE CUSTOMER ORDER PAYMENT
-         ==================================== */
+      tx.update(info, {
+        paymentStatus,
 
-      tx.update(
-        info,
+        paymentVerifiedAt: now,
 
-        {
-          paymentStatus,
+        paymentReview: review,
 
-          paymentVerifiedAt:
-            now,
+        stockSettlement: stock
+      });
 
-          paymentReview:
-            false
-        }
-      );
+      tx.update(ref, {
+        verified: true,
 
-      /* ====================================
-         COMPLETE PAYMENT RECONCILIATION
-         ==================================== */
+        manualReview: review,
 
-      tx.update(
-        ref,
+        reconcileAt: FieldValue.delete(),
 
-        {
-          verified:
-            true,
-
-          manualReview:
-            false,
-
-          reconcileAt:
-            FieldValue.delete(),
-
-          verifiedAt:
-            now
-        }
-      );
-
-      /* PAYMENT AUDIT HISTORY */
+        verifiedAt: now
+      });
 
       tx.create(
-        root
-          .collection("auditEvents")
-          .doc(),
+        root.collection("auditEvents").doc(),
 
         {
-          actor:
-            "paystack",
+          actor: "paystack",
 
-          target:
-            "orders/" + id,
+          target: "orders/" + id,
 
-          action:
-            "shop_payment_verified",
+          action: "shop_payment_verified",
 
           reference,
 
           paymentStatus,
 
-          createdAt:
-            now
+          stock,
+
+          createdAt: now
         }
       );
+
+      return paymentStatus;
     }
   );
 
-  return reply({
-    message:
-      mode === "test"
-        ? "Test verified. No money received."
-        : "Payment verified. Refresh order details."
-  });
+  return reply(
+    status === "test_verified"
+      ? "Test verified. No money received."
+      : status === "paid"
+        ? "Payment verified. Refresh order details."
+        : "Payment received. Manual review required before fulfilment."
+  );
 }
-
-/* ==========================================
-   AUTOMATED OUTSTANDING PAYMENT RECOVERY
-   ========================================== */
 
 export async function reconcile() {
   const db = database();
 
   const queue = await db
     .collection("shopPaymentReferences")
-    .where(
-      "reconcileAt",
-      "<=",
-      Date.now()
-    )
+    .where("reconcileAt", "<=", Date.now())
     .limit(10)
     .get();
 
   await Promise.all(
-    queue.docs.map(
-      async (row) => {
-        const task = await db.runTransaction(
-          async (tx) => {
-            const d = (
-              await tx.get(row.ref)
-            ).data();
+    queue.docs.map(async row => {
+      const task =
+        await db.runTransaction(async tx => {
+          const d = (
+            await tx.get(row.ref)
+          ).data();
 
+          if (
+            !d ||
+            !(d.reconcileAt <= Date.now())
+          ) {
+            return;
+          }
+
+          if (d.verified) {
+            tx.update(row.ref, {
+              reconcileAt: FieldValue.delete()
+            });
+
+            return;
+          }
+
+          if (
+            Date.now() - d.started >= 86400000
+          ) {
             if (
-              !d ||
-              !(d.reconcileAt <= Date.now())
+              safeId(d.owner) &&
+              safeId(d.project) &&
+              safeId(d.id) &&
+              fingerprint(
+                JSON.stringify([
+                  d.owner,
+                  d.project
+                ])
+              ) === d.code
             ) {
-              return;
-            }
-
-            /* REMOVE ALREADY VERIFIED PAYMENTS */
-
-            if (d.verified) {
-              tx.update(
-                row.ref,
-
-                {
-                  reconcileAt:
-                    FieldValue.delete()
-                }
+              const info = db.doc(
+                "tenants/" +
+                d.owner +
+                "/projects/" +
+                d.project +
+                "/environments/live-production/orders/" +
+                d.id +
+                "/_private/checkout"
               );
 
-              return;
-            }
+              const order = await tx.get(info);
 
-            /* ==================================
-               FLAG UNRESOLVED PAYMENTS FOR REVIEW
-               ================================== */
-
-            if (
-              Date.now() - d.started >=
-              86400000
-            ) {
               if (
-                safeId(d.owner) &&
-
-                safeId(d.project) &&
-
-                safeId(d.id) &&
-
-                fingerprint(
-                  JSON.stringify([
-                    d.owner,
-                    d.project
-                  ])
-                ) === d.code
+                order.get("paymentReference") ===
+                  row.id &&
+                order.get("paymentStatus") ===
+                  "pending"
               ) {
-                const info = db.doc(
-                  "tenants/" +
-
-                  d.owner +
-
-                  "/projects/" +
-
-                  d.project +
-
-                  "/environments/live-production/orders/" +
-
-                  d.id +
-
-                  "/_private/checkout"
-                );
-
-                const order =
-                  await tx.get(info);
-
-                if (
-                  order.get("paymentReference") ===
-                    row.id &&
-
-                  order.get("paymentStatus") ===
-                    "pending"
-                ) {
-                  tx.update(
-                    info,
-
-                    {
-                      paymentReview:
-                        true
-                    }
-                  );
-                }
+                tx.update(info, {
+                  paymentReview: true
+                });
               }
-
-              tx.update(
-                row.ref,
-
-                {
-                  reconcileAt:
-                    FieldValue.delete(),
-
-                  manualReview:
-                    true
-                }
-              );
-
-              return;
             }
 
-            /* ==================================
-               SCHEDULE NEXT VERIFICATION ATTEMPT
-               ================================== */
+            tx.update(row.ref, {
+              reconcileAt: FieldValue.delete(),
+              manualReview: true
+            });
 
-            const attempt =
-              (d.attempt ?? 0) + 1;
-
-            tx.update(
-              row.ref,
-
-              {
-                attempt,
-
-                reconcileAt:
-                  Date.now() +
-                  Math.min(
-                    3600000,
-
-                    60000 * 2 ** attempt
-                  )
-              }
-            );
-
-            return d;
+            return;
           }
-        );
 
-        /* ====================================
-           VERIFY OUTSTANDING PAYMENT
-           ==================================== */
+          const attempt =
+            (d.attempt ?? 0) + 1;
 
-        if (task) {
-          try {
-            await verify(
-              task.code,
+          tx.update(row.ref, {
+            attempt,
 
-              await merchant(task.code),
+            reconcileAt:
+              Date.now() +
+              Math.min(
+                3600000,
+                60000 * 2 ** attempt
+              )
+          });
 
-              row.id
-            );
-          } catch {
-            /*
-             * Retry on the next scheduled check.
-             * No order state is inferred from
-             * network errors.
-             */
-          }
+          return d;
+        });
+
+      if (task) {
+        try {
+          await verify(
+            task.code,
+            await merchant(task.code),
+            row.id
+          );
+        } catch {
+          // The scheduled retry remains recorded.
         }
       }
-    )
+    })
   );
 
   return queue.size;
