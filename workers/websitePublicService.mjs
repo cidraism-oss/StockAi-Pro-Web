@@ -1,4 +1,9 @@
 import {
+  billingAllows,
+  canServe
+} from "./renewalAccess.mjs";
+
+import {
   createServer,
   request
 } from "node:http";
@@ -65,7 +70,9 @@ export async function activation(
 
   const [
     result,
-    transport
+    transport,
+    cfg,
+    plan
   ] = await db.getAll(
     db.doc(
       "coreWebsiteRouteChecks/" + id
@@ -73,6 +80,14 @@ export async function activation(
 
     db.doc(
       "coreWebsiteHttps/" + id
+    ),
+
+    db.doc(
+      "settings/coreEngines"
+    ),
+
+    db.doc(
+      "coreWebsiteRenewals/" + id
     )
   );
 
@@ -82,7 +97,17 @@ export async function activation(
 
   const now = Date.now();
 
+  /* ========================================
+     VALIDATE SUBSCRIPTION AND ROUTING
+     ======================================== */
+
   if (
+    !canServe(
+      cfg.data(),
+      plan.data(),
+      binding
+    ) ||
+
     r?.state !== "route_verified" ||
 
     !equal(
@@ -134,7 +159,9 @@ export async function activation(
 
   const until = Math.min(
     validUntil,
+
     r.validUntil,
+
     h.validUntil
   );
 
@@ -161,7 +188,8 @@ function forward(
       const headers = {
         host,
 
-        connection: "close"
+        connection:
+          "close"
       };
 
       if (body) {
@@ -181,11 +209,14 @@ function forward(
 
           headers,
 
-          method: req.method,
+          method:
+            req.method,
 
-          path: req.url,
+          path:
+            req.url,
 
-          agent: false,
+          agent:
+            false,
 
           signal:
             AbortSignal.timeout(12000)
@@ -218,11 +249,14 @@ function forward(
             }
 
             resolve({
-              status: response.statusCode,
+              status:
+                response.statusCode,
 
-              headers: response.headers,
+              headers:
+                response.headers,
 
-              body: Buffer.concat(parts)
+              body:
+                Buffer.concat(parts)
             });
           } catch (error) {
             reject(error);
@@ -259,10 +293,7 @@ export function publicService(
   );
 
   /* ========================================
-     GROUP SIMULTANEOUS VERIFICATION REQUESTS
-
-     Only responses ready before verification
-     starts may share the same database check.
+     GROUP SIMULTANEOUS RESPONSE CHECKS
      ======================================== */
 
   const pending = new Map();
@@ -295,7 +326,7 @@ export function publicService(
   }
 
   /* ========================================
-     WEBSITE REGISTRATION RENEWAL
+     WEBSITE REGISTRATION REFRESH
      ======================================== */
 
   const renewing = new Map();
@@ -316,9 +347,15 @@ export function publicService(
     return renewing.get(id);
   }
 
+  /* ========================================
+     VERIFY AND REFRESH ACTIVE WEBSITES
+     ======================================== */
+
   async function renew(id) {
     if (!ids.includes(id)) {
-      throw Error("Unknown review");
+      throw Error(
+        "Unknown review"
+      );
     }
 
     try {
@@ -342,6 +379,8 @@ export function publicService(
           const host =
             grant.binding.target.host;
 
+          /* Remove outdated host mappings. */
+
           for (
             const [name, site] of sites
           ) {
@@ -358,6 +397,7 @@ export function publicService(
 
             {
               id,
+
               ...grant
             }
           );
@@ -368,9 +408,14 @@ export function publicService(
     } catch {
       console.error(
         "Website verification unavailable",
+
         id
       );
     }
+
+    /* ======================================
+       REMOVE UNAUTHORISED PUBLIC MAPPINGS
+       ====================================== */
 
     for (
       const [name, site] of sites
@@ -389,9 +434,11 @@ export function publicService(
 
   const server = createServer(
     {
-      requestTimeout: 10000,
+      requestTimeout:
+        10000,
 
-      headersTimeout: 5000
+      headersTimeout:
+        5000
     },
 
     async (req, res) => {
@@ -419,9 +466,11 @@ export function publicService(
             code,
 
             {
-              Connection: "close",
+              Connection:
+                "close",
 
-              "X-Robots-Tag": "noindex"
+              "X-Robots-Tag":
+                "noindex"
             }
           );
 
@@ -431,7 +480,7 @@ export function publicService(
 
       try {
         /* ==================================
-           VALIDATE WEBSITE REQUEST
+           VALIDATE PUBLIC WEBSITE REQUEST
            ================================== */
 
         if (
@@ -471,10 +520,11 @@ export function publicService(
         }
 
         /* ==================================
-           ACTIVE WEBSITE REGISTRATION
+           FIND VERIFIED WEBSITE
            ================================== */
 
-        const site = sites.get(host);
+        const site =
+          sites.get(host);
 
         if (!site) {
           return fail(404);
@@ -490,11 +540,11 @@ export function publicService(
           return fail(404);
         }
 
-        let body;
-
         /* ==================================
-           CUSTOMER WEBSITE AI ASSISTANT
+           VALIDATE WEBSITE ASSISTANT REQUEST
            ================================== */
+
+        let body;
 
         if (post) {
           if (
@@ -530,12 +580,9 @@ export function publicService(
             parts.push(part);
           }
 
-          body = Buffer.concat(parts);
+          body =
+            Buffer.concat(parts);
         }
-
-        /* ==================================
-           VERIFY ACTIVE HOSTING SESSION
-           ================================== */
 
         if (
           !ids.includes(site.id) ||
@@ -545,10 +592,37 @@ export function publicService(
           return fail(503);
         }
 
+        /* ==================================
+           CHECK BILLING BEFORE FORWARDING
+           ================================== */
+
+        if (
+          !await billingAllows(
+            db,
+            site.binding
+          ) ||
+
+          !equal(
+            sites.get(host)?.binding,
+            site.binding
+          ) ||
+
+          site.until <= Date.now()
+        ) {
+          return fail(503);
+        }
+
+        /* ==================================
+           FORWARD TO PRIVATE WEBSITE GATEWAY
+           ================================== */
+
         const page = await forward(
           socketPath,
+
           host,
+
           req,
+
           body
         );
 
@@ -561,7 +635,7 @@ export function publicService(
         }
 
         /* ==================================
-           OPTIMISED PUBLICATION VERIFICATION
+           FINAL RESPONSE AUTHORISATION
            ================================== */
 
         const grant =
@@ -578,7 +652,8 @@ export function publicService(
                 site.id
               );
 
-        const latest = sites.get(host);
+        const latest =
+          sites.get(host);
 
         if (
           !latest ||
@@ -633,11 +708,12 @@ export function publicService(
 
             hash(
               "website-demo-v1:" +
-                site.binding.target.job
+              site.binding.target.job
             );
 
           if (
-            page.headers.location !== location
+            page.headers.location !==
+              location
           ) {
             return fail(502);
           }
@@ -646,7 +722,8 @@ export function publicService(
             303,
 
             {
-              Location: location
+              Location:
+                location
             }
           );
 
@@ -707,7 +784,8 @@ export function publicService(
   return {
     server,
 
-    probes: verifier.server,
+    probes:
+      verifier.server,
 
     refresh
   };
@@ -736,11 +814,13 @@ if (
 
   process.once(
     "SIGINT",
+
     () => stop.abort()
   );
 
   process.once(
     "SIGTERM",
+
     () => stop.abort()
   );
 
@@ -793,6 +873,7 @@ if (
     for (
       const [server, port] of [
         [service.probes, 8787],
+
         [service.server, 8788]
       ]
     ) {
@@ -826,7 +907,8 @@ if (
               undefined,
 
               {
-                signal: stop.signal
+                signal:
+                  stop.signal
               }
             ).catch(() => {});
           }
@@ -845,6 +927,7 @@ if (
     for (
       const server of [
         service?.server,
+
         service?.probes
       ]
     ) {
