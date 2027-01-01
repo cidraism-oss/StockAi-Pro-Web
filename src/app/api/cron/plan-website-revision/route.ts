@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { FieldValue } from "firebase-admin/firestore";
+
+import {
+  FieldValue
+} from "firebase-admin/firestore";
+
 import { database } from "@/lib/store";
 
 import {
@@ -28,7 +32,9 @@ function reply(
     { state },
     {
       status,
-      headers: { "Cache-Control": "no-store" }
+      headers: {
+        "Cache-Control": "no-store"
+      }
     }
   );
 }
@@ -122,7 +128,9 @@ export async function GET(req: Request) {
         const data = row.data();
 
         if (data.status === "planning") {
-          return hold("planning_outcome_unknown");
+          return hold(
+            "planning_outcome_unknown"
+          );
         }
 
         const {
@@ -142,11 +150,15 @@ export async function GET(req: Request) {
           attempts < 0 ||
           attempts >= 3
         ) {
-          return hold("invalid_planning_request");
+          return hold(
+            "invalid_planning_request"
+          );
         }
 
         const review = await tx.get(
-          db.doc("coreWebsiteReviews/" + row.id)
+          db.doc(
+            "coreWebsiteReviews/" + row.id
+          )
         );
 
         const input = await revisionInput(
@@ -162,9 +174,13 @@ export async function GET(req: Request) {
           );
         }
 
-        const { notes, account } = input;
+        const {
+          notes,
+          account
+        } = input;
 
-        const rules = guard.get("rules") ?? [];
+        const rules =
+          guard.get("rules") ?? [];
 
         if (!validRules(rules)) {
           return hold("invalid_rules");
@@ -237,7 +253,9 @@ export async function GET(req: Request) {
     } = claim;
 
     let result:
-      | Awaited<ReturnType<typeof planWebsiteRevision>>
+      | Awaited<
+          ReturnType<typeof planWebsiteRevision>
+        >
       | undefined;
 
     let failure = "source_read_failed";
@@ -274,37 +292,193 @@ export async function GET(req: Request) {
           "plan"
         )
       );
+    } catch {
+      // Uncertain provider outcomes require review.
+    }
 
-# StockAI-Pro — Engine Delivery 74.07
+    const plan = result;
 
-**Files 046–050 | Five full replacements**
+    const state = await db.runTransaction(
+      async tx => {
+        const receipt = ref
+          .collection("planningRuns")
+          .doc(token);
 
-This delivery covers the automated website revision engine, including customer-requested changes, internal theme switching, revision generation, automated repair and external AI controls.
+        const [row, prior] = await tx.getAll(
+          ref,
+          receipt
+        );
 
-| Progress | Files |
-|---|---:|
-| Total planned | 249 |
-| Previously delivered | 45 |
-| This delivery | 5 |
-| Total delivered | 50 |
-| Remaining | **199** |
-| File delivery progress | **20.08%** |
+        if (prior.exists) {
+          return "recorded";
+        }
 
-### Validation completed
+        const current = await tx.getAll(
+          ...claim.snapshots.map(s => s.ref)
+        );
 
-- TypeScript passed.
-- All 93 existing automated tests passed.
-- Internal theme switching passed.
-- Duplicate theme change detection passed.
-- Custom CSS preservation during internal switching passed.
-- Independent-only external repair blocking passed.
+        const input = await revisionInput(
+          db,
+          tx,
+          current[0],
+          row
+        );
 
-No additional hardware or paid storage is required for this delivery.
+        const now = Date.now();
 
----
+        const owns =
+          row.get("status") === "planning" &&
+          row.get("token") === token;
 
-# FILE 046 — FULL REPLACEMENT
+        const valid =
+          owns &&
+          row.get("leaseUntil") === claim.leaseUntil &&
+          claim.leaseUntil > now &&
+          row.get("notesHash") === notesHash &&
+          row.get("sourceReceipt") === sourceReceipt &&
+          row.get("owner") === owner &&
+          row.get("project") === project &&
+          row.get("job") === job &&
+          row.get("mode") === mode &&
+          input?.allowed === true &&
 
-**Path**
-```text
-src/lib/websiteRevisionPlan.ts
+          current.every((s, i) => {
+            const before =
+              claim.snapshots[i].updateTime;
+
+            return before
+              ? s.updateTime?.isEqual(before)
+              : !s.exists;
+          });
+
+        const usage = plan?.usage ?? null;
+
+        tx.create(receipt, {
+          owner,
+          project,
+          job,
+          mode,
+          sourceReceipt,
+          notesHash,
+
+          changesHash:
+            plan?.state === "planned"
+              ? hash(
+                  JSON.stringify(
+                    plan.changes.map(c => [
+                      c.path,
+                      c.digest,
+                      c.instruction
+                    ])
+                  )
+                )
+              : null,
+
+          usage,
+          outcome: plan?.state ?? failure,
+          valid,
+          created: now
+        });
+
+        if (usage) {
+          const counters = {
+            tokens: FieldValue.increment(
+              usage.incoming + usage.outgoing
+            ),
+
+            costCents: FieldValue.increment(
+              usage.costCents
+            )
+          };
+
+          const key = hash(
+            JSON.stringify([
+              owner,
+              project,
+              mode
+            ])
+          );
+
+          tx.update(
+            db.doc("coreBuildJobs/" + job),
+            counters
+          );
+
+          tx.set(
+            db.doc("coreProjectUsage/" + key),
+            {
+              owner,
+              project,
+              mode,
+              ...counters,
+              updated: now
+            },
+            { merge: true }
+          );
+        }
+
+        if (!owns) {
+          return "lost";
+        }
+
+        const finish = (
+          status: string,
+          reason: string,
+          delay = 0
+        ) => {
+          tx.update(ref, {
+            status,
+            reason,
+            updated: now + delay,
+            token: null,
+            leaseUntil: null,
+            planningRun: token,
+
+            changes:
+              valid && plan?.state === "planned"
+                ? plan.changes
+                : []
+          });
+
+          return status;
+        };
+
+        if (!valid) {
+          return finish(
+            "held",
+            "planning_context_changed"
+          );
+        }
+
+        if (!plan) {
+          return finish("held", failure);
+        }
+
+        if (plan.state === "rate_limited") {
+          return claim.attempts >= 3
+            ? finish(
+                "held",
+                "provider_rate_limit"
+              )
+            : finish(
+                "verified",
+                "provider_rate_limit",
+                60000 * claim.attempts
+              );
+        }
+
+        return finish(
+          plan.state,
+          plan.reason
+        );
+      }
+    );
+
+    return reply(state);
+  } catch {
+    return reply(
+      "planning_unavailable",
+      503
+    );
+  }
+}
