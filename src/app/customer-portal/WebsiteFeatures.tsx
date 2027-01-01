@@ -1,34 +1,32 @@
 "use client";
 
 import Products from "./Products";
-
 import Link from "next/link";
 
 import {
-  useEffect,
-  useState
+  useRef,
+  useState,
+  type ComponentProps
 } from "react";
 
-import {
-  onAuthStateChanged,
-  type User
+import type {
+  User
 } from "firebase/auth";
-
-import {
-  clientAuth
-} from "@/lib/clientAuth";
 
 import WebsiteUpgrades from "@/components/WebsiteUpgrades";
 
-/* ==========================================
-   STOCKAI-PRO WEBSITE FEATURE MANAGEMENT
-   ========================================== */
+import {
+  usePortalUser,
+  useProjects,
+  portal,
+  button,
+  input,
+  money
+} from "@/lib/websitePortal";
 
-type Project = {
-  id: string;
-  title: string;
-  test: boolean;
-};
+import {
+  limits
+} from "@/lib/productQuantity";
 
 type Item = {
   key: string;
@@ -51,141 +49,25 @@ type Publication = {
   productIds: string[];
 };
 
-type Product = {
-  version: number;
-  imageId?: string;
-  id: string;
-
-  values: {
-    sku: string;
-    name: string;
-    priceMinor: number;
-    currency: string;
-  };
-};
-
-/* ==========================================
-   AUTHENTICATED CUSTOMER REQUEST
-   ========================================== */
-
-async function api(
-  user: User,
-  path = "",
-  body?: object
-) {
-  const token =
-    await user.getIdToken();
-
-  if (
-    clientAuth()?.currentUser?.uid !==
-    user.uid
-  ) {
-    throw Error(
-      "Sign in again."
-    );
-  }
-
-  const res = await fetch(
-    "/api/portal" + path,
-    {
-      method:
-        body ? "POST" : "GET",
-
-      cache:
-        "no-store",
-
-      headers: {
-        Authorization:
-          "Bearer " + token,
-
-        "Content-Type":
-          "application/json"
-      },
-
-      body: body
-        ? JSON.stringify(body)
-        : undefined
-    }
-  );
-
-  const data = await res.json();
-
-  if (!res.ok) {
-    throw Error(
-      data.message ||
-      "Request failed."
-    );
-  }
-
-  return data;
-}
-
-const button = `
-  rounded-lg
-  bg-cyan-200
-  px-4
-  py-2
-  font-semibold
-  text-slate-950
-  disabled:opacity-50
-`;
-
-const input = `
-  w-full
-  rounded-lg
-  border
-  border-slate-600
-  bg-slate-800
-  p-3
-  text-white
-`;
-
-/* ==========================================
-   WEBSITE FEATURES DASHBOARD
-   ========================================== */
+type Product =
+  ComponentProps<typeof Products>["product"];
 
 export default function WebsiteFeatures() {
-  const [user, set] =
-    useState<User | null>(null);
+  const user = usePortalUser();
 
   const [open, expand] =
     useState(false);
 
-  useEffect(() => {
-    const auth = clientAuth();
-
-    if (auth) {
-      return onAuthStateChanged(
-        auth,
-        set
-      );
-    }
-  }, []);
-
-  if (!user) {
-    return null;
-  }
+  if (!user) return null;
 
   return (
     <details
-      className="
-        mx-auto
-        max-w-6xl
-        px-6
-        py-3
-        print:hidden
-      "
-      onToggle={(e) =>
+      className="mx-auto max-w-6xl px-6 py-3 print:hidden"
+      onToggle={e =>
         expand(e.currentTarget.open)
       }
     >
-      <summary
-        className="
-          cursor-pointer
-          font-semibold
-          text-cyan-200
-        "
-      >
+      <summary className="cursor-pointer font-semibold text-cyan-200">
         Website features
       </summary>
 
@@ -199,17 +81,15 @@ export default function WebsiteFeatures() {
   );
 }
 
-/* ==========================================
-   CUSTOMER WEBSITE CONTROL PANEL
-   ========================================== */
-
 function Panel({
   user
 }: {
   user: User;
 }) {
-  const [projects, list] =
-    useState<Project[]>([]);
+  const {
+    projects,
+    error
+  } = useProjects(user);
 
   const [project, choose] =
     useState("");
@@ -238,46 +118,55 @@ function Panel({
   const [message, say] =
     useState("");
 
-  /* LOAD CUSTOMER PROJECTS */
+  const pending = useRef(false);
 
-  useEffect(() => {
-    api(user)
-      .then(
-        (d) =>
-          list(
-            d.projects.filter(
-              (p: Project) => !p.test
-            )
-          )
-      )
-      .catch(
-        (e) => say(e.message)
-      );
-  }, [user]);
+  const generation = useRef(0);
 
-  /* APPLY CURRENT PUBLICATION SETTINGS */
+  const current = generation.current;
+
+  const enabled = (key: string) =>
+    settings?.items.some(
+      i =>
+        i.key === key &&
+        i.enabled
+    );
 
   function apply(p: Publication) {
     save(p);
-
     select(p.productIds);
-
     rename(p.title);
   }
 
-  /* ========================================
-     FEATURE AND PUBLICATION MANAGEMENT
-     ======================================== */
+  async function work(
+    fn: () => Promise<void>
+  ) {
+    if (pending.current) return;
 
-  async function run(
+    pending.current = true;
+
+    lock(true);
+
+    say("");
+
+    try {
+      await fn();
+    } catch (e) {
+      say(
+        e instanceof Error
+          ? e.message
+          : "Refresh settings."
+      );
+    } finally {
+      pending.current = false;
+      lock(false);
+    }
+  }
+
+  function run(
     site: string,
     action = "status",
     item?: Item
   ) {
-    if (busy) {
-      return;
-    }
-
     if (
       item &&
       !confirm(
@@ -286,17 +175,13 @@ function Panel({
             ? "Disable "
             : "Enable "
         ) +
-
         item.label +
-
         "?" +
-
         (
           item.key === "shop"
-            ? " Switching off also disables the cart. Switching on restores any published catalogue."
+            ? " Disabling also turns off the cart. Enabling restores any published catalogue."
             : ""
         ) +
-
         " Records are retained. Unsaved selections will reset."
       )
     ) {
@@ -305,11 +190,10 @@ function Panel({
 
     if (
       action === "publish" &&
-
       !confirm(
         "Publish " +
         ids.length +
-        " products with live catalogue prices?"
+        " products at live prices?"
       )
     ) {
       return;
@@ -317,7 +201,6 @@ function Panel({
 
     if (
       action === "hide" &&
-
       !confirm(
         "Hide this public catalogue?"
       )
@@ -325,39 +208,27 @@ function Panel({
       return;
     }
 
-    lock(true);
-
-    say("");
-
-    try {
-      /* PUBLISH OR WITHDRAW CATALOGUE */
-
+    void work(async () => {
       if (
         action === "publish" ||
         action === "hide"
       ) {
         apply(
-          await api(
+          await portal(
             user,
-
             "/catalogue",
-
             {
-              project:
-                site,
+              project: site,
 
               action,
 
               title,
 
-              productIds:
-                ids,
+              productIds: ids,
 
-              version:
-                pub?.version,
+              version: pub?.version,
 
-              release:
-                pub?.release
+              release: pub?.release
             }
           )
         );
@@ -371,9 +242,9 @@ function Panel({
         return;
       }
 
-      /* LOAD WEBSITE FEATURE SETTINGS */
-
       if (action !== "more") {
+        generation.current++;
+
         choose(site);
 
         show(undefined);
@@ -384,48 +255,39 @@ function Panel({
 
         page("");
 
-        if (!site) {
-          return;
-        }
+        select([]);
+
+        rename("");
+
+        if (!site) return;
 
         const data: Settings =
-          await api(
+          await portal(
             user,
-
             "/website-features",
-
             {
-              project:
-                site,
+              project: site,
 
               action,
 
-              feature:
-                item?.key,
+              feature: item?.key,
 
-              enabled:
-                !item?.enabled,
+              enabled: !item?.enabled,
 
-              version:
-                settings?.version
+              version: settings?.version
             }
           );
 
         show(data);
 
         if (item) {
-          say(
-            "Feature settings saved."
-          );
+          say("Feature settings saved.");
         }
-
-        /* REQUIRE ACTIVE APPROVED CATALOGUE */
 
         if (
           !data.active ||
-
           !data.items.some(
-            (i) =>
+            i =>
               i.key === "shop" &&
               i.enabled
           )
@@ -434,41 +296,28 @@ function Panel({
         }
 
         apply(
-          await api(
+          await portal(
             user,
-
             "/catalogue",
-
             {
-              project:
-                site,
-
-              action:
-                "load"
+              project: site,
+              action: "load"
             }
           )
         );
       }
 
-      /* LOAD EXISTING CATALOGUE PRODUCTS */
-
-      const data = await api(
+      const data = await portal(
         user,
-
         "/production-records",
-
         {
-          owner:
-            user.uid,
+          owner: user.uid,
 
-          project:
-            site,
+          project: site,
 
-          collection:
-            "catalogue",
+          collection: "catalogue",
 
-          action:
-            "list",
+          action: "list",
 
           after:
             action === "more"
@@ -477,256 +326,214 @@ function Panel({
         }
       );
 
-      rows(
-        (old) =>
-          action === "more"
-            ? [
-                ...old,
+      rows(old =>
+        action === "more"
+          ? [
+              ...old,
 
-                ...data.rows.filter(
-                  (r: Product) =>
-                    !old.some(
-                      (p) => p.id === r.id
-                    )
-                )
-              ]
-            : data.rows
+              ...data.rows.filter(
+                (r: Product) =>
+                  !old.some(
+                    p => p.id === r.id
+                  )
+              )
+            ]
+          : data.rows
       );
 
       page(data.next || "");
-    } catch (e) {
-      say(
-        e instanceof Error
-          ? e.message
-          : "Refresh settings."
-      );
-    } finally {
-      lock(false);
-    }
+    });
   }
 
-  /* ========================================
-     CREATE CUSTOMER CATALOGUE PRODUCT
-     ======================================== */
-
-  async function addProduct(
-    form: HTMLFormElement
-  ) {
+  function add(form: HTMLFormElement) {
     const data = new FormData(form);
 
-    const currency = String(
-      data.get("currency")
-    )
-      .trim()
-      .toUpperCase();
-
-    const price = String(
-      data.get("price")
-    ).trim();
-
-    if (
-      !/^[A-Z]{3}$/.test(currency) ||
-
-      !/^\d+(\.\d+)?$/.test(price)
-    ) {
-      say(
-        "Enter a three-letter currency and a decimal price."
-      );
-
-      return;
-    }
-
-    const fmt = new Intl.NumberFormat(
-      "en-ZA",
-      {
-        style:
-          "currency",
-
-        currency
-      }
-    );
-
-    const digits =
-      fmt.resolvedOptions()
-        .maximumFractionDigits ?? 2;
-
-    const [
-      whole,
-      fraction = ""
-    ] = price.split(".");
-
-    const priceMinor = Number(
-      whole +
-      fraction.padEnd(
-        digits,
-        "0"
+    void work(async () => {
+      const currency = String(
+        data.get("currency")
       )
-    );
+        .trim()
+        .toUpperCase();
 
-    if (
-      fraction.length > digits ||
+      const price = String(
+        data.get("price")
+      ).trim();
 
-      !Number.isSafeInteger(priceMinor)
-    ) {
-      say(
-        "Check the amount and decimal places."
+      if (
+        !/^[A-Z]{3}$/.test(currency) ||
+        !/^\d+(\.\d+)?$/.test(price)
+      ) {
+        throw Error(
+          "Check price and currency."
+        );
+      }
+
+      const digits =
+        new Intl.NumberFormat(
+          "en-ZA",
+          {
+            style: "currency",
+            currency
+          }
+        )
+          .resolvedOptions()
+          .maximumFractionDigits ?? 2;
+
+      const [
+        whole,
+        fraction = ""
+      ] = price.split(".");
+
+      const priceMinor = Number(
+        whole +
+        fraction.padEnd(digits, "0")
       );
 
-      return;
-    }
+      if (
+        fraction.length > digits ||
+        !Number.isSafeInteger(priceMinor)
+      ) {
+        throw Error(
+          "Check the amount and decimal places."
+        );
+      }
 
-    const base = {
-      owner:
-        user.uid,
+      const count = (k: string) => {
+        const v = String(data.get(k));
 
-      project,
+        if (
+          !/^\d+$/.test(v) ||
+          !Number.isSafeInteger(Number(v))
+        ) {
+          throw Error(
+            "Enter whole numbers."
+          );
+        }
 
-      collection:
-        "catalogue"
-    };
+        return Number(v);
+      };
 
-    lock(true);
+      const rules = limits({
+        minimum: count("minimum"),
+        maximum: count("maximum"),
+        increment: count("increment")
+      });
 
-    say("");
+      const stock = data.has("track")
+        ? {
+            onHand:
+              count("onHand"),
 
-    try {
-      /* PREPARE PRODUCT FOR CONFIRMATION */
+            lowAt:
+              count("lowAt"),
 
-      const draft = await api(
+            backorders:
+              data.has("backorders"),
+
+            showCount:
+              data.has("showCount")
+          }
+        : null;
+
+      const base = {
+        project,
+        release: pub?.release
+      };
+
+      const draft = await portal(
         user,
-
-        "/production-records",
-
+        "/products/create",
         {
           ...base,
 
-          action:
-            "prepare",
+          action: "prepare",
+
+          limits: rules,
+
+          stock,
 
           values: {
-            name:
-              data.get("name"),
-
-            sku:
-              data.get("sku"),
-
+            name: data.get("name"),
+            sku: data.get("sku"),
             currency,
-
             priceMinor
           }
         }
       );
 
+      const summary = stock
+        ? "On hand " +
+          stock.onHand +
+          ", low at " +
+          stock.lowAt +
+          ", backorders " +
+          (stock.backorders ? "on" : "off") +
+          ", public count " +
+          (stock.showCount ? "on" : "off")
+        : "Stock tracking off";
+
       if (
         !confirm(
           "Add " +
-
           draft.values.sku +
-
           " · " +
-
           draft.values.name +
-
-          " for " +
-
-          currency +
-
-          " " +
-
-          price +
-
-          "?"
+          " at " +
+          money(priceMinor, currency) +
+          "?\nMinimum " +
+          rules.minimum +
+          ", maximum " +
+          rules.maximum +
+          ", step " +
+          rules.increment +
+          "\n" +
+          summary
         )
       ) {
         return;
       }
 
-      /* COMMIT CONFIRMED PRODUCT */
-
-      const saved = await api(
-        user,
-
-        "/production-records",
-
-        {
-          ...base,
-
-          action:
-            "confirm",
-
-          ticket:
-            draft.ticket,
-
-          confirm:
-            true
-        }
-      );
-
-      rows(
-        (old) => [
+      const saved: Product =
+        await portal(
+          user,
+          "/products/create",
           {
-            id:
-              saved.id,
+            ...base,
 
-            version:
-              saved.version,
+            action: "confirm",
 
-            values:
-              draft.values
-          },
+            ticket: draft.ticket,
 
-          ...old
-        ]
-      );
+            confirm: true
+          }
+        );
+
+      rows(old => [
+        saved,
+
+        ...old.filter(
+          p => p.id !== saved.id
+        )
+      ]);
 
       form.reset();
 
       say(
-        "Product added. Select it to publish it."
+        "Product and inventory saved privately. Select it to publish."
       );
-    } catch (e) {
-      say(
-        e instanceof Error
-          ? e.message
-          : "Refresh before retrying."
-      );
-    } finally {
-      lock(false);
-    }
+    });
   }
-
-  /* ========================================
-     FEATURE AVAILABILITY
-     ======================================== */
-
-  const enabled = (key: string) =>
-    settings?.items.some(
-      (i) =>
-        i.key === key &&
-        i.enabled
-    );
 
   return (
     <fieldset
       disabled={busy}
-      className="
-        mt-4
-        space-y-4
-        rounded-xl
-        border
-        border-slate-700
-        bg-slate-950
-        p-5
-        text-white
-      "
+      className="mt-4 space-y-4 rounded-xl border border-slate-700 bg-slate-950 p-5 text-white"
     >
-      {/* WEBSITE PROJECT SELECTION */}
-
       <select
         className={input}
         aria-label="Website"
         value={project}
-        onChange={(e) =>
+        onChange={e =>
           run(e.target.value)
         }
       >
@@ -734,14 +541,9 @@ function Panel({
           Choose website
         </option>
 
-        {projects.map((p) => (
-          <option
-            key={p.id}
-            value={p.id}
-          >
-            {p.title}
-            {" · "}
-            {p.id}
+        {projects.map(p => (
+          <option key={p.id} value={p.id}>
+            {p.title} · {p.id}
           </option>
         ))}
       </select>
@@ -756,13 +558,10 @@ function Panel({
         </button>
       )}
 
-      <p
-        role="status"
-        className="text-cyan-200"
-      >
+      <p role="status" className="text-cyan-200">
         {busy
           ? "Working…"
-          : message}
+          : error || message}
       </p>
 
       {settings && (
@@ -773,24 +572,12 @@ function Panel({
             </p>
           )}
 
-          {/* WEBSITE FEATURE SWITCHES */}
-
-          {settings.items.map((i) => (
+          {settings.items.map(i => (
             <div
               key={i.key}
-              className="
-                flex
-                items-center
-                justify-between
-                gap-3
-                border-b
-                border-slate-700
-                pb-3
-              "
+              className="flex items-center justify-between gap-3 border-b border-slate-700 pb-3"
             >
-              <span>
-                {i.label}
-              </span>
+              <span>{i.label}</span>
 
               {i.approved ? (
                 <button
@@ -804,16 +591,10 @@ function Panel({
                     !enabled("shop")
                   }
                   onClick={() =>
-                    run(
-                      project,
-                      "set",
-                      i
-                    )
+                    run(project, "set", i)
                   }
                 >
-                  {i.enabled
-                    ? "On"
-                    : "Off"}
+                  {i.enabled ? "On" : "Off"}
                 </button>
               ) : (
                 <span className="text-slate-400">
@@ -823,24 +604,14 @@ function Panel({
             </div>
           ))}
 
-          <p className="text-sm text-slate-300">
+          <p>
             Feature switches do not change billing.
             The cart requires the catalogue.
           </p>
 
-          {/* CONDITIONAL ECOMMERCE MANAGEMENT */}
-
           {pub && (
             <>
-              <nav
-                className="
-                  flex
-                  flex-wrap
-                  gap-5
-                  text-cyan-200
-                  underline
-                "
-              >
+              <nav className="flex flex-wrap gap-5 text-cyan-200 underline">
                 <Link href="/customer-portal/orders/history">
                   Order history
                 </Link>
@@ -853,9 +624,7 @@ function Panel({
 
                 {pub.enabled && (
                   <a
-                    href={
-                      "/shop/" + pub.release
-                    }
+                    href={"/shop/" + pub.release}
                     target="_blank"
                     rel="noreferrer"
                   >
@@ -864,53 +633,32 @@ function Panel({
                 )}
               </nav>
 
-              <h2
-                className="
-                  text-lg
-                  font-bold
-                  text-cyan-200
-                "
-              >
-                Products and public catalogue
-                {" · "}
+              <h2 className="text-lg font-bold text-cyan-200">
+                Products ·{" "}
                 {pub.enabled
                   ? "Published"
                   : "Hidden"}
               </h2>
 
-              <p className="text-sm text-slate-300">
+              <p>
                 Select up to 100 products.
-                Published products use their
-                current names and prices.
+                Published names and prices update when saved.
 
                 {enabled("cart")
-                  ? " Visitors can submit orders and pay when merchant checkout is active."
+                  ? " Visitors can order and pay when checkout is active."
                   : " Visitors can browse only."}
               </p>
 
-              {/* ADD PRIVATE PRODUCT */}
-
               <form
-                className="
-                  grid
-                  gap-3
-                  rounded-xl
-                  border
-                  border-slate-700
-                  p-4
-                  sm:grid-cols-2
-                "
-                onSubmit={(e) => {
+                key={project}
+                className="grid gap-3 rounded-xl border border-slate-700 p-4 sm:grid-cols-2"
+                onSubmit={e => {
                   e.preventDefault();
-
-                  void addProduct(
-                    e.currentTarget
-                  );
+                  add(e.currentTarget);
                 }}
               >
                 <label>
                   Product name
-
                   <input
                     className={input}
                     name="name"
@@ -921,7 +669,6 @@ function Panel({
 
                 <label>
                   SKU
-
                   <input
                     className={input}
                     name="sku"
@@ -932,7 +679,6 @@ function Panel({
 
                 <label>
                   Currency
-
                   <input
                     className={input}
                     name="currency"
@@ -944,7 +690,6 @@ function Panel({
 
                 <label>
                   Price
-
                   <input
                     className={input}
                     name="price"
@@ -954,62 +699,128 @@ function Panel({
                   />
                 </label>
 
-                <button
-                  type="submit"
-                  className={button}
-                >
+                {(
+                  [
+                    "minimum",
+                    "maximum",
+                    "increment"
+                  ] as const
+                ).map(k => (
+                  <label
+                    key={k}
+                    className="capitalize"
+                  >
+                    {k}
+
+                    <input
+                      className={input}
+                      type="number"
+                      min={1}
+                      max={9999}
+                      step={1}
+                      required
+                      name={k}
+                      defaultValue={
+                        k === "maximum"
+                          ? 9999
+                          : 1
+                      }
+                    />
+                  </label>
+                ))}
+
+                <p>
+                  Increments start at the minimum.
+                  A minimum of 10 and step of 5
+                  allows 10, 15, 20 and so on.
+                </p>
+
+                <label>
+                  <input
+                    type="checkbox"
+                    name="track"
+                  />
+                  {" "}Track stock
+                </label>
+
+                <p>
+                  Stock fields apply only when
+                  tracking is on.
+                </p>
+
+                <label>
+                  Units on hand
+                  <input
+                    className={input}
+                    type="number"
+                    min={0}
+                    name="onHand"
+                    defaultValue={0}
+                  />
+                </label>
+
+                <label>
+                  Low stock threshold
+                  <input
+                    className={input}
+                    type="number"
+                    min={0}
+                    name="lowAt"
+                    defaultValue={0}
+                  />
+                </label>
+
+                <label>
+                  <input
+                    type="checkbox"
+                    name="backorders"
+                  />
+                  {" "}Allow backorders
+                </label>
+
+                <label>
+                  <input
+                    type="checkbox"
+                    name="showCount"
+                  />
+                  {" "}Show available quantity publicly
+                </label>
+
+                <button className={button}>
                   Add private product
                 </button>
               </form>
 
-              {/* PUBLIC CATALOGUE TITLE */}
-
               <label>
                 Catalogue title
-
                 <input
                   className={input}
                   value={title}
                   maxLength={160}
-                  onChange={(e) =>
+                  onChange={e =>
                     rename(e.target.value)
                   }
                 />
               </label>
 
-              {/* SELECT PRODUCTS FOR PUBLICATION */}
+              <p className="text-amber-200">
+                Low stock among loaded products ·{" "}
+                {
+                  products.filter(
+                    p => p.inventory?.lowStock
+                  ).length
+                }
+              </p>
 
-              {products.map((product) => {
+              {products.map(product => {
                 const {
                   id,
                   values: v
                 } = product;
 
-                const f = new Intl.NumberFormat(
-                  "en-ZA",
-                  {
-                    style:
-                      "currency",
-
-                    currency:
-                      v.currency,
-
-                    currencyDisplay:
-                      "code"
-                  }
-                );
-
                 return (
-                  <div key={id}>
-                    <label
-                      className="
-                        block
-                        rounded-lg
-                        border
-                        border-slate-700
-                        p-3
-                      "
-                    >
+                  <div key={project + ":" + id}>
+                    <label className="block rounded-lg border border-slate-700 p-3">
                       <input
                         type="checkbox"
                         checked={ids.includes(id)}
@@ -1017,31 +828,22 @@ function Panel({
                           ids.length >= 100 &&
                           !ids.includes(id)
                         }
-                        onChange={(e) =>
+                        onChange={e =>
                           select(
                             e.target.checked
-                              ? [
-                                  ...ids,
-                                  id
-                                ]
+                              ? [...ids, id]
                               : ids.filter(
-                                  (x) => x !== id
+                                  x => x !== id
                                 )
                           )
                         }
-                      />{" "}
+                      />
 
-                      {v.sku}
-                      {" · "}
-                      {v.name}
-                      {" · "}
+                      {" "}{v.sku} · {v.name} ·{" "}
 
-                      {f.format(
-                        v.priceMinor /
-                        10 ** (
-                          f.resolvedOptions()
-                            .maximumFractionDigits ?? 2
-                        )
+                      {money(
+                        v.priceMinor,
+                        v.currency
                       )}
                     </label>
 
@@ -1050,57 +852,61 @@ function Panel({
                       project={project}
                       product={product}
                       publication={pub}
-                      changed={(updated) => {
-                        rows(
-                          (old) =>
-                            updated
-                              ? old.map(
-                                  (r) =>
-                                    r.id === id
-                                      ? updated
-                                      : r
-                                )
-                              : old.filter(
-                                  (r) =>
-                                    r.id !== id
-                                )
+                      changed={updated => {
+                        if (
+                          generation.current !==
+                          current
+                        ) {
+                          return;
+                        }
+
+                        rows(old =>
+                          updated
+                            ? old.map(
+                                p =>
+                                  p.id === id
+                                    ? updated
+                                    : p
+                              )
+                            : old.filter(
+                                p => p.id !== id
+                              )
                         );
 
                         if (!updated) {
-                          select(
-                            (old) =>
-                              old.filter(
-                                (x) =>
-                                  x !== id
-                              )
+                          select(old =>
+                            old.filter(
+                              x => x !== id
+                            )
                           );
 
-                          if (
-                            pub.productIds.includes(id)
-                          ) {
+                          save(old => {
+                            if (
+                              !old?.productIds.includes(id)
+                            ) {
+                              return old;
+                            }
+
                             const productIds =
-                              pub.productIds.filter(
-                                (x) =>
-                                  x !== id
+                              old.productIds.filter(
+                                x => x !== id
                               );
 
-                            save({
-                              ...pub,
+                            return {
+                              ...old,
 
                               productIds,
 
                               enabled:
-                                pub.enabled &&
+                                old.enabled &&
                                 productIds.length > 0,
 
                               version:
-                                pub.version + 1
-                            });
-                          }
+                                old.version + 1
+                            };
+                          });
 
-                          say(
-                            "Product removed."
-                          );
+                          say("Product removed.");
                         }
                       }}
                     />
@@ -1113,10 +919,7 @@ function Panel({
                   type="button"
                   className={button}
                   onClick={() =>
-                    run(
-                      project,
-                      "more"
-                    )
+                    run(project, "more")
                   }
                 >
                   Load more products
@@ -1129,15 +932,7 @@ function Panel({
                 </p>
               )}
 
-              {/* PUBLICATION CONTROLS */}
-
-              <div
-                className="
-                  flex
-                  flex-wrap
-                  gap-4
-                "
-              >
+              <div className="flex flex-wrap gap-4">
                 <button
                   type="button"
                   className={button}
@@ -1154,10 +949,7 @@ function Panel({
                     !ids.length
                   }
                   onClick={() =>
-                    run(
-                      project,
-                      "publish"
-                    )
+                    run(project, "publish")
                   }
                 >
                   Publish selected ({ids.length})
@@ -1168,10 +960,7 @@ function Panel({
                     type="button"
                     className={button}
                     onClick={() =>
-                      run(
-                        project,
-                        "hide"
-                      )
+                      run(project, "hide")
                     }
                   >
                     Hide catalogue
@@ -1181,11 +970,7 @@ function Panel({
             </>
           )}
 
-          {/* EXISTING FEATURE UPGRADES */}
-
-          <WebsiteUpgrades
-            project={project}
-          />
+          <WebsiteUpgrades project={project}/>
         </>
       )}
     </fieldset>
