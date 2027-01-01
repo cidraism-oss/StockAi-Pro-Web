@@ -6,14 +6,25 @@ import {
 
 import {
   productionAccess,
+
   AccessDenied
 } from "@/lib/productionAccess";
 
 import {
   readBody,
+
   Blocked,
+
   fingerprint
 } from "@/lib/uploadShield";
+
+import {
+  inspectFile,
+
+  checkRelease,
+
+  type Inspection
+} from "@/lib/fileQuarantine";
 
 import {
   safeId
@@ -23,11 +34,23 @@ import {
   FieldValue
 } from "firebase-admin/firestore";
 
-export async function POST(req: Request) {
-  try {
-    const user = await identity(req);
+export const runtime =
+  "nodejs";
 
-    if (user?.role !== "customer") {
+/* ==========================================
+   STOCKAI-PRO PROTECTED PRODUCT IMAGES
+   ========================================== */
+
+export async function POST(
+  req: Request
+) {
+  try {
+    const user =
+      await identity(req);
+
+    if (
+      user?.role !== "customer"
+    ) {
       throw new AccessDenied();
     }
 
@@ -35,6 +58,10 @@ export async function POST(req: Request) {
       uid,
       db
     } = user;
+
+    /* ======================================
+       VALIDATE PRODUCT IDENTIFIERS
+       ====================================== */
 
     const q = new URL(
       req.url
@@ -68,6 +95,10 @@ export async function POST(req: Request) {
       );
     }
 
+    /* ======================================
+       VERIFY CUSTOMER PRODUCT ACCESS
+       ====================================== */
+
     const check = async (
       tx: FirebaseFirestore.Transaction
     ) => {
@@ -90,7 +121,9 @@ export async function POST(req: Request) {
       );
 
       const product = root
-        .collection("catalogue")
+        .collection(
+          "catalogue"
+        )
         .doc(id);
 
       if (
@@ -100,12 +133,14 @@ export async function POST(req: Request) {
       ) {
         throw new Blocked(
           "Refresh the product before changing the image.",
+
           409
         );
       }
 
       return {
         root,
+
         product
       };
     };
@@ -115,14 +150,25 @@ export async function POST(req: Request) {
     let bytes:
       Buffer | undefined;
 
+    let inspection:
+      Inspection | undefined;
+
+    /* ======================================
+       PROCESS NEW PRODUCT IMAGE
+       ====================================== */
+
     if (!remove) {
       const type =
-        req.headers.get("content-type") ?? "";
+        req.headers.get(
+          "content-type"
+        ) ?? "";
 
       if (
         ![
           "image/jpeg",
+
           "image/png",
+
           "image/webp"
         ].includes(type)
       ) {
@@ -131,13 +177,81 @@ export async function POST(req: Request) {
         );
       }
 
+      /* Maximum original upload of 4 MB. */
+
       const raw = await readBody(
         req,
 
         type,
 
-        4 * 1024 * 1024
+        4194304
       );
+
+      /* ====================================
+         VALIDATE ACTUAL FILE SIGNATURE
+         ==================================== */
+
+      const signature =
+        type === "image/jpeg"
+
+          ? raw
+              .subarray(0, 3)
+              .equals(
+                Buffer.from(
+                  "ffd8ff",
+
+                  "hex"
+                )
+              )
+
+          : type === "image/png"
+
+            ? raw
+                .subarray(0, 8)
+                .equals(
+                  Buffer.from(
+                    "89504e470d0a1a0a",
+
+                    "hex"
+                  )
+                )
+
+            : raw
+                .subarray(0, 4)
+                .equals(
+                  Buffer.from("RIFF")
+                ) &&
+
+              raw
+                .subarray(8, 12)
+                .equals(
+                  Buffer.from("WEBP")
+                );
+
+      if (!signature) {
+        throw new Blocked(
+          "Image format does not match its content."
+        );
+      }
+
+      /* ====================================
+         SCAN BEFORE IMAGE PROCESSING
+         ==================================== */
+
+      inspection =
+        await inspectFile(
+          db,
+
+          uid,
+
+          "catalogue",
+
+          raw
+        );
+
+      /* ====================================
+         VALIDATE AND RE-ENCODE IMAGE
+         ==================================== */
 
       try {
         const image = sharp(
@@ -167,7 +281,6 @@ export async function POST(req: Request) {
 
         bytes = await image
           .rotate()
-
           .resize(
             960,
 
@@ -181,13 +294,13 @@ export async function POST(req: Request) {
                 true
             }
           )
-
           .webp({
             quality:
               80
           })
-
           .toBuffer();
+
+        /* Limit stored product image size. */
 
         if (bytes.length > 350000) {
           throw Error();
@@ -199,22 +312,69 @@ export async function POST(req: Request) {
       }
     }
 
-    const imageId = bytes
-      ? fingerprint(bytes)
-      : null;
+    /* ======================================
+       GENERATE FINAL IMAGE FINGERPRINT
+       ====================================== */
+
+    const imageId =
+      bytes
+
+        ? fingerprint(bytes)
+
+        : null;
+
+    /* ======================================
+       ATOMIC STORAGE AND AUTHORISATION
+       ====================================== */
 
     await db.runTransaction(
-      async (tx) => {
+      async tx => {
         const {
           root,
+
           product
         } = await check(tx);
 
         const ref = root
-          .collection("_productImages")
+          .collection(
+            "_productImages"
+          )
           .doc(id);
 
         if (bytes) {
+          if (!inspection) {
+            throw Error();
+          }
+
+          /* Recheck original file inspection. */
+
+          await checkRelease(
+            db,
+
+            tx,
+
+            inspection
+          );
+
+          /* Check the converted image as well. */
+
+          if (
+            (
+              await tx.get(
+                db.doc(
+                  "shieldQuarantine/catalogue-" +
+                  imageId
+                )
+              )
+            ).exists
+          ) {
+            throw new Blocked(
+              "File held for review.",
+
+              422
+            );
+          }
+
           tx.set(
             ref,
 
@@ -225,8 +385,17 @@ export async function POST(req: Request) {
             }
           );
         } else {
+          /*
+             Image removal remains available
+             during scanner outages.
+          */
+
           tx.delete(ref);
         }
+
+        /* ==================================
+           UPDATE PRODUCT VERSION
+           ================================== */
 
         tx.update(
           product,
@@ -244,9 +413,15 @@ export async function POST(req: Request) {
           }
         );
 
+        /* ==================================
+           RECORD CUSTOMER AUDIT EVENT
+           ================================== */
+
         tx.create(
           root
-            .collection("auditEvents")
+            .collection(
+              "auditEvents"
+            )
             .doc(),
 
           {
@@ -255,11 +430,17 @@ export async function POST(req: Request) {
 
             action:
               remove
+
                 ? "product_image_removed"
+
                 : "product_image_saved",
 
             target:
               product.path,
+
+            inspection:
+              inspection?.verdict ??
+              "removed",
 
             createdAt:
               FieldValue.serverTimestamp()
@@ -275,19 +456,29 @@ export async function POST(req: Request) {
       imageId
     });
   } catch (e) {
+    const status =
+      e instanceof Blocked
+
+        ? e.status
+
+        : e instanceof AccessDenied
+
+          ? 403
+
+          : 503;
+
     return Response.json(
       {
         message:
           e instanceof Blocked
+
             ? e.message
+
             : "Unable to update image."
       },
 
       {
-        status:
-          e instanceof Blocked
-            ? e.status
-            : 403
+        status
       }
     );
   }
