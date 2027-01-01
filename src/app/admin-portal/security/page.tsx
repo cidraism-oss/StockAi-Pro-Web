@@ -14,6 +14,11 @@ import {
   clientAuth
 } from "@/lib/clientAuth";
 
+import type {
+  Area,
+  Policy
+} from "@/lib/securityPolicy";
+
 type Row = {
   id: string;
   actor: string;
@@ -26,11 +31,8 @@ type Row = {
 
 type Detail = Row & {
   version: string;
-
   actions: string[];
-
   until: number;
-
   related?: string;
 
   events: {
@@ -43,23 +45,318 @@ type Detail = Row & {
   }[];
 };
 
-const home =
-  "/admin-portal/security";
+const home = "/admin-portal/security";
 
-const link =
-  "text-cyan-200 underline";
+const link = "text-cyan-200 underline";
 
-const time = (
-  value: number
-) =>
-  new Date(value).toLocaleString(
+const field =
+  "rounded-lg bg-slate-950 p-2";
+
+const button =
+  "rounded-lg border border-cyan-300/50 px-4 py-2 disabled:opacity-50";
+
+const time = (n: number) =>
+  new Date(n).toLocaleString(
     "en-ZA",
-
     {
-      timeZone:
-        "Africa/Johannesburg"
+      timeZone: "Africa/Johannesburg"
+    }
+  ) + " SAST";
+
+async function call(
+  user: User,
+  path: string,
+  body?: object
+) {
+  const res = await fetch(
+    "/api/admin/shield/" + path,
+    {
+      method: body ? "POST" : "GET",
+
+      cache: "no-store",
+
+      headers: {
+        Authorization:
+          "Bearer " + await user.getIdToken(),
+
+        "Content-Type": "application/json"
+      },
+
+      body: body
+        ? JSON.stringify(body)
+        : undefined
     }
   );
+
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw Error(
+      res.status === 409
+        ? "Record changed. Refresh before retrying."
+        : data.error ||
+          "Request unconfirmed. Refresh and check owner access and scanner settings."
+    );
+  }
+
+  return data;
+}
+
+function Controls({
+  user
+}: {
+  user: User;
+}) {
+  const [draft, set] =
+    useState<Policy>();
+
+  const [scanner, mode] =
+    useState("");
+
+  const [note, write] =
+    useState("");
+
+  const [busy, lock] =
+    useState(false);
+
+  const [msg, say] =
+    useState("Loading policy…");
+
+  useEffect(() => {
+    let active = true;
+
+    call(user, "policy")
+      .then(d => {
+        if (active) {
+          set(d.current);
+          mode(d.scanner);
+          say("");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          say(
+            "Cannot read policy. Check owner access."
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  async function run(save: boolean) {
+    if (!draft || busy) return;
+
+    if (
+      save &&
+      (
+        !note.trim() ||
+        !confirm(
+          "Apply these website security settings now?"
+        )
+      )
+    ) {
+      return;
+    }
+
+    lock(true);
+
+    try {
+      if (save) {
+        const d = await call(
+          user,
+          "policy",
+          {
+            ...draft,
+            note,
+            confirmed: true
+          }
+        );
+
+        set(d.current);
+        mode(d.scanner);
+        write("");
+
+        say(
+          "Saved version " +
+            d.current.version
+        );
+      } else {
+        const d = await call(
+          user,
+          "scanner",
+          {}
+        );
+
+        mode(d.mode);
+
+        say(
+          d.ready
+            ? "Sample cleared at " +
+                time(d.checkedAt)
+            : "Scanner disabled."
+        );
+      }
+    } catch (e) {
+      say(
+        e instanceof Error
+          ? e.message
+          : "Refresh and check the saved policy."
+      );
+    } finally {
+      lock(false);
+    }
+  }
+
+  return (
+    <section className="space-y-3 border-b border-white/20 pb-5">
+      <h2 className="text-xl">
+        Website security settings
+      </h2>
+
+      {draft && (
+        <fieldset
+          disabled={busy}
+          className="space-y-3"
+        >
+          <legend>
+            Version {draft.version}
+            {" · "}
+            Scanner {scanner}
+          </legend>
+
+          <label>
+            Request limits per account per minute{" "}
+
+            <select
+              className={field}
+              value={draft.mode}
+              onChange={e =>
+                set({
+                  ...draft,
+                  mode:
+                    e.target.value as Policy["mode"]
+                })
+              }
+            >
+              <option value="monitor">
+                Record excess requests
+              </option>
+
+              <option value="enforce">
+                Block excess requests
+              </option>
+            </select>
+          </label>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {(
+              Object.keys(
+                draft.limits
+              ) as Area[]
+            ).map(k => (
+              <label
+                key={k}
+                className="capitalize"
+              >
+                {k}
+
+                <input
+                  className={field + " w-full"}
+                  type="number"
+                  min={1}
+                  max={600}
+                  value={draft.limits[k] || ""}
+                  onChange={e =>
+                    set({
+                      ...draft,
+
+                      limits: {
+                        ...draft.limits,
+                        [k]: Number(e.target.value)
+                      }
+                    })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+
+          <p>
+            Use whole numbers from 1 to 600.
+            Scanner connection settings are
+            managed on the server.
+          </p>
+
+          <label className="block">
+            <input
+              type="checkbox"
+              checked={draft.requireScan}
+              onChange={e =>
+                set({
+                  ...draft,
+                  requireScan: e.target.checked
+                })
+              }
+            />
+            {" "}
+            Require scanner clearance for
+            product images
+          </label>
+
+          <p>
+            When required, uploads stop if
+            scanning is disabled. A configured
+            scanner still checks images when
+            unchecked. Releasing a quarantine
+            hold requires a fresh upload and
+            all applicable checks.
+          </p>
+
+          <button
+            className={button}
+            onClick={() => run(false)}
+          >
+            Check scanner with a sample
+          </button>
+
+          <textarea
+            className={field + " w-full"}
+            aria-label="Policy change reason"
+            placeholder="Reason for change"
+            maxLength={500}
+            value={note}
+            onChange={e =>
+              write(e.target.value)
+            }
+          />
+
+          <button
+            className={button}
+            disabled={
+              !note.trim() ||
+              Object.values(
+                draft.limits
+              ).some(
+                n =>
+                  !Number.isInteger(n) ||
+                  n < 1 ||
+                  n > 600
+              )
+            }
+            onClick={() => run(true)}
+          >
+            Save policy
+          </button>
+        </fieldset>
+      )}
+
+      <p role="status">{msg}</p>
+    </section>
+  );
+}
 
 function Centre({
   user
@@ -87,63 +384,25 @@ function Centre({
   const [busy, lock] =
     useState(false);
 
-  async function request(
-    body?: object
-  ) {
-    const token =
-      await user.getIdToken();
-
-    const res = await fetch(
-      "/api/admin/shield/incidents" +
-        location.search,
-
-      {
-        method: body
-          ? "POST"
-          : "GET",
-
-        cache: "no-store",
-
-        headers: {
-          Authorization:
-            "Bearer " + token,
-
-          "Content-Type":
-            "application/json"
-        },
-
-        body: body
-          ? JSON.stringify(body)
-          : undefined
-      }
-    );
-
-    if (!res.ok) {
-      throw Error();
-    }
-
-    return res.json();
-  }
-
   useEffect(() => {
     let active = true;
 
-    request()
-      .then(data => {
-        if (!active) {
-          return;
-        }
+    call(
+      user,
+      "incidents" + location.search
+    )
+      .then(d => {
+        if (!active) return;
 
-        if (data.id) {
-          show(data);
+        if (d.id) {
+          show(d);
         } else {
-          list(data.rows);
-
-          more(data.next);
+          list(d.rows);
+          more(d.next);
         }
 
         say(
-          data.rows?.length === 0
+          d.rows?.length === 0
             ? "No recorded incidents on this page."
             : ""
         );
@@ -159,11 +418,9 @@ function Centre({
     return () => {
       active = false;
     };
-  }, []);
+  }, [user]);
 
-  async function decide(
-    action: string
-  ) {
+  async function decide(action: string) {
     if (
       !item ||
       busy ||
@@ -174,9 +431,8 @@ function Centre({
 
     if (
       action === "restrict" &&
-
       !confirm(
-        "Restrict customer API access for " +
+        "Restrict " +
           item.actor +
           " for " +
           minutes +
@@ -189,17 +445,17 @@ function Centre({
     lock(true);
 
     try {
-      await request({
-        id: item.id,
-
-        version: item.version,
-
-        action,
-
-        note,
-
-        minutes
-      });
+      await call(
+        user,
+        "incidents" + location.search,
+        {
+          id: item.id,
+          version: item.version,
+          action,
+          note,
+          minutes
+        }
+      );
 
       location.reload();
     } catch {
@@ -210,25 +466,14 @@ function Centre({
   }
 
   return (
-    <main
-      className="
-        glass-panel
-        mx-auto
-        max-w-5xl
-        space-y-4
-        break-words
-        p-6
-      "
-    >
-      <h1
-        className="
-          gradient-text
-          text-3xl
-          font-bold
-        "
-      >
+    <main className="glass-panel mx-auto max-w-5xl space-y-4 break-words p-6">
+      <h1 className="gradient-text text-3xl font-bold">
         Security incidents
       </h1>
+
+      {!item && (
+        <Controls user={user} />
+      )}
 
       <a
         href={home}
@@ -241,48 +486,37 @@ function Centre({
         {message}
       </p>
 
-      {rows.map(
-        row => (
-          <p key={row.id}>
-            <a
-              className={link}
-
-              href={
-                home +
-                "?id=" +
-                row.id
-              }
-            >
-              {row.level}
-
-              {" · "}
-
-              {row.feed}
-
-              {" · "}
-
-              {row.actor}
-            </a>
-
+      {rows.map(r => (
+        <p key={r.id}>
+          <a
+            className={link}
+            href={
+              home +
+              "?id=" +
+              encodeURIComponent(r.id)
+            }
+          >
+            {r.level}
             {" · "}
-
-            {row.status}
-
+            {r.feed}
             {" · "}
+            {r.actor}
+          </a>
 
-            {time(row.last)}
-          </p>
-        )
-      )}
+          {" · "}
+          {r.status}
+          {" · "}
+          {time(r.last)}
+        </p>
+      ))}
 
       {next && (
         <a
           className={link}
-
           href={
             home +
             "?after=" +
-            next
+            encodeURIComponent(next)
           }
         >
           Next page
@@ -293,54 +527,41 @@ function Centre({
         <>
           <h2 className="text-xl">
             {item.level}
-
             {" · "}
-
             {item.feed}
-
             {" · "}
-
             {item.status}
           </h2>
 
           <p>
             Account or worker
-
             {" · "}
-
             {item.actor}
           </p>
 
           <p>
             Peak count
-
             {" · "}
-
             {item.peak}
-
             {" · Last activity · "}
-
             {time(item.last)}
-
-            {" SAST"}
           </p>
 
           {item.until > 0 && (
             <p className="text-amber-200">
               Restricted until{" "}
-
               {time(item.until)}
-
-              {" SAST "}
+              {" "}
 
               {item.related && (
                 <a
                   className={link}
-
                   href={
                     home +
                     "?id=" +
-                    item.related
+                    encodeURIComponent(
+                      item.related
+                    )
                   }
                 >
                   View responsible incident
@@ -351,20 +572,10 @@ function Centre({
 
           <textarea
             aria-label="Investigation note"
-
-            className="
-              w-full
-              rounded-xl
-              bg-slate-950
-              p-3
-            "
-
-            placeholder="Enter a reason or investigation note. Omit passwords and private records."
-
-            value={note}
-
+            className={field + " w-full"}
             maxLength={500}
-
+            placeholder="Enter a reason. Omit passwords and private records."
+            value={note}
             onChange={e =>
               write(e.target.value)
             }
@@ -374,15 +585,11 @@ function Centre({
             "restrict"
           ) && (
             <label>
-              Customer API restriction duration
-
-              {" "}
+              Customer API restriction duration{" "}
 
               <select
-                className="bg-slate-950 p-2"
-
+                className={field}
                 value={minutes}
-
                 onChange={e =>
                   duration(
                     Number(e.target.value)
@@ -404,77 +611,46 @@ function Centre({
             </label>
           )}
 
-          <div
-            className="
-              flex
-              flex-wrap
-              gap-3
-            "
-          >
-            {item.actions.map(
-              action => (
-                <button
-                  key={action}
-
-                  disabled={
-                    busy ||
-                    !note.trim()
-                  }
-
-                  className="
-                    rounded-xl
-                    border
-                    border-cyan-300/50
-                    px-4
-                    py-2
-                    capitalize
-                    disabled:opacity-50
-                  "
-
-                  onClick={() =>
-                    decide(action)
-                  }
-                >
-                  {action === "note"
-
-                    ? "Save note"
-
-                    : action.replace(
-                        "-",
-                        " "
-                      )}
-                </button>
-              )
-            )}
+          <div className="flex flex-wrap gap-3">
+            {item.actions.map(a => (
+              <button
+                className={button}
+                key={a}
+                disabled={
+                  busy ||
+                  !note.trim()
+                }
+                onClick={() =>
+                  decide(a)
+                }
+              >
+                {a === "note"
+                  ? "Save note"
+                  : a.replace("-", " ")}
+              </button>
+            ))}
           </div>
 
           <h2>
             Latest 30 decisions
           </h2>
 
-          {item.events.map(
-            event => (
-              <p key={event.id}>
-                {time(event.at)}
+          {item.events.map(e => (
+            <p key={e.id}>
+              {time(e.at)}
+              {" · "}
+              {e.by}
+              {" · "}
+              {e.action}
 
-                {" · "}
+              {e.expires > 0 &&
+                " until " +
+                  time(e.expires)}
 
-                {event.by}
-
-                {" · "}
-
-                {event.action}
-
-                {event.expires > 0 &&
-                  " until " +
-                  time(event.expires)}
-
-                {" · "}
-
-                {event.note}
-              </p>
-            )
-          )}
+              {" · "}
+              {e.note}
+            </p>
+          ))}
         </>
       )}
     </main>
@@ -491,7 +667,6 @@ export default function Security() {
     if (auth) {
       return onAuthStateChanged(
         auth,
-
         set
       );
     }
@@ -501,11 +676,9 @@ export default function Security() {
     ? (
         <Centre
           user={user}
-
           key={user.uid}
         />
       )
-
     : (
         <p>
           Sign in with the owner account.
