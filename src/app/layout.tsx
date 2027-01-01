@@ -12,6 +12,8 @@ import {
 
 import LayoutShell from "../components/LayoutShell";
 
+import UniversalVoiceController from "../components/UniversalVoiceController";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -39,6 +41,8 @@ export default function RootLayout({
           <LayoutShell>
             {children}
           </LayoutShell>
+
+          <UniversalVoiceController />
         </LanguageProvider>
       </body>
     </html>
