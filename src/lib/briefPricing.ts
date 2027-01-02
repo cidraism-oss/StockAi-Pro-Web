@@ -77,7 +77,9 @@ function scale(
   return result;
 }
 
-export function creditPrice(cost: number) {
+export function creditPrice(
+  cost: number
+) {
   const price = scale(cost, 110);
 
   return {
@@ -95,9 +97,14 @@ export function priceBrief(
   assessment: Assessment,
   rates: Record<string, Rate | number>
 ) {
-  const { engine } = plan;
-  const adjustment = rates?._adjustment ?? 0;
-  const ids = plan.items.map(i => i.id);
+  const {engine} = plan;
+
+  const adjustment =
+    rates?._adjustment ?? 0;
+
+  const ids = plan.items.map(
+    i => i.id
+  );
 
   if (
     !Number.isSafeInteger(version) ||
@@ -128,9 +135,12 @@ export function priceBrief(
     !assessment.rationale.trim() ||
     assessment.rationale.length > 800 ||
     assessment.domain === "new" ||
-    ids.includes("domain")
+    ids.includes("domain") ||
+    ids.includes("custom_hosting")
   ) {
-    throw Error("Check scope and pricing policy");
+    throw Error(
+      "Check scope and pricing policy"
+    );
   }
 
   const extraFactor = 100 + adjustment;
@@ -169,14 +179,22 @@ export function priceBrief(
       units > 100000 ||
       rows.some(x => x.id === id)
     ) {
-      throw Error("Missing or invalid rate: " + id);
+      throw Error(
+        "Missing or invalid rate: " + id
+      );
     }
 
     const included =
-      id === "ai" || id === "voice";
+      id === "ai" ||
+      id === "voice";
 
     const factor =
-      id === engine || id === "subdomain"
+      id === engine ||
+      [
+        "subdomain",
+        "extraPage",
+        "custom_hosting"
+      ].includes(id)
         ? 100
         : extraFactor;
 
@@ -197,38 +215,55 @@ export function priceBrief(
       id,
       verified: true,
 
-      label: included
-        ? label + " (included)"
-        : units === 1
-          ? label
-          : label + " × " + units,
+      label:
+        included
+          ? label + " (included)"
+          : units === 1
+            ? label
+            : label + " × " + units,
 
-      cost: r.cost * units,
+      cost:
+        r.cost * units,
 
-      runningCost: r.runningCost * units,
+      runningCost:
+        r.runningCost * units,
 
-      price: included
-        ? 0
-        : scale(price * units, factor),
+      price:
+        included
+          ? 0
+          : scale(
+              price * units,
+              factor
+            ),
 
-      monthly: included
-        ? 0
-        : scale(monthly * units, factor)
+      monthly:
+        included
+          ? 0
+          : scale(
+              monthly * units,
+              factor
+            )
     });
   }
 
   if (engine === "website") {
-    const { pages, domain } = assessment;
+    const {
+      pages,
+      domain
+    } = assessment;
 
     if (
       !pages ||
       !cents(pages) ||
       pages > 100 ||
-      !["existing", "subdomain"].includes(
-        domain ?? ""
-      )
+      ![
+        "existing",
+        "subdomain"
+      ].includes(domain ?? "")
     ) {
-      throw Error("Check pages and domain");
+      throw Error(
+        "Check pages and domain"
+      );
     }
 
     add(
@@ -236,8 +271,36 @@ export function priceBrief(
       "Website including up to four pages",
       1,
       49900,
-      domain === "subdomain" ? 0 : 12500
+      domain === "subdomain"
+        ? 0
+        : 12500
     );
+
+    if (
+      domain === "existing" &&
+      Object.hasOwn(
+        rates,
+        "custom_hosting"
+      )
+    ) {
+      const h = rates.custom_hosting;
+
+      if (
+        typeof h !== "object" ||
+        !h ||
+        h.cost !== 0 ||
+        h.price !== 0
+      ) {
+        throw Error(
+          "Hosting must be monthly"
+        );
+      }
+
+      add(
+        "custom_hosting",
+        "Custom domain hosting"
+      );
+    }
 
     if (pages > 4) {
       add(
@@ -259,7 +322,9 @@ export function priceBrief(
         r.price < r.cost ||
         !r.cost
       ) {
-        throw Error("Invalid registration rate");
+        throw Error(
+          "Invalid registration rate"
+        );
       }
 
       rows.push({
@@ -283,24 +348,37 @@ export function priceBrief(
       );
     }
   } else {
-    add(engine, "Base " + engine);
+    add(
+      engine,
+      "Base " + engine
+    );
   }
 
   for (const item of plan.items) {
-    add(item.id, item.title);
+    add(
+      item.id,
+      item.title
+    );
   }
 
   for (const e of assessment.extras) {
     if (
+      e.id === "custom_hosting" ||
       !/^custom_[a-z0-9_]{1,60}$/.test(e.id) ||
       typeof e.title !== "string" ||
       !e.title.trim() ||
       e.title.length > 120
     ) {
-      throw Error("Check extras");
+      throw Error(
+        "Check extras"
+      );
     }
 
-    add(e.id, e.title, e.units);
+    add(
+      e.id,
+      e.title,
+      e.units
+    );
   }
 
   const cost = total(
@@ -320,7 +398,9 @@ export function priceBrief(
   );
 
   if (!price) {
-    throw Error("Verify zero build price");
+    throw Error(
+      "Verify zero build price"
+    );
   }
 
   const drivers = [...rows]
@@ -343,6 +423,7 @@ export function priceBrief(
 
   const estimate: Estimate = {
     customer: uid,
+
     engine,
 
     title:
@@ -352,7 +433,7 @@ export function priceBrief(
       engine,
 
     lines: rows.map(
-      ({ label, cost, price }) => ({
+      ({label, cost, price}) => ({
         label,
         cost,
         price
@@ -360,11 +441,13 @@ export function priceBrief(
     ),
 
     monthly,
+
     runningCost,
 
     reason:
       (
-        price < cost || monthly < runningCost
+        price < cost ||
+        monthly < runningCost
           ? "Below cost. "
           : ""
       ) +
