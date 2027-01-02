@@ -1,5 +1,9 @@
 import "server-only";
 
+import {
+  orderedPlan
+} from "./paidRecords";
+
 import type {
   Firestore,
   Transaction
@@ -36,7 +40,11 @@ export async function draftInput(
 
   tx: Transaction,
 
-  key: string
+  key: string,
+
+  stage:
+    | "scoped"
+    | "drafted" = "scoped"
 ) {
   if (!fingerprint(key)) {
     throw Error();
@@ -48,7 +56,7 @@ export async function draftInput(
   );
 
   /* ========================================
-     LOAD CURRENT DEVELOPMENT AUTHORITY
+     LOAD DEVELOPMENT AUTHORITY
      ======================================== */
 
   const [
@@ -82,7 +90,7 @@ export async function draftInput(
   if (
     !raw ||
 
-    job.get("state") !== "scoped" ||
+    job.get("state") !== stage ||
 
     job.get("executionAuthorised") !==
       false ||
@@ -95,16 +103,14 @@ export async function draftInput(
   }
 
   /* ========================================
-     VERIFY STORED DEVELOPMENT PLAN
+     RECONSTRUCT CONSISTENT PLAN RECORD
      ======================================== */
 
-  const {
-    planDigest,
+  const planDigest =
+    raw.planDigest;
 
-    checkedAt,
-
-    ...p
-  } = raw;
+  const p =
+    orderedPlan(raw);
 
   const {
     owner,
@@ -152,7 +158,7 @@ export async function draftInput(
     "stockai-revision-" + key;
 
   /* ========================================
-     VERIFY ASSOCIATED FINANCIAL RECORDS
+     VERIFY CUSTOMER PAYMENT AND INVOICE
      ======================================== */
 
   const [
@@ -239,7 +245,7 @@ export async function draftInput(
   }
 
   /* ========================================
-     REGENERATE THE APPROVED QUOTATION
+     REGENERATE CUSTOMER QUOTATION
      ======================================== */
 
   const q = liveQuote(
@@ -303,13 +309,14 @@ export async function draftInput(
       p
     );
 
-  const scope = paidScope(
-    q.pages,
+  const scope =
+    paidScope(
+      q.pages,
 
-    q.note,
+      q.note,
 
-    verified.entries
-  );
+      verified.entries
+    );
 
   if (
     scope.state !== "scoped" ||
@@ -320,13 +327,14 @@ export async function draftInput(
     verified.productionDigest !==
       p.productionDigest ||
 
-    verified.receipt !== p.receipt
+    verified.receipt !==
+      p.receipt
   ) {
     throw Error();
   }
 
   /* ========================================
-     RECONSTRUCT EXISTING WEBSITE FILES
+     RECONSTRUCT WEBSITE SOURCE FILES
      ======================================== */
 
   const ref = db.doc(
@@ -379,13 +387,21 @@ export async function draftInput(
   }
 
   /* ========================================
-     RETURN VERIFIED DRAFTING INPUT
+     RETURN VERIFIED DEVELOPMENT INPUT
      ======================================== */
 
   return {
     queue,
 
     planDigest,
+
+    plan:
+      p,
+
+    base:
+      (
+        await tx.get(ref)
+      ).get("base"),
 
     files,
 
