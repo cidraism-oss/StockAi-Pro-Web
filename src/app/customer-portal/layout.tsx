@@ -14,6 +14,8 @@ import InstallDashboard from "./InstallDashboard";
 
 import MyWebsites from "./MyWebsites";
 
+import WebsiteModules from "./WebsiteModules";
+
 import WebsiteBilling from "./WebsiteBilling";
 
 import Fulfilment from "./Fulfilment";
@@ -30,37 +32,27 @@ import PackageControls from "@/components/PackageControls";
 
 import ServiceDesk from "../../components/ServiceDesk";
 
-/* ==========================================
-   CUSTOMER PORTAL INSTALLATION METADATA
-   ========================================== */
-
-export const metadata: Metadata = {
+export const metadata:Metadata={
   manifest:
     "/portal.webmanifest",
 
-  icons: {
+  icons:{
     apple:
       "/portal-icon?size=180"
   },
 
-  appleWebApp: {
-    capable:
-      true,
+  appleWebApp:{
+    capable:true,
 
-    title:
-      "StockAI-Pro"
+    title:"StockAI-Pro"
   }
 };
 
-/* ==========================================
-   STOCKAI-PRO CUSTOMER PORTAL
-   ========================================== */
-
 export default function CustomerLayout({
   children
-}: {
-  children: React.ReactNode;
-}) {
+}:{
+  children:React.ReactNode;
+}){
   return (
     <>
       {/* CUSTOMER NAVIGATION */}
@@ -136,6 +128,10 @@ export default function CustomerLayout({
 
       <MyWebsites />
 
+      {/* ADVANCED WEBSITE MODULES */}
+
+      <WebsiteModules />
+
       {/* SOCIAL MEDIA MANAGEMENT */}
 
       <SocialLinks />
@@ -144,7 +140,7 @@ export default function CustomerLayout({
 
       <WebsiteBilling />
 
-      {/* WEBSITE AND OPTIONAL FEATURE MANAGEMENT */}
+      {/* WEBSITE FEATURE MANAGEMENT */}
 
       <WebsiteFeatures />
 
