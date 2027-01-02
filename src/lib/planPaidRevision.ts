@@ -6,11 +6,13 @@ import type {
 
 import {
   digest,
+
   fingerprint
 } from "./knowledgePrivacy";
 
 import {
   inspect,
+
   type Rule
 } from "./buildGuard";
 
@@ -19,33 +21,32 @@ import {
 } from "./paidRevisionSource";
 
 import {
-  paidScope
-} from "./paidRevisionScope";
+  revisionPolicy
+} from "./revisionPolicy";
+
+import {
+  eligibleForRevisionPlanning
+} from "./revisionEligibility";
 
 import {
   liveQuote
 } from "./liveRevisionQuote";
-
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   PAID REVISION DEVELOPMENT PLANNER
-   ========================================== */
 
 export async function planPaidRevision(
   db: Firestore,
 
   key: string
 ) {
-  if (!fingerprint(key)) {
-    throw Error();
+  if (
+    !fingerprint(key)
+  ) {
+    throw Error(
+      "Invalid plan key"
+    );
   }
 
   return db.runTransaction(
     async tx => {
-      /* ====================================
-         LOAD DEVELOPMENT QUEUE ENTRY
-         ==================================== */
-
       const queue = db.doc(
         "revisionPlanningQueue/" +
         key
@@ -80,14 +81,11 @@ export async function planPaidRevision(
         invoiceNumber
       } = q;
 
-      /* ====================================
-         VERIFY DEVELOPMENT QUEUE IDENTITY
-         ==================================== */
-
       if (
         q.key !== key ||
 
-        q.executionAuthorised !== false ||
+        q.executionAuthorised !==
+          false ||
 
         !fingerprint(review) ||
 
@@ -114,11 +112,8 @@ export async function planPaidRevision(
       }
 
       const reference =
-        "stockai-revision-" + key;
-
-      /* ====================================
-         LOAD VERIFIED COMMERCIAL RECORDS
-         ==================================== */
+        "stockai-revision-" +
+        key;
 
       const [
         row,
@@ -162,14 +157,12 @@ export async function planPaidRevision(
         )
       );
 
-      /* ====================================
-         CHECK ENGINE OPERATING SWITCHES
-         ==================================== */
-
       if (
-        flags.get("core") !== true ||
+        flags.get("core") !==
+          true ||
 
-        flags.get("website") !== true
+        flags.get("website") !==
+          true
       ) {
         return "skipped";
       }
@@ -180,33 +173,50 @@ export async function planPaidRevision(
       const p =
         payment.data();
 
-      /* ====================================
-         VERIFY REQUEST, INVOICE AND PAYMENT
-         ==================================== */
-
       if (
         !r ||
 
         !p ||
 
-        r.owner !== owner ||
+        !eligibleForRevisionPlanning(
+          {
+            owner,
 
-        r.project !== project ||
+            project,
 
-        r.job !== job ||
+            job,
+
+            key
+          },
+
+          {
+            owner:
+              r.owner,
+
+            project:
+              r.project,
+
+            job:
+              r.job,
+
+            key:
+              r.key,
+
+            state:
+              r.state,
+
+            paymentStatus:
+              r.paymentStatus,
+
+            executionAuthorised:
+              r.executionAuthorised
+          }
+        ) ||
 
         r.review !== review ||
 
-        r.key !== key ||
-
-        r.state !== "paid" ||
-
-        r.paymentStatus !==
-          "verified" ||
-
-        r.executionAuthorised !== false ||
-
-        r.reference !== reference ||
+        r.reference !==
+          reference ||
 
         r.invoiceNumber !==
           invoiceNumber ||
@@ -214,14 +224,17 @@ export async function planPaidRevision(
         invoice.get("number") !==
           invoiceNumber ||
 
-        invoice.get("owner") !== owner ||
+        invoice.get("owner") !==
+          owner ||
 
-        invoice.get("project") !== project ||
+        invoice.get("project") !==
+          project ||
 
         invoice.get("reference") !==
           reference ||
 
-        invoice.get("currency") !== "ZAR" ||
+        invoice.get("currency") !==
+          "ZAR" ||
 
         p.customerId !== owner ||
 
@@ -247,17 +260,16 @@ export async function planPaidRevision(
         );
       }
 
-      /* ====================================
-         REGENERATE THE CUSTOMER QUOTE
-         ==================================== */
+      const quote =
+        liveQuote(
+          agreement.get(
+            "terms.pages"
+          ),
 
-      const quote = liveQuote(
-        agreement.get("terms.pages"),
+          r.quote.pages,
 
-        r.quote.pages,
-
-        r.quote.note
-      );
+          r.quote.note
+        );
 
       if (
         p.amountCents !==
@@ -287,10 +299,6 @@ export async function planPaidRevision(
         );
       }
 
-      /* ====================================
-         LOAD CURRENT CONTENT RESTRICTIONS
-         ==================================== */
-
       const rules =
         guard.get("rules") ?? [];
 
@@ -306,6 +314,7 @@ export async function planPaidRevision(
 
             ![
               "review",
+
               "block"
             ].includes(v.action)
         )
@@ -315,17 +324,16 @@ export async function planPaidRevision(
         );
       }
 
-      /* ====================================
-         SCREEN CUSTOMER INSTRUCTIONS
-         ==================================== */
+      const decision =
+        inspect(
+          quote.note,
 
-      const decision = inspect(
-        quote.note,
+          rules
+        ).action;
 
-        rules
-      ).action;
-
-      if (decision !== "allow") {
+      if (
+        decision !== "allow"
+      ) {
         const state =
           decision === "block"
 
@@ -350,10 +358,6 @@ export async function planPaidRevision(
         return state;
       }
 
-      /* ====================================
-         VERIFY CURRENT PRODUCTION SOURCE
-         ==================================== */
-
       const {
         entries,
 
@@ -368,21 +372,12 @@ export async function planPaidRevision(
         q
       );
 
-      /* ====================================
-         IDENTIFY AFFECTED WEBSITE FILES
-         ==================================== */
+      const scope =
+        revisionPolicy(
+          quote,
 
-      const scope = paidScope(
-        quote.pages,
-
-        quote.note,
-
-        entries
-      );
-
-      /* ====================================
-         PREPARE DEVELOPMENT PLAN
-         ==================================== */
+          entries
+        );
 
       const plan = {
         owner,
@@ -420,10 +415,6 @@ export async function planPaidRevision(
           false
       };
 
-      /* ====================================
-         PROTECT DEVELOPMENT PLAN INTEGRITY
-         ==================================== */
-
       const planDigest =
         digest(plan);
 
@@ -444,10 +435,6 @@ export async function planPaidRevision(
           checkedAt
         }
       );
-
-      /* ====================================
-         UPDATE DEVELOPMENT QUEUE
-         ==================================== */
 
       tx.update(
         queue,
