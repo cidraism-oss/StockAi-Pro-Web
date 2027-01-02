@@ -1,6 +1,9 @@
 import {
   orderedDraft,
-  orderedPlan
+
+  orderedPlan,
+
+  checkAnswer
 } from "../src/lib/paidRecords.ts";
 
 import {
@@ -8,19 +11,16 @@ import {
 } from "../src/lib/liveRevisionQuote.ts";
 
 import {
+  paidScope
+} from "../src/lib/paidRevisionScope.ts";
+
+import {
   compareFiles,
+
   digest,
+
   unpack
 } from "./paidCandidate.mjs";
-
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   PAID REVISION BUILD AUTHORITY
-   ========================================== */
-
-/* ==========================================
-   LOAD VERIFIED WEBSITE SOURCE FILES
-   ========================================== */
 
 async function files(
   tx,
@@ -37,23 +37,22 @@ async function files(
 
     n > 20
   ) {
-    throw Error(
-      "Invalid package"
-    );
+    throw Error("Invalid package");
   }
 
-  const chunks = await tx.getAll(
-    ...Array.from(
-      {
-        length: n
-      },
+  const chunks =
+    await tx.getAll(
+      ...Array.from(
+        {
+          length: n
+        },
 
-      (_, i) =>
-        row.ref
-          .collection("chunks")
-          .doc(String(i))
-    )
-  );
+        (_, i) =>
+          row.ref
+            .collection("chunks")
+            .doc(String(i))
+      )
+    );
 
   return unpack(
     row.data(),
@@ -63,10 +62,6 @@ async function files(
     )
   );
 }
-
-/* ==========================================
-   VERIFY PAID REVISION BUILD ACCESS
-   ========================================== */
 
 export async function buildAccess(
   db,
@@ -86,6 +81,8 @@ export async function buildAccess(
   if (
     !/^[a-f0-9]{64}$/.test(key) ||
 
+    !c ||
+
     c.key !== key ||
 
     c.executionAuthorised !== false ||
@@ -94,12 +91,8 @@ export async function buildAccess(
 
     !/^[a-f0-9]{64}$/.test(c.review)
   ) {
-    throw Error();
+    throw Error("Invalid candidate");
   }
-
-  /* ========================================
-     LOAD DEVELOPMENT AND PLATFORM RECORDS
-     ======================================== */
 
   const [
     queue,
@@ -171,10 +164,6 @@ export async function buildAccess(
     requestId
   } = p;
 
-  /* ========================================
-     VALIDATE CANDIDATE AND DEVELOPMENT PLAN
-     ======================================== */
-
   if (
     !platform.exists ||
 
@@ -184,13 +173,20 @@ export async function buildAccess(
 
     flags.get("website") !== true ||
 
-    queue.get("state") !== "assembled" ||
+    queue.get("state") !==
+      "assembled" ||
 
     queue.get("candidateDigest") !==
       c.digest ||
 
     queue.get("executionAuthorised") !==
       false ||
+
+    queue.get("planDigest") !==
+      c.planDigest ||
+
+    queue.get("draftDigest") !==
+      c.draftDigest ||
 
     p.key !== key ||
 
@@ -206,11 +202,7 @@ export async function buildAccess(
 
     d.state !== "pending_checks" ||
 
-    [
-      p,
-
-      d
-    ].some(
+    [p, d].some(
       x =>
         x.executionAuthorised !== false ||
 
@@ -253,14 +245,34 @@ export async function buildAccess(
 
     s.receipt !== p.receipt
   ) {
-    throw Error(
-      "Release mismatch"
-    );
+    throw Error("Release mismatch");
   }
 
-  /* ========================================
-     REVALIDATE CURRENT LIVE WEBSITE
-     ======================================== */
+  if (
+    d.method === "external"
+  ) {
+    if (
+      flags.get("externalAI") !== true ||
+
+      flags.get("independentOnly") === true ||
+
+      flags.get("paidRevisionAI") !== true
+    ) {
+      throw Error("Provider disabled");
+    }
+
+    checkAnswer(
+      d,
+
+      (
+        await tx.get(
+          db.doc(
+            "paidDraftAttempts/" + key
+          )
+        )
+      ).data()
+    );
+  }
 
   const {
     root
@@ -306,14 +318,8 @@ export async function buildAccess(
     live.get("receipt") !==
       p.receipt
   ) {
-    throw Error(
-      "Stale release"
-    );
+    throw Error("Stale release");
   }
-
-  /* ========================================
-     LOAD COMMERCIAL AUTHORISATION
-     ======================================== */
 
   const reference =
     "stockai-revision-" + key;
@@ -354,17 +360,33 @@ export async function buildAccess(
   const rules =
     guard.get("rules") ?? [];
 
-  const q = liveQuote(
-    agreement.get("terms.pages"),
+  if (
+    !r ||
 
-    r.quote.pages,
+    !b
+  ) {
+    throw Error(
+      "Missing payment records"
+    );
+  }
 
-    r.quote.note
-  );
+  const q =
+    liveQuote(
+      agreement.get("terms.pages"),
 
-  /* ========================================
-     VERIFY CUSTOMER PAYMENT AND POLICY
-     ======================================== */
+      r.quote.pages,
+
+      r.quote.note
+    );
+
+  const scope =
+    paidScope(
+      q.pages,
+
+      q.note,
+
+      s.entries
+    );
 
   if (
     r.key !== key ||
@@ -385,6 +407,9 @@ export async function buildAccess(
 
     r.reference !== reference ||
 
+    r.invoiceNumber !==
+      p.invoiceNumber ||
+
     b.reference !== reference ||
 
     b.customerId !== owner ||
@@ -404,12 +429,20 @@ export async function buildAccess(
 
     b.currency !== "ZAR" ||
 
-    b.amountCents !== q.totalCents ||
+    b.amountCents !==
+      q.totalCents ||
 
     invoice.get("total") !==
       q.totalCents ||
 
-    invoice.get("owner") !== owner ||
+    invoice.get("owner") !==
+      owner ||
+
+    invoice.get("project") !==
+      project ||
+
+    invoice.get("currency") !==
+      "ZAR" ||
 
     invoice.get("reference") !==
       reference ||
@@ -433,16 +466,16 @@ export async function buildAccess(
       q
     ]) !== key ||
 
-    digest(q.pages) !==
-      digest(
-        p.targets.map(
-          t => t.page
-        )
-      ) ||
+    scope.state !== "scoped" ||
 
-    digest(q.note) !== p.noteDigest ||
+    digest(scope.targets) !==
+      digest(p.targets) ||
 
-    digest(rules) !== p.policyDigest ||
+    digest(q.note) !==
+      p.noteDigest ||
+
+    digest(rules) !==
+      p.policyDigest ||
 
     api.inspect(
       q.note,
@@ -456,14 +489,8 @@ export async function buildAccess(
       rules
     ).action !== "allow"
   ) {
-    throw Error(
-      "Approval changed"
-    );
+    throw Error("Approval changed");
   }
-
-  /* ========================================
-     COMPARE ORIGINAL AND CANDIDATE SOURCE
-     ======================================== */
 
   return compareFiles(
     await files(
