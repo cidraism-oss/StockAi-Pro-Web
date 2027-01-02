@@ -1,3 +1,5 @@
+import WebsiteChecks from "./WebsiteChecks";
+
 import DomainRegistration from "./DomainRegistration";
 
 import SocialLinks from "./SocialLinks";
@@ -32,27 +34,37 @@ import PackageControls from "@/components/PackageControls";
 
 import ServiceDesk from "../../components/ServiceDesk";
 
-export const metadata:Metadata={
+/* ==========================================
+   CUSTOMER PORTAL INSTALLATION METADATA
+   ========================================== */
+
+export const metadata: Metadata = {
   manifest:
     "/portal.webmanifest",
 
-  icons:{
+  icons: {
     apple:
       "/portal-icon?size=180"
   },
 
-  appleWebApp:{
-    capable:true,
+  appleWebApp: {
+    capable:
+      true,
 
-    title:"StockAI-Pro"
+    title:
+      "StockAI-Pro"
   }
 };
 
+/* ==========================================
+   STOCKAI-PRO CUSTOMER PORTAL
+   ========================================== */
+
 export default function CustomerLayout({
   children
-}:{
-  children:React.ReactNode;
-}){
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <>
       {/* CUSTOMER NAVIGATION */}
@@ -118,6 +130,13 @@ export default function CustomerLayout({
         >
           Manage bookings →
         </Link>
+
+        <Link
+          href="/customer-portal/modules"
+          className="underline"
+        >
+          Website modules →
+        </Link>
       </nav>
 
       {/* CUSTOMER DASHBOARD INSTALLATION */}
@@ -140,9 +159,13 @@ export default function CustomerLayout({
 
       <WebsiteBilling />
 
-      {/* WEBSITE FEATURE MANAGEMENT */}
+      {/* WEBSITE AND OPTIONAL FEATURE MANAGEMENT */}
 
       <WebsiteFeatures />
+
+      {/* WEBSITE COMMERCIAL CHECKS */}
+
+      <WebsiteChecks />
 
       {/* DOMAIN REGISTRATION */}
 
