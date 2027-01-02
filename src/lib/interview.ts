@@ -1,119 +1,88 @@
 export const engines = {
   website: "Website",
-
   apps: "App",
-
   software: "Software",
-
   business: "Business suite"
 };
 
 const industries = {
   logistics: [
     "Transport and logistics",
-
     /\b(trucks?|fleet|transport|logistics|freight)\b/i,
-
     "How should vehicles, drivers, deliveries and trip costs be tracked?"
   ],
 
   retail: [
     "Retail",
-
     /\b(shops?|retail|stores?)\b/i,
-
     "How do you handle stock, sales, returns and branches?"
   ],
 
   medical: [
     "Healthcare",
-
     /\b(clinics?|medical|patients?|healthcare)\b/i,
-
     "Which scheduling and access controls do you need? Omit patient details."
   ],
 
   hospitality: [
     "Hospitality",
-
     /\b(hotels?|lodges?|hospitality)\b/i,
-
     "How do guests book, pay and change reservations?"
   ],
 
   construction: [
     "Construction",
-
     /\b(construction|contractors?)\b/i,
-
     "How do you manage sites, materials and subcontractors?"
   ],
 
   accounting: [
     "Accounting",
-
     /\b(accounting|accountants?|bookkeeping)\b/i,
-
     "Which books, reporting periods and financial statements are required?"
   ],
 
   property: [
     "Property",
-
     /\b(property|tenants?|landlords?|real estate)\b/i,
-
     "How do you manage leases, inspections and maintenance?"
   ],
 
   manufacturing: [
     "Manufacturing",
-
     /\b(manufacturing|factory|factories)\b/i,
-
     "How do you track materials, production runs and quality checks?"
   ],
 
   waste: [
     "Waste management",
-
     /\b(waste|recycling|wheelie bins?)\b/i,
-
     "How do you allocate bins, schedule collections and handle missed stops?"
   ],
 
   education: [
     "Education",
-
     /\b(schools?|education|students?)\b/i,
-
     "How do you manage classes, attendance and guardian access?"
   ],
 
   other: [
     "Other",
-
     /(?!)/,
-
     "Name your industry and describe its special processes."
   ]
 } as const;
 
-type Sector =
-  keyof typeof industries;
+type Sector = keyof typeof industries;
 
-const names = Object.keys(
-  industries
-) as Sector[];
+const names = Object.keys(industries) as Sector[];
 
-export const sectors =
-  Object.fromEntries(
-    names.map(
-      k => [
-        k,
-        industries[k][0]
-      ]
-    )
-  );
+export const sectors = Object.fromEntries(
+  names.map(k => [
+    k,
+    industries[k][0]
+  ])
+);
 
 const base = {
   brief:
@@ -223,8 +192,7 @@ export const fields = {
   ...extra
 };
 
-export type Key =
-  keyof typeof fields;
+export type Key = keyof typeof fields;
 
 export type Answers = Partial<
   Record<Key, string>
@@ -236,14 +204,12 @@ export const pages: Key[][] = [
     "engine",
     "sector"
   ],
-
   [
     "people",
     "workflow",
     "product",
     "industry"
   ],
-
   [
     "finance",
     "links",
@@ -252,51 +218,32 @@ export const pages: Key[][] = [
   ]
 ];
 
-export function limit(
-  k: Key
-) {
+export function limit(k: Key) {
   return k === "brief"
     ? 2000
-
-    : Object.hasOwn(
-        extra,
-        k
-      )
+    : Object.hasOwn(extra, k)
       ? 280
-
       : 900;
 }
 
-export function suggest(
-  text: string
-) {
+export function suggest(text: string) {
   const engine =
     /\b(erp|business suite)\b/i.test(text)
-
       ? "business"
-
       : /\b(apps?|android|ios)\b/i.test(text)
-
         ? "apps"
-
         : /\b(websites?|web sites?|landing page)\b/i.test(text)
-
           ? "website"
-
           : /\b(software|desktop)\b/i.test(text)
-
             ? "software"
-
             : "";
 
   const matches = names.filter(
-    k =>
-      industries[k][1].test(text)
+    k => industries[k][1].test(text)
   );
 
   return {
     engine,
-
     sector:
       matches.length === 1
         ? matches[0]
@@ -305,7 +252,8 @@ export function suggest(
 }
 
 export function prompts(
-  a: Answers
+  a: Answers,
+  interactive = true
 ) {
   const product = {
     website:
@@ -319,10 +267,7 @@ export function prompts(
 
     business:
       "Which departments share data and where should access be restricted?"
-
-  }[
-    a.engine as keyof typeof engines
-  ];
+  }[a.engine as keyof typeof engines];
 
   return {
     ...fields,
@@ -331,9 +276,24 @@ export function prompts(
       product || base.product,
 
     industry:
-      industries[
-        a.sector as Sector
-      ]?.[2] || base.industry
+      industries[a.sector as Sector]?.[2] ||
+      base.industry,
+
+    ...(interactive && a.engine === "website"
+      ? {
+          product:
+            "Start with a separate line such as Pages: Home, About, Contact. Then describe branding, languages, visitor actions and your domain choice.",
+
+          workflow:
+            "Describe the visitor journey. For shops include minimum quantities, delivery and returns. For bookings include availability and cancellations. For applications include document requirements.",
+
+          people:
+            "Which pages are public? Who can sign in, manage content, view records and approve changes?",
+
+          links:
+            "Which payment, email, calendar or other services should connect? Enter None if unnecessary. Never include passwords or keys."
+        }
+      : {})
   };
 }
 
@@ -342,9 +302,7 @@ export function groups(
 ): Key[][] {
   const t = pages
     .flat()
-    .map(
-      k => a[k]
-    )
+    .map(k => a[k])
     .join(" ")
     .toLowerCase();
 
@@ -359,34 +317,26 @@ export function groups(
     }
   }
 
-  if (
-    /fleet|tracking|logistics|waste/.test(t)
-  ) {
+  if (/fleet|tracking|logistics|waste/.test(t)) {
     ask(
       "tracking",
-
       /no gps|no tracking|every \d+ (seconds|minutes)/
     );
   }
 
   if (
     a.engine === "apps" ||
-
     /drivers|field staff/.test(t)
   ) {
     ask(
       "offline",
-
       /offline|online only/
     );
   }
 
-  if (
-    /booking|reservation/.test(t)
-  ) {
+  if (/booking|reservation/.test(t)) {
     ask(
       "booking",
-
       /refund|cancellation/
     );
   }
@@ -395,77 +345,60 @@ export function groups(
     !/^none$/i.test(
       a.finance?.trim() ?? ""
     ) &&
-
     /accounting|bookkeeping|invoic|payroll|ledger|commission/.test(t)
   ) {
-    if (
-      /payroll|commission/.test(t)
-    ) {
+    if (/payroll|commission/.test(t)) {
       ask(
         "pay",
-
         /\d+% commission|payroll approved by/
       );
     }
 
     ask(
       "tax",
-
       /vat registered|not registered for vat|no vat|tax exempt/
     );
 
     ask(
       "currency",
-
       /zar only|single currency|multi.currency|rand only/
     );
 
     ask(
       "bank",
-
       /bank reconcil|no bank import/
     );
 
-    if (
-      a.sector === "accounting"
-    ) {
+    if (a.sector === "accounting") {
       ask(
         "controls",
-
         /credit limit.*purchase order.*stock/
       );
 
       ask(
         "reports",
-
         /forecast.*audit trail/
       );
     }
 
-    if (
-      a.sector !== "accounting"
-    ) {
+    if (a.sector !== "accounting") {
       ask(
         "credit",
-
         /credit limit|cash only/
       );
 
       ask(
         "purchasing",
-
         /purchase order|no suppliers/
       );
 
       ask(
         "forecast",
-
         /cash flow forecast|no forecast/
       );
 
       ask(
         "proof",
-
         /audit trail|document retention/
       );
     }
@@ -473,43 +406,36 @@ export function groups(
 
   if (
     a.sector !== "accounting" &&
-
     /retail|stock|inventory|manufacturing/.test(t)
   ) {
     ask(
       "stock",
-
       /stock transfer|no inventory/
     );
   }
 
   ask(
     "scale",
-
     /\d+ (users|transactions|employees)/
   );
 
   ask(
     "migrate",
-
     /no migration|no import|import.*(pdf|csv|excel)/
   );
 
   ask(
     "exception",
-
     /on failure|if .*fails/
   );
 
   ask(
     "priority",
-
     /phase two|later release/
   );
 
   ask(
     "language",
-
     /english only|languages? required/
   );
 
@@ -529,7 +455,6 @@ export function groups(
 
   return [
     ...pages,
-
     list.slice(0, 5)
   ];
 }
@@ -539,9 +464,7 @@ export function validate(
 ): Answers {
   if (
     !raw ||
-
     typeof raw !== "object" ||
-
     Array.isArray(raw)
   ) {
     throw Error();
@@ -550,21 +473,13 @@ export function validate(
   const a: Answers = {};
 
   for (
-    const [
-      name,
-      value
-    ] of Object.entries(raw)
+    const [name, value] of Object.entries(raw)
   ) {
     const k = name as Key;
 
     if (
-      !Object.hasOwn(
-        fields,
-        k
-      ) ||
-
+      !Object.hasOwn(fields, k) ||
       typeof value !== "string" ||
-
       value.length > limit(k)
     ) {
       throw Error();
@@ -572,24 +487,14 @@ export function validate(
 
     if (
       value &&
-
       (
         (
           k === "engine" &&
-
-          !Object.hasOwn(
-            engines,
-            value
-          )
+          !Object.hasOwn(engines, value)
         ) ||
-
         (
           k === "sector" &&
-
-          !Object.hasOwn(
-            sectors,
-            value
-          )
+          !Object.hasOwn(sectors, value)
         )
       )
     ) {
@@ -607,7 +512,7 @@ export function review(
 ) {
   const a = validate(input);
 
-  const q = prompts(a);
+  const q = prompts(a, false);
 
   const text = groups(a)
     .flat()
@@ -620,9 +525,7 @@ export function review(
     .join("\n\n");
 
   if (text.length > 12000) {
-    throw Error(
-      "Brief too long"
-    );
+    throw Error("Brief too long");
   }
 
   return text;
