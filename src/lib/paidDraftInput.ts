@@ -1,13 +1,13 @@
 import "server-only";
 
-import {
-  orderedPlan
-} from "./paidRecords";
-
 import type {
   Firestore,
   Transaction
 } from "firebase-admin/firestore";
+
+import {
+  orderedPlan
+} from "./paidRecords";
 
 import {
   digest,
@@ -23,17 +23,16 @@ import {
 } from "./paidRevisionSource";
 
 import {
-  paidScope
-} from "./paidRevisionScope";
+  revisionPolicy
+} from "./revisionPolicy";
 
 import {
   liveQuote
 } from "./liveRevisionQuote";
 
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   VERIFIED PAID REVISION INPUT
-   ========================================== */
+import {
+  verifySource
+} from "./releaseSource.mjs";
 
 export async function draftInput(
   db: Firestore,
@@ -47,32 +46,23 @@ export async function draftInput(
     | "drafted" = "scoped"
 ) {
   if (!fingerprint(key)) {
-    throw Error();
+    throw Error("Invalid key");
   }
 
   const queue = db.doc(
-    "revisionPlanningQueue/" +
-    key
+    "revisionPlanningQueue/" + key
   );
-
-  /* ========================================
-     LOAD DEVELOPMENT AUTHORITY
-     ======================================== */
 
   const [
     job,
-
     plan,
-
     policy,
-
     flags
   ] = await tx.getAll(
     queue,
 
     db.doc(
-      "paidRevisionPlans/" +
-      key
+      "paidRevisionPlans/" + key
     ),
 
     db.doc(
@@ -84,27 +74,21 @@ export async function draftInput(
     )
   );
 
-  const raw =
-    plan.data();
+  const raw = plan.data();
 
   if (
     !raw ||
 
     job.get("state") !== stage ||
 
-    job.get("executionAuthorised") !==
-      false ||
+    job.get("executionAuthorised") !== false ||
 
     flags.get("website") !== true ||
 
     flags.get("core") !== true
   ) {
-    throw Error();
+    throw Error("Draft unavailable");
   }
-
-  /* ========================================
-     RECONSTRUCT CONSISTENT PLAN RECORD
-     ======================================== */
 
   const planDigest =
     raw.planDigest;
@@ -114,23 +98,17 @@ export async function draftInput(
 
   const {
     owner,
-
     project,
-
     review,
-
     requestId,
-
     source,
-
     invoiceNumber
   } = p;
 
   if (
     digest(p) !== planDigest ||
 
-    job.get("planDigest") !==
-      planDigest ||
+    job.get("planDigest") !== planDigest ||
 
     p.key !== key ||
 
@@ -140,54 +118,38 @@ export async function draftInput(
 
     p.deploymentAuthorised !== false ||
 
-    requestId !==
-      digest([
-        owner,
-
-        project,
-
-        review
-      ])
+    requestId !== digest([
+      owner,
+      project,
+      review
+    ])
   ) {
-    throw Error(
-      "Plan changed"
-    );
+    throw Error("Plan changed");
   }
 
   const reference =
     "stockai-revision-" + key;
 
-  /* ========================================
-     VERIFY CUSTOMER PAYMENT AND INVOICE
-     ======================================== */
-
   const [
     row,
-
     payment,
-
     invoice,
-
     agreement
   ] = await tx.getAll(
     db.doc(
-      "liveRevisionRequests/" +
-      requestId
+      "liveRevisionRequests/" + requestId
     ),
 
     db.doc(
-      "payments/" +
-      reference
+      "payments/" + reference
     ),
 
     db.doc(
-      "revisionInvoices/" +
-      key
+      "revisionInvoices/" + key
     ),
 
     db.doc(
-      "coreAgreements/" +
-      p.job
+      "coreAgreements/" + p.job
     )
   );
 
@@ -220,17 +182,25 @@ export async function draftInput(
 
     r.invoiceNumber !== invoiceNumber ||
 
-    invoice.get("number") !==
-      invoiceNumber ||
+    invoice.get("number") !== invoiceNumber ||
 
     invoice.get("owner") !== owner ||
 
-    invoice.get("reference") !==
-      reference ||
+    invoice.get("project") !== project ||
+
+    invoice.get("currency") !== "ZAR" ||
+
+    invoice.get("reference") !== reference ||
 
     payment.get("customerId") !== owner ||
 
     payment.get("project") !== project ||
+
+    payment.get("agreementId") !== p.job ||
+
+    payment.get("provider") !== "paystack" ||
+
+    payment.get("reference") !== reference ||
 
     payment.get("status") !== "success" ||
 
@@ -241,12 +211,8 @@ export async function draftInput(
     payment.get("productType") !==
       "website-revision"
   ) {
-    throw Error();
+    throw Error("Payment changed");
   }
-
-  /* ========================================
-     REGENERATE CUSTOMER QUOTATION
-     ======================================== */
 
   const q = liveQuote(
     agreement.get("terms.pages"),
@@ -265,17 +231,11 @@ export async function draftInput(
 
     digest([
       owner,
-
       project,
-
       review,
-
       p.job,
-
       source,
-
       r.version,
-
       q
     ]) !== key ||
 
@@ -287,34 +247,22 @@ export async function draftInput(
 
     inspect(
       q.note,
-
       rules
     ).action !== "allow"
   ) {
-    throw Error(
-      "Scope changed"
-    );
+    throw Error("Scope changed");
   }
-
-  /* ========================================
-     VERIFY EXISTING PRODUCTION SOURCE
-     ======================================== */
 
   const verified =
     await paidSource(
       db,
-
       tx,
-
       p
     );
 
   const scope =
-    paidScope(
-      q.pages,
-
-      q.note,
-
+    revisionPolicy(
+      q,
       verified.entries
     );
 
@@ -330,26 +278,37 @@ export async function draftInput(
     verified.receipt !==
       p.receipt
   ) {
-    throw Error();
+    throw Error("Source changed");
   }
-
-  /* ========================================
-     RECONSTRUCT WEBSITE SOURCE FILES
-     ======================================== */
 
   const ref = db.doc(
     "coreWebsiteProductionSources/" +
     review
   );
 
-  const count = (
+  const record = (
     await tx.get(ref)
-  ).get("count");
+  ).data();
 
-  const chunks = await tx.getAll(
+  if (
+    !record ||
+
+    record.digest !==
+      p.productionDigest ||
+
+    !Number.isInteger(record.count) ||
+
+    record.count < 1 ||
+
+    record.count > 20
+  ) {
+    throw Error("Invalid source");
+  }
+
+  const rows = await tx.getAll(
     ...Array.from(
       {
-        length: count
+        length: record.count
       },
 
       (_, i) =>
@@ -359,25 +318,33 @@ export async function draftInput(
     )
   );
 
-  const bytes = Buffer.concat(
-    chunks.map(
+  const chunks =
+    rows.map(
       c => c.get("data")
-    )
-  );
+    );
 
-  let offset = 0;
+  const entries =
+    verifySource(
+      record,
+      chunks,
+      true
+    );
+
+  const bytes =
+    Buffer.concat(chunks);
 
   const files =
     new Map<string, string>();
 
-  for (const entry of verified.entries) {
+  let offset = 0;
+
+  for (const entry of entries) {
     files.set(
       entry.path,
 
       bytes
         .subarray(
           offset,
-
           offset + entry.size
         )
         .toString("utf8")
@@ -386,30 +353,20 @@ export async function draftInput(
     offset += entry.size;
   }
 
-  /* ========================================
-     RETURN VERIFIED DEVELOPMENT INPUT
-     ======================================== */
-
   return {
     queue,
 
     planDigest,
 
-    plan:
-      p,
+    plan: p,
 
-    base:
-      (
-        await tx.get(ref)
-      ).get("base"),
+    base: record.base,
 
     files,
 
-    targets:
-      scope.targets,
+    targets: scope.targets,
 
-    note:
-      q.note,
+    note: q.note,
 
     rules,
 
