@@ -2,10 +2,13 @@ import {
   digest
 } from "./paidCandidate.mjs";
 
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   INTERNAL TYPESCRIPT REPAIR SERVICE
-   ========================================== */
+import {
+  diagnostics,
+
+  repairTypes,
+
+  emitted
+} from "./paidRepairRules.mjs";
 
 export function typeRepair(
   files,
@@ -16,34 +19,27 @@ export function typeRepair(
 
   base
 ) {
-  /* ========================================
-     VALIDATE COMPILER DIAGNOSTICS
-     ======================================== */
-
-  if (
-    !Array.isArray(errors) ||
-
-    !errors.length ||
-
-    errors.length > 50
-  ) {
-    return null;
-  }
+  const issues =
+    diagnostics(errors);
 
   const path =
-    errors[0]?.path;
-
-  /* ========================================
-     RESTRICT REPAIRS TO APPROVED PAGE FILES
-     ======================================== */
+    issues[0]?.path;
 
   if (
-    !/^src\/app\/(?:page-\d+\/)?page\.tsx$/.test(
+    !path ||
+
+    !/^src\/app\/(?:page-(?:[2-9]|[1-9]\d|100)\/)?page\.tsx$/.test(
       path
     ) ||
 
-    !targets.some(
-      t => t.path === path
+    !Array.isArray(targets) ||
+
+    targets.filter(
+      t => t?.path === path
+    ).length !== 1 ||
+
+    issues.some(
+      e => e.path !== path
     )
   ) {
     return null;
@@ -53,99 +49,76 @@ export function typeRepair(
     files.get(path);
 
   if (
-    !source ||
+    typeof source !== "string" ||
+
+    Buffer.byteLength(source) >
+      200000 ||
 
     !/^import /.test(source)
   ) {
     return null;
   }
 
-  const lines =
-    source.split(/\r?\n/);
-
-  const names =
-    new Set();
-
-  /* ========================================
-     IDENTIFY SUPPORTED MISSING TYPES
-     ======================================== */
-
-  for (const e of errors) {
-    if (
-      e.path !== path ||
-
-      e.code !== "TS2304" ||
-
-      !Number.isInteger(e.line) ||
-
-      e.line < 1
-    ) {
-      return null;
-    }
-
-    const line =
-      lines[e.line - 1] ?? "";
-
-    const matches = [
-      ...line.matchAll(
-        /:\s*(ReactNode|ReactElement|CSSProperties)\b/g
-      )
-    ];
-
-    if (
-      matches.length !== 1
-    ) {
-      return null;
-    }
-
-    names.add(
-      matches[0][1]
-    );
-  }
-
   const types =
-    [...names].sort();
+    repairTypes(
+      source,
 
-  /* ========================================
-     PREVENT DUPLICATE IMPORTS
-     ======================================== */
+      issues
+    );
 
-  if (
-    types.some(
-      name =>
-        new RegExp(
-          "import[^;]*\\b" +
-          name +
-          "\\b"
-        ).test(source)
-    )
-  ) {
+  if (!types) {
     return null;
   }
 
-  /* ========================================
-     GENERATE TYPE-ONLY REPAIR
-     ======================================== */
+  const named =
+    types.filter(
+      t => t !== "React"
+    );
+
+  const imports = [];
+
+  if (
+    types.includes("React")
+  ) {
+    imports.push(
+      'import type * as React from "react";'
+    );
+  }
+
+  if (named.length) {
+    imports.push(
+      'import type { ' +
+
+      named.join(", ") +
+
+      ' } from "react";'
+    );
+  }
 
   const updated =
-    'import type { ' +
+    imports.join("\n") +
 
-    types.join(", ") +
-
-    ' } from "react";\n' +
+    "\n" +
 
     source;
 
   if (
     Buffer.byteLength(updated) >
-      200000
+    200000
   ) {
     return null;
   }
 
-  /* ========================================
-     PRESERVE ORIGINAL WEBSITE SOURCE
-     ======================================== */
+  const before =
+    emitted(source);
+
+  if (
+    before === null ||
+
+    before !== emitted(updated)
+  ) {
+    return null;
+  }
 
   const revised =
     new Map(files);
@@ -166,10 +139,6 @@ export function typeRepair(
   ) {
     return null;
   }
-
-  /* ========================================
-     RETURN REPRODUCIBLE REPAIR PROPOSAL
-     ======================================== */
 
   return {
     files:
