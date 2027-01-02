@@ -1,4 +1,8 @@
 import {
+  checkRepair
+} from "./paidRepairCheck.mjs";
+
+import {
   randomUUID
 } from "node:crypto";
 
@@ -8,11 +12,11 @@ import {
 
 /* ==========================================
    STOCKAI-PRO WEBSITE ENGINE
-   AUTOMATED PAID REVISION BUILD CHECKS
+   PAID BUILD AND AUTOMATED REPAIR WORKER
    ========================================== */
 
 /* ==========================================
-   VALIDATE ISOLATED TEST RESULTS
+   VALIDATE ISOLATED BUILD RESULTS
    ========================================== */
 
 export function verdict(
@@ -48,7 +52,7 @@ export function verdict(
 }
 
 /* ==========================================
-   PROCESS NEXT WEBSITE CANDIDATE
+   PROCESS NEXT PAID WEBSITE CANDIDATE
    ========================================== */
 
 export async function checkPaid(
@@ -58,7 +62,9 @@ export async function checkPaid(
 
   signal,
 
-  api
+  api,
+
+  access = buildAccess
 ) {
   signal.throwIfAborted();
 
@@ -79,7 +85,7 @@ export async function checkPaid(
     );
 
   /* ========================================
-     CLAIM A SINGLE DEVELOPMENT JOB
+     CLAIM DEVELOPMENT JOB
      ======================================== */
 
   const claim = await db.runTransaction(
@@ -111,7 +117,7 @@ export async function checkPaid(
       }
 
       /* ====================================
-         RECOVER INTERRUPTED WORKER JOBS
+         RECOVER EXPIRED PROCESSING LEASES
          ==================================== */
 
       const expired = await tx.get(
@@ -189,10 +195,6 @@ export async function checkPaid(
         return null;
       }
 
-      /* ====================================
-         RESERVE TEN-MINUTE WORKER LEASE
-         ==================================== */
-
       const until =
         Date.now() + 600000;
 
@@ -239,7 +241,7 @@ export async function checkPaid(
   }
 
   /* ========================================
-     VERIFY ACTIVE WORKER OWNERSHIP
+     CONFIRM WORKER LEASE OWNERSHIP
      ======================================== */
 
   const current = async tx => {
@@ -276,27 +278,59 @@ export async function checkPaid(
   let reason =
     "validation";
 
+  let details = {
+    issues:
+      [],
+
+    repair:
+      null
+  };
+
   try {
     /* ======================================
-       LOAD AND VERIFY WEBSITE CANDIDATE
+       LOAD VERIFIED DEVELOPMENT SOURCE
        ====================================== */
 
-    const files =
-      await db.runTransaction(
-        async tx =>
-          buildAccess(
-            db,
+    const read = () =>
+      db.runTransaction(
+        async tx => {
+          const row =
+            await current(tx);
 
-            tx,
+          const files =
+            await access(
+              db,
 
-            await current(tx),
+              tx,
 
-            api
-          )
+              row,
+
+              api
+            );
+
+          const plan =
+            await tx.get(
+              db.doc(
+                "paidRevisionPlans/" +
+                row.id
+              )
+            );
+
+          return {
+            files,
+
+            targets:
+              plan.get("targets")
+          };
+        }
       );
 
+    const {
+      files
+    } = await read();
+
     /* ======================================
-       LIMIT ISOLATED PROCESSING TIME
+       LIMIT PROCESSING TIME
        ====================================== */
 
     const stop = AbortSignal.any([
@@ -313,15 +347,18 @@ export async function checkPaid(
       "runner";
 
     /* ======================================
-       EXECUTE ISOLATED WEBSITE TESTS
+       EXECUTE INITIAL ISOLATED BUILD
        ====================================== */
 
-    const result =
-      await api.isolatedCheck(
+    const runner =
+      api.isolatedCheck(
         image,
 
         claim.base
-      )({
+      );
+
+    const result =
+      await runner({
         files,
 
         digest:
@@ -333,10 +370,6 @@ export async function checkPaid(
 
     stop.throwIfAborted();
 
-    /* ======================================
-       EVALUATE AUTOMATED TEST RESULTS
-       ====================================== */
-
     state = verdict(
       result,
 
@@ -345,21 +378,68 @@ export async function checkPaid(
 
     reason =
       "result";
+
+    /* ======================================
+       ATTEMPT AUTOMATED SOURCE REPAIR
+       ====================================== */
+
+    if (
+      state === "checks_failed"
+    ) {
+      const fresh =
+        await read();
+
+      reason =
+        "runner";
+
+      const outcome =
+        await checkRepair(
+          fresh.files,
+
+          fresh.targets,
+
+          result.errors,
+
+          claim.base,
+
+          runner,
+
+          stop
+        );
+
+      state =
+        outcome.state;
+
+      details = {
+        issues:
+          outcome.issues,
+
+        repair:
+          outcome.repair ?? null
+      };
+
+      reason =
+        outcome.repair
+
+          ? "repair_checked"
+
+          : "compiler";
+    }
   } catch {
     signal.throwIfAborted();
 
-    if (
+    state =
       reason === "runner" &&
 
       claim.attempts < 3
-    ) {
-      state =
-        "pending_build";
-    }
+
+        ? "pending_build"
+
+        : "review";
   }
 
   /* ========================================
-     SAVE VERIFIED TEST RESULTS
+     SAVE AUTOMATED DEVELOPMENT RESULTS
      ======================================== */
 
   return db.runTransaction(
@@ -367,12 +447,16 @@ export async function checkPaid(
       const row =
         await current(tx);
 
-      /* RECHECK AUTHORITY BEFORE PASSING */
+      /* ====================================
+         REVALIDATE APPROVED SOURCE
+         ==================================== */
 
       if (
-        state === "checks_passed"
+        state === "checks_passed" ||
+
+        state === "repair_review"
       ) {
-        await buildAccess(
+        await access(
           db,
 
           tx,
@@ -393,6 +477,10 @@ export async function checkPaid(
         );
       }
 
+      /* ====================================
+         STORE DIAGNOSTICS AND REPAIR RESULTS
+         ==================================== */
+
       tx.update(
         row.ref,
 
@@ -400,6 +488,8 @@ export async function checkPaid(
           state,
 
           reason,
+
+          ...details,
 
           token:
             null,
