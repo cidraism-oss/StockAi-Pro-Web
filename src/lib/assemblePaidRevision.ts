@@ -16,7 +16,8 @@ import {
 } from "./paidDraftInput";
 
 import {
-  orderedDraft
+  orderedDraft,
+  checkAnswer
 } from "./paidRecords";
 
 import {
@@ -26,6 +27,18 @@ import {
 } from "./paidTextEdit";
 
 import {
+  revisionOperation
+} from "./revisionOperations";
+
+import {
+  revisionTransform
+} from "./revisionTransform";
+
+import type {
+  RevisionTarget
+} from "./revisionDependencies";
+
+import {
   verifySource
 } from "./releaseSource.mjs";
 
@@ -33,18 +46,12 @@ import {
   inspect
 } from "./buildGuard";
 
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   PAID REVISION SOURCE ASSEMBLY
-   ========================================== */
-
 export function assemblePages(
   files: ReadonlyMap<string, string>,
 
-  targets: readonly any[],
+  targets: readonly RevisionTarget[],
 
-  draft:
-    ReturnType<typeof orderedDraft>,
+  draft: ReturnType<typeof orderedDraft>,
 
   note: string,
 
@@ -52,50 +59,65 @@ export function assemblePages(
 ) {
   const {
     edit,
-
     method,
-
     changes
   } = draft;
 
-  const local =
+  const add =
     localEdit(note);
 
-  /* ========================================
-     VALIDATE APPROVED EDIT INSTRUCTION
-     ======================================== */
+  const modify =
+    method === "local" && !add;
 
   if (
     !targets.length ||
 
-    changes.length !== targets.length ||
-
-    !(
-      method === "local"
-
-        ? (
-            local?.kind === edit.kind &&
-
-            local?.text === edit.text
-          )
-
-        : (
-            method === "external" &&
-
-            !local &&
-
-            quotedText(note) === edit.text
-          )
-    )
+    changes.length !==
+      targets.length
   ) {
-    throw Error(
-      "Draft mismatch"
-    );
+    throw Error("Draft mismatch");
   }
 
-  /* ========================================
-     COPY ORIGINAL WEBSITE SOURCE
-     ======================================== */
+  if (modify) {
+    const op =
+      revisionOperation(note);
+
+    if (
+      op.action === "add" ||
+
+      edit.kind !==
+        op.action + "-" + op.kind ||
+
+      edit.text !==
+        (op.replacement ?? op.text)
+    ) {
+      throw Error("Draft mismatch");
+    }
+
+  } else if (
+    method === "local"
+  ) {
+    if (
+      add?.kind !== edit.kind ||
+
+      add?.text !== edit.text
+    ) {
+      throw Error("Draft mismatch");
+    }
+
+  } else if (
+    method !== "external" ||
+
+    add ||
+
+    quotedText(note) !== edit.text ||
+
+    /^(remove|replace)\b/i.test(
+      note.trim()
+    )
+  ) {
+    throw Error("Draft mismatch");
+  }
 
   const result =
     new Map(files);
@@ -103,33 +125,21 @@ export function assemblePages(
   const seen =
     new Set<string>();
 
-  /* ========================================
-     ASSEMBLE APPROVED FILE MODIFICATIONS
-     ======================================== */
-
   for (
-    const [
-      i,
-
-      t
-    ] of targets.entries()
+    const [i, t] of targets.entries()
   ) {
     const c =
       changes[i];
-
-    const original =
-      files.get(t.path);
 
     const path =
       t.page === 1
 
         ? "src/app/page.tsx"
 
-        : "src/app/page-" +
-          t.page +
-          "/page.tsx";
+        : `src/app/page-${t.page}/page.tsx`;
 
-    /* VERIFY TARGET IDENTITY */
+    const original =
+      files.get(path);
 
     if (
       !Number.isInteger(t.page) ||
@@ -152,48 +162,41 @@ export function assemblePages(
 
       digest(original) !== t.digest
     ) {
-      throw Error(
-        "Target mismatch"
-      );
+      throw Error("Target mismatch");
     }
 
     seen.add(path);
 
-    /* RECONSTRUCT PROPOSED MODIFICATION */
+    const updated =
+      modify
 
-    const updated = appendText(
-      original,
+        ? revisionTransform(
+            original,
+            t,
+            note
+          ).source
 
-      edit.kind,
-
-      edit.text
-    );
-
-    /* VERIFY MODIFICATION INTEGRITY */
+        : appendText(
+            original,
+            edit.kind,
+            edit.text
+          );
 
     if (
       digest(updated) !==
-        c.resultDigest
+      c.resultDigest
     ) {
-      throw Error(
-        "Result mismatch"
-      );
+      throw Error("Result mismatch");
     }
-
-    /* ======================================
-       TYPESCRIPT AND JSX SYNTAX VALIDATION
-       ====================================== */
 
     const parsed =
       ts.transpileModule(
         updated,
 
         {
-          fileName:
-            path,
+          fileName: path,
 
-          reportDiagnostics:
-            true,
+          reportDiagnostics: true,
 
           compilerOptions: {
             jsx:
@@ -215,65 +218,47 @@ export function assemblePages(
           ts.DiagnosticCategory.Error
       )
     ) {
-      throw Error(
-        "Invalid TSX"
-      );
+      throw Error("Invalid TSX");
     }
-
-    /* STORE VERIFIED MODIFIED FILE */
 
     result.set(
       path,
-
       updated
     );
   }
 
-  /* ========================================
-     GENERATE COMPLETE SOURCE MANIFEST
-     ======================================== */
+  const entries =
+    [...result].map(
+      ([path, text]) => ({
+        path,
 
-  const entries = [...result].map(
-    ([path, text]) => ({
-      path,
+        size:
+          Buffer.byteLength(text),
 
-      size:
-        Buffer.byteLength(text),
+        digest:
+          digest(text)
+      })
+    );
 
-      digest:
-        digest(text)
-    })
-  );
-
-  const bytes = Buffer.from(
-    [...result.values()].join("")
-  );
+  const bytes =
+    Buffer.from(
+      [...result.values()].join("")
+    );
 
   const parts: Buffer[] = [];
 
-  /* ========================================
-     SPLIT SOURCE PACKAGE INTO CHUNKS
-     ======================================== */
-
   for (
     let i = 0;
-
     i < bytes.length;
-
     i += 400000
   ) {
     parts.push(
       bytes.subarray(
         i,
-
         i + 400000
       )
     );
   }
-
-  /* ========================================
-     GENERATE PACKAGE INTEGRITY RECORD
-     ======================================== */
 
   const manifest = {
     base,
@@ -289,20 +274,13 @@ export function assemblePages(
     digest:
       digest([
         base,
-
         [...result]
       ])
   };
 
-  /* ========================================
-     VERIFY COMPLETE ASSEMBLED WEBSITE
-     ======================================== */
-
   verifySource(
     manifest,
-
     parts,
-
     true
   );
 
@@ -313,17 +291,13 @@ export function assemblePages(
   };
 }
 
-/* ==========================================
-   TRANSACTIONAL WEBSITE REVISION ASSEMBLY
-   ========================================== */
-
 export async function assemblePaid(
   db: Firestore,
 
   key: string
 ) {
   if (!fingerprint(key)) {
-    throw Error();
+    throw Error("Invalid key");
   }
 
   return db.runTransaction(
@@ -335,7 +309,6 @@ export async function assemblePaid(
 
       const [
         job,
-
         raw
       ] = await tx.getAll(
         queue,
@@ -346,13 +319,8 @@ export async function assemblePaid(
         )
       );
 
-      /* ====================================
-         CHECK CURRENT DEVELOPMENT STAGE
-         ==================================== */
-
       if (
-        job.get("state") !==
-          "drafted"
+        job.get("state") !== "drafted"
       ) {
         return "skipped";
       }
@@ -360,11 +328,8 @@ export async function assemblePaid(
       const d =
         await draftInput(
           db,
-
           tx,
-
           key,
-
           "drafted"
         );
 
@@ -375,10 +340,6 @@ export async function assemblePaid(
 
       const draftDigest =
         digest(draft);
-
-      /* ====================================
-         VERIFY DEVELOPMENT DRAFT
-         ==================================== */
 
       if (
         draft.key !== key ||
@@ -403,18 +364,34 @@ export async function assemblePaid(
 
         inspect(
           draft.edit.text,
-
           d.rules
         ).action !== "allow"
       ) {
-        throw Error(
-          "Draft changed"
-        );
+        throw Error("Draft changed");
       }
 
-      /* ====================================
-         ASSEMBLE REVISED WEBSITE PACKAGE
-         ==================================== */
+      if (
+        draft.method === "external"
+      ) {
+        if (!d.external) {
+          throw Error(
+            "Provider disabled"
+          );
+        }
+
+        checkAnswer(
+          draft,
+
+          (
+            await tx.get(
+              db.doc(
+                "paidDraftAttempts/" +
+                key
+              )
+            )
+          ).data()
+        );
+      }
 
       const {
         manifest,
@@ -432,10 +409,6 @@ export async function assemblePaid(
         d.base
       );
 
-      /* ====================================
-         CREATE SEPARATE CANDIDATE LOCATION
-         ==================================== */
-
       const ref = db.doc(
         "paidRevisionCandidates/" +
         key
@@ -450,10 +423,6 @@ export async function assemblePaid(
 
         productionDigest
       } = d.plan;
-
-      /* ====================================
-         SAVE CANDIDATE SOURCE MANIFEST
-         ==================================== */
 
       tx.create(
         ref,
@@ -490,10 +459,6 @@ export async function assemblePaid(
         }
       );
 
-      /* ====================================
-         STORE CANDIDATE SOURCE FILES
-         ==================================== */
-
       parts.forEach(
         (data, i) =>
           tx.create(
@@ -506,10 +471,6 @@ export async function assemblePaid(
             }
           )
       );
-
-      /* ====================================
-         UPDATE REVISION QUEUE
-         ==================================== */
 
       tx.update(
         queue,
