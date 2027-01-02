@@ -1,68 +1,18 @@
 import {
+  digest
+} from "./paidCandidate.mjs";
+
+import {
+  diagnostics
+} from "./paidRepairRules.mjs";
+
+import {
   typeRepair
 } from "./paidTypeRepair.mjs";
 
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   AUTOMATED REPAIR VALIDATION
-   ========================================== */
-
-/* ==========================================
-   NORMALISE COMPILER DIAGNOSTICS
-   ========================================== */
-
-export function diagnostics(
-  errors
-) {
-  if (
-    !Array.isArray(errors) ||
-
-    !errors.length ||
-
-    errors.length > 50
-  ) {
-    return [];
-  }
-
-  const output = [];
-
-  for (const e of errors) {
-    if (
-      typeof e?.path !== "string" ||
-
-      e.path.length > 300 ||
-
-      typeof e.code !== "string" ||
-
-      !/^TS\d{3,6}$/.test(
-        e.code
-      ) ||
-
-      !Number.isSafeInteger(e.line) ||
-
-      e.line < 1
-    ) {
-      return [];
-    }
-
-    output.push({
-      path:
-        e.path,
-
-      code:
-        e.code,
-
-      line:
-        e.line
-    });
-  }
-
-  return output;
-}
-
-/* ==========================================
-   GENERATE AND TEST INTERNAL REPAIR
-   ========================================== */
+export {
+  diagnostics
+};
 
 export async function checkRepair(
   files,
@@ -77,12 +27,10 @@ export async function checkRepair(
 
   signal
 ) {
+  signal.throwIfAborted();
+
   const issues =
     diagnostics(errors);
-
-  /* ========================================
-     ATTEMPT INTERNAL SOURCE REPAIR
-     ======================================== */
 
   const fix =
     typeRepair(
@@ -106,29 +54,24 @@ export async function checkRepair(
 
   signal.throwIfAborted();
 
-  /* ========================================
-     RETEST MODIFIED WEBSITE SOURCE
-     ======================================== */
+  const candidate =
+    fix.patch.candidate;
 
-  const result = await runner({
-    files:
-      fix.files,
+  const result =
+    await runner({
+      files:
+        fix.files,
 
-    digest:
-      fix.patch.candidate,
+      digest:
+        candidate,
 
-    signal
-  });
+      signal
+    });
 
   signal.throwIfAborted();
 
-  /* ========================================
-     VALIDATE REPAIR TEST RESULT
-     ======================================== */
-
   const clean =
-    result?.digest ===
-      fix.patch.candidate &&
+    result?.digest === candidate &&
 
     result.passed === true &&
 
@@ -136,11 +79,13 @@ export async function checkRepair(
       result.errors
     ) &&
 
-    result.errors.length === 0;
+    result.errors.length === 0 &&
 
-  /* ========================================
-     RECORD REPAIR OUTCOME
-     ======================================== */
+    digest([
+      base,
+
+      [...fix.files]
+    ]) === candidate;
 
   return {
     state:
