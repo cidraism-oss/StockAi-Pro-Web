@@ -22,6 +22,12 @@ import {
   revisionPages
 } from "@/lib/revisionPages";
 
+import {
+  controls,
+  paymentLink,
+  returnKey
+} from "@/lib/revisionPaymentState";
+
 /* ==========================================
    STOCKAI-PRO CUSTOMER PORTAL
    WEBSITE REVISION MANAGEMENT
@@ -39,7 +45,6 @@ export default function Revisions() {
     if (auth) {
       return onAuthStateChanged(
         auth,
-
         set
       );
     }
@@ -55,6 +60,80 @@ export default function Revisions() {
       Sign in to manage revisions.
     </p>
   );
+}
+
+/* ==========================================
+   AUTHENTICATED CUSTOMER REQUESTS
+   ========================================== */
+
+async function post(
+  user: User,
+
+  body: Record<string, unknown>,
+
+  payment = false
+) {
+  const token =
+    await user.getIdToken();
+
+  if (
+    clientAuth()?.currentUser !== user
+  ) {
+    throw Error(
+      "Sign in again."
+    );
+  }
+
+  const res = await fetch(
+    "/api/portal/revisions" +
+
+    (
+      payment
+        ? "/payment"
+        : ""
+    ),
+
+    {
+      method: "POST",
+
+      cache: "no-store",
+
+      redirect: "error",
+
+      signal:
+        AbortSignal.timeout(25000),
+
+      headers: {
+        Authorization:
+          "Bearer " + token,
+
+        "Content-Type":
+          "application/json"
+      },
+
+      body:
+        JSON.stringify(body)
+    }
+  );
+
+  const d = await res.json();
+
+  if (
+    clientAuth()?.currentUser !== user
+  ) {
+    throw Error(
+      "Sign in again."
+    );
+  }
+
+  if (!res.ok) {
+    throw Error(
+      d.message ||
+      "Check request status."
+    );
+  }
+
+  return d;
 }
 
 /* ==========================================
@@ -120,6 +199,109 @@ function Panel({
     lock
   ] = useState(false);
 
+  const [
+    amount,
+    price
+  ] = useState(0);
+
+  const [
+    code,
+    type
+  ] = useState("");
+
+  const [
+    sent,
+    issued
+  ] = useState(false);
+
+  const [
+    receipt,
+    report
+  ] = useState("");
+
+  const flags =
+    controls(state);
+
+  /* ========================================
+     AUTOMATIC PAYSTACK RETURN VERIFICATION
+     ======================================== */
+
+  useEffect(() => {
+    const k = returnKey(
+      location.search
+    );
+
+    if (!k) {
+      return;
+    }
+
+    let active = true;
+
+    report(
+      "Verifying returned payment…"
+    );
+
+    post(
+      user,
+
+      {
+        action: "verify",
+
+        key: k
+      },
+
+      true
+    )
+      .then(d => {
+        if (active) {
+          report(
+            d.paid === true
+
+              ? "Returned payment verified. Refresh your request."
+
+              : "Payment unconfirmed."
+          );
+        }
+      })
+      .catch(() => {
+        if (active) {
+          report(
+            "Payment unconfirmed. Check status before paying again."
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  /* ========================================
+     RESET CUSTOMER SELECTION
+     ======================================== */
+
+  function reset(
+    id: string
+  ) {
+    pick(id);
+
+    show("");
+
+    save("");
+
+    write("");
+
+    edit("");
+
+    say("");
+
+    price(0);
+
+    issued(false);
+
+    type("");
+  }
+
   /* ========================================
      PROCESS CUSTOMER ACTIONS
      ======================================== */
@@ -133,7 +315,7 @@ function Panel({
 
     try {
       /* ====================================
-         LOAD CUSTOMER PROJECTS
+         LOAD PAID CUSTOMER PROJECTS
          ==================================== */
 
       if (action === "load") {
@@ -158,15 +340,7 @@ function Panel({
 
         list(rows);
 
-        pick("");
-
-        show("");
-
-        write("");
-
-        edit("");
-
-        save("");
+        reset("");
 
         if (!rows.length) {
           say(
@@ -178,75 +352,133 @@ function Panel({
       }
 
       /* ====================================
-         PREPARE REVISION REQUEST
+         PAYMENT MANAGEMENT ACTIONS
          ==================================== */
 
-      const body = {
-        action,
+      if (
+        [
+          "send",
+          "start",
+          "verify"
+        ].includes(action)
+      ) {
+        const d = await post(
+          user,
 
-        project,
+          {
+            action,
 
-        key,
+            project,
 
-        confirmed:
-          action === "submit" ||
-          action === "cancel",
+            key,
 
-        ...(
-          [
-            "quote",
-            "submit"
-          ].includes(action)
+            amount,
 
-            ? {
-                pages:
-                  revisionPages(pages),
+            confirmed:
+              action === "start",
 
-                note
-              }
-
-            : {}
-        )
-      };
-
-      /* ====================================
-         SEND AUTHENTICATED REQUEST
-         ==================================== */
-
-      const res = await fetch(
-        "/api/portal/revisions",
-
-        {
-          method: "POST",
-
-          cache: "no-store",
-
-          redirect: "error",
-
-          headers: {
-            Authorization:
-              "Bearer " +
-              await user.getIdToken(),
-
-            "Content-Type":
-              "application/json"
+            code:
+              action === "start"
+                ? code
+                : undefined
           },
 
-          body:
-            JSON.stringify(body),
+          true
+        );
 
-          signal:
-            AbortSignal.timeout(15000)
+        /* SEND EMAIL VERIFICATION */
+
+        if (
+          action === "send" &&
+          d.sent === true
+        ) {
+          issued(true);
+
+          type("");
+
+          say(
+            "Check your email for the code."
+          );
+
+          return;
+        }
+
+        /* OPEN VERIFIED PAYMENT GATEWAY */
+
+        if (action === "start") {
+          location.assign(
+            paymentLink(
+              d,
+
+              key
+            )
+          );
+
+          return;
+        }
+
+        /* CONFIRM PAYMENT STATUS */
+
+        if (d.paid !== true) {
+          throw Error(
+            "Payment unconfirmed."
+          );
+        }
+
+        show("paid");
+
+        issued(false);
+
+        type("");
+
+        say(
+          "Payment verified."
+        );
+
+        report("");
+
+        return;
+      }
+
+      /* ====================================
+         REVISION REQUEST MANAGEMENT
+         ==================================== */
+
+      const d = await post(
+        user,
+
+        {
+          action,
+
+          project,
+
+          key,
+
+          confirmed:
+            action === "submit" ||
+            action === "cancel",
+
+          ...(
+            [
+              "quote",
+              "submit"
+            ].includes(action)
+
+              ? {
+                  pages:
+                    revisionPages(pages),
+
+                  note
+                }
+
+              : {}
+          )
         }
       );
 
-      const d = await res.json();
+      issued(false);
 
-      if (!res.ok) {
-        throw Error(
-          d.message
-        );
-      }
+      type("");
 
       show(d.state);
 
@@ -255,7 +487,7 @@ function Panel({
       );
 
       /* ====================================
-         DISPLAY CUSTOMER QUOTATION
+         DISPLAY CURRENT REVISION DETAILS
          ==================================== */
 
       if (
@@ -271,20 +503,21 @@ function Panel({
           d.quote.note
         );
 
+        price(
+          d.quote.totalCents
+        );
+
         say(
-          "R" +
+          d.state === "paid"
 
-          (
-            d.quote.totalCents / 100
-          ).toFixed(2) +
+            ? "Payment verified."
 
-          " · " +
-
-          d.state +
-
-          ". No payment taken."
+            : "Request status · " +
+              d.state
         );
       } else {
+        price(0);
+
         say(
           d.state === "cancelled"
 
@@ -295,16 +528,20 @@ function Panel({
         );
       }
     } catch (e) {
-      show("");
+      if (action === "start") {
+        show("");
 
-      save("");
+        issued(false);
+
+        type("");
+      }
 
       say(
         e instanceof Error
 
           ? e.message
 
-          : "Refresh status."
+          : "Refresh status before retrying."
       );
     } finally {
       lock(false);
@@ -329,12 +566,16 @@ function Panel({
       "
     >
       <h1>
-        Request post-launch website changes
+        Post-launch website changes
       </h1>
 
       <p>
-        R25 per page. A request does not
-        charge you or change your website.
+        R25 per page. Confirming a request
+        does not take payment.
+      </p>
+
+      <p role="status">
+        {receipt}
       </p>
 
       <fieldset
@@ -354,19 +595,9 @@ function Panel({
             aria-label="Project"
             className={input}
             value={project}
-            onChange={e => {
-              pick(e.target.value);
-
-              show("");
-
-              save("");
-
-              say("");
-
-              write("");
-
-              edit("");
-            }}
+            onChange={e =>
+              reset(e.target.value)
+            }
           >
             <option value="">
               Choose a website
@@ -387,7 +618,7 @@ function Panel({
           </select>
         )}
 
-        {/* REQUEST STATUS */}
+        {/* CHECK CURRENT REQUEST */}
 
         {project && (
           <button
@@ -397,28 +628,30 @@ function Panel({
           </button>
         )}
 
-        {/* CUSTOMER CHANGE INSTRUCTIONS */}
-
         {state && (
           <>
+            {/* PAGE SELECTION */}
+
             <label className="block">
               Page numbers, separated by commas
 
               <input
                 className={input}
                 value={pages}
-                readOnly={
-                  state === "requested"
-                }
+                readOnly={!flags.editable}
                 onChange={e => {
                   write(e.target.value);
 
                   show("editing");
 
+                  price(0);
+
                   say("");
                 }}
               />
             </label>
+
+            {/* CUSTOMER REVISION INSTRUCTIONS */}
 
             <label className="block">
               Changes required. Leave out
@@ -428,45 +661,117 @@ function Panel({
                 className={input}
                 maxLength={600}
                 value={note}
-                readOnly={
-                  state === "requested"
-                }
+                readOnly={!flags.editable}
                 onChange={e => {
                   edit(e.target.value);
 
                   show("editing");
+
+                  price(0);
 
                   say("");
                 }}
               />
             </label>
 
-            {/* REVISION ACTIONS */}
+            {/* CURRENT PRICE AND STATUS */}
 
-            {state === "requested" ? (
+            {amount > 0 && (
+              <p>
+                Total R
+                {(amount / 100).toFixed(2)}
+
+                {" · "}
+
+                {state}
+              </p>
+            )}
+
+            {/* REQUEST APPROVAL */}
+
+            {flags.editable && (
+              state === "quoted" ? (
+                <button
+                  onClick={() => run("submit")}
+                >
+                  Confirm request
+                </button>
+              ) : (
+                <button
+                  onClick={() => run("quote")}
+                >
+                  Review estimate
+                </button>
+              )
+            )}
+
+            {/* CANCEL UNPAID REQUEST */}
+
+            {flags.cancel && (
               <button
                 onClick={() => run("cancel")}
               >
                 Cancel unpaid request
               </button>
-            ) : state === "quoted" ? (
-              <button
-                onClick={() => run("submit")}
-              >
-                Confirm request without payment
-              </button>
-            ) : (
-              <button
-                onClick={() => run("quote")}
-              >
-                Review estimate
-              </button>
+            )}
+
+            {/* RECOVER PREVIOUS PAYMENT */}
+
+            {flags.verify && (
+              <p>
+                <button
+                  onClick={() => run("verify")}
+                >
+                  Verify previous payment
+                </button>
+              </p>
+            )}
+
+            {/* PAYMENT AND VERIFICATION */}
+
+            {flags.checkout && (
+              <div className="space-y-3">
+                <button
+                  onClick={() => run("send")}
+                >
+                  Email checkout code
+                </button>
+
+                {sent && (
+                  <>
+                    <label className="block">
+                      Six-digit code
+
+                      <input
+                        className={input}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={code}
+                        onChange={e =>
+                          type(e.target.value)
+                        }
+                      />
+                    </label>
+
+                    <button
+                      disabled={
+                        !/^\d{6}$/.test(code)
+                      }
+                      onClick={() => run("start")}
+                    >
+                      Continue to Paystack · R
+                      {(amount / 100).toFixed(2)}
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </>
         )}
       </fieldset>
 
-      {/* CUSTOMER STATUS FEEDBACK */}
+      {/* CUSTOMER FEEDBACK */}
 
       <p role="status">
         {busy
