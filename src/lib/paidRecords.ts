@@ -1,32 +1,14 @@
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   REVISION RECORD RECONSTRUCTION
-   ========================================== */
-
 type Row = Record<string, any>;
 
-/* ==========================================
-   NORMALISE INDIVIDUAL FILE TARGETS
-   ========================================== */
-
-function target(
-  t: Row
-) {
+function target(t: Row) {
   return {
-    page:
-      t.page,
+    page: t.page,
 
-    path:
-      t.path,
+    path: t.path,
 
-    digest:
-      t.digest
+    digest: t.digest
   };
 }
-
-/* ==========================================
-   RECONSTRUCT APPROVED DEVELOPMENT PLAN
-   ========================================== */
 
 export function orderedPlan(
   r: Row
@@ -103,10 +85,6 @@ export function orderedPlan(
   };
 }
 
-/* ==========================================
-   RECONSTRUCT GENERATED REVISION DRAFT
-   ========================================== */
-
 export function orderedDraft(
   r: Row
 ) {
@@ -124,6 +102,44 @@ export function orderedDraft(
     deploymentAuthorised
   } = r;
 
+  const {
+    kind,
+
+    text
+  } = r.edit;
+
+  if (
+    ![
+      "local",
+      "external"
+    ].includes(method) ||
+
+    typeof kind !== "string" ||
+
+    !/^(?:(?:replace|remove)-)?(?:heading|paragraph)$/.test(
+      kind
+    ) ||
+
+    (
+      method === "external" &&
+      kind.includes("-")
+    ) ||
+
+    typeof text !== "string" ||
+
+    !text.trim() ||
+
+    text.length > 500 ||
+
+    !Array.isArray(r.changes) ||
+
+    !r.changes.length ||
+
+    r.changes.length > 100
+  ) {
+    throw Error("Invalid draft");
+  }
+
   return {
     key,
 
@@ -132,11 +148,9 @@ export function orderedDraft(
     method,
 
     edit: {
-      kind:
-        r.edit.kind,
+      kind,
 
-      text:
-        r.edit.text
+      text
     },
 
     changes:
@@ -155,4 +169,30 @@ export function orderedDraft(
 
     deploymentAuthorised
   };
+}
+
+export function checkAnswer(
+  d: ReturnType<typeof orderedDraft>,
+
+  answer?: Row
+) {
+  if (
+    d.method === "external" &&
+
+    (
+      !answer ||
+
+      answer.state !== "answered" ||
+
+      answer.planDigest !==
+        d.planDigest ||
+
+      answer.classification !==
+        d.edit.kind
+    )
+  ) {
+    throw Error(
+      "Provider answer mismatch"
+    );
+  }
 }
