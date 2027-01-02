@@ -9,10 +9,8 @@ import type {
 } from "firebase-admin/firestore";
 
 export const defaults = {
-  first: 2000,
-
-  renewal: 1000,
-
+  first: 1500,
+  renewal: 1500,
   revision: 0
 };
 
@@ -37,13 +35,19 @@ const hash = (
     .update(JSON.stringify(parts))
     .digest("hex");
 
-const key = (v: unknown) =>
+const key = (
+  v: unknown
+) =>
   typeof v === "string" &&
   /^[a-zA-Z0-9_-]{1,128}$/.test(v);
 
-const safe = (n: number) => {
+const safe = (
+  n: number
+) => {
   if (!Number.isSafeInteger(n)) {
-    throw Error("Invalid cents");
+    throw Error(
+      "Invalid cents"
+    );
   }
 
   return n;
@@ -54,25 +58,28 @@ function commission(
   rate: number
 ) {
   if (!validRate(rate)) {
-    throw Error("Invalid rate");
+    throw Error(
+      "Invalid rate"
+    );
   }
 
-  return Math.floor(
-    safe(base * rate + 5000) /
-    10000
+  return Number(
+    (
+      BigInt(safe(base)) *
+      BigInt(rate) +
+      BigInt(5000)
+    ) / BigInt(10000)
   );
 }
 
-// Only the trusted billing service may
-// write verifiedCommissionEvents.
-
 export async function postCommission(
   db: Firestore,
-
   id: string
 ) {
   if (!key(id)) {
-    throw Error("Invalid event ID");
+    throw Error(
+      "Invalid event ID"
+    );
   }
 
   const source = db
@@ -128,11 +135,13 @@ export async function postCommission(
         )
         .doc(repId);
 
-      const [posted, balance] =
-        await tx.getAll(
-          entry,
-          account
-        );
+      const [
+        posted,
+        balance
+      ] = await tx.getAll(
+        entry,
+        account
+      );
 
       if (posted.exists) {
         if (
@@ -152,11 +161,8 @@ export async function postCommission(
         balance.get("balance") ?? 0;
 
       let delta = 0;
-
       let paid = 0;
-
       let rate = 0;
-
       let category = kind;
 
       if (kind === "charge") {
@@ -170,6 +176,44 @@ export async function postCommission(
           );
         }
 
+        if (e.website === true) {
+          if (
+            !key(e.customerId) ||
+            e.customerId === repId ||
+            !key(e.code)
+          ) {
+            throw Error(
+              "Invalid referral"
+            );
+          }
+
+          const [
+            link,
+            code
+          ] = await tx.getAll(
+            db.doc(
+              "customerReferrals/" +
+              e.customerId
+            ),
+
+            db.doc(
+              "referralCodes/" +
+              e.code
+            )
+          );
+
+          if (
+            link.get("code") !== e.code ||
+            link.get("repId") !== repId ||
+            code.get("active") !== true ||
+            code.get("repId") !== repId
+          ) {
+            throw Error(
+              "Inactive referral"
+            );
+          }
+        }
+
         const slot = db
           .collection(
             "commissionCycles"
@@ -181,14 +225,16 @@ export async function postCommission(
             )
           );
 
-        const [used, config] =
-          await tx.getAll(
-            slot,
+        const [
+          used,
+          config
+        ] = await tx.getAll(
+          slot,
 
-            db.doc(
-              "settings/commissions"
-            )
-          );
+          db.doc(
+            "settings/commissions"
+          )
+        );
 
         if (used.exists) {
           throw Error(
@@ -196,16 +242,18 @@ export async function postCommission(
           );
         }
 
-        category = e.cycle === 1
-          ? "first"
-          : "renewal";
+        category =
+          e.cycle === 1
+            ? "first"
+            : "renewal";
 
         const rates =
           config.data() ?? defaults;
 
-        rate = category === "first"
-          ? rates.first
-          : rates.renewal;
+        rate =
+          category === "first"
+            ? rates.first
+            : rates.renewal;
 
         delta = commission(
           cents,
@@ -240,11 +288,13 @@ export async function postCommission(
           )
           .doc(original.id);
 
-        const [charge, refunds] =
-          await tx.getAll(
-            original,
-            tracker
-          );
+        const [
+          charge,
+          refunds
+        ] = await tx.getAll(
+          original,
+          tracker
+        );
 
         if (
           !charge.exists ||
@@ -294,23 +344,14 @@ export async function postCommission(
 
       tx.create(entry, {
         source: id,
-
         repId,
-
         reference,
-
         category,
-
         cents,
-
         rate,
-
         delta,
-
         paid,
-
         at: now,
-
         month: monthOf(now)
       });
 
