@@ -1,20 +1,12 @@
 import {
   digest,
+
   unpack
 } from "./paidCandidate.mjs";
 
 import {
   typeRepair
 } from "./paidTypeRepair.mjs";
-
-/* ==========================================
-   STOCKAI-PRO WEBSITE ENGINE
-   VERIFIED REVISION PREVIEW PACKAGES
-   ========================================== */
-
-/* ==========================================
-   GENERATE UNIQUE REPAIR REVIEW IDENTITY
-   ========================================== */
 
 export function reviewId(c) {
   return digest([
@@ -40,10 +32,6 @@ export function reviewId(c) {
   ]);
 }
 
-/* ==========================================
-   PREPARE VERIFIED CUSTOMER PREVIEW
-   ========================================== */
-
 export function previewPackage(
   c,
 
@@ -53,10 +41,6 @@ export function previewPackage(
 
   expected
 ) {
-  /* ========================================
-     VERIFY TESTED SOURCE IDENTITY
-     ======================================== */
-
   if (
     c.checkedDigest !== c.digest ||
 
@@ -66,9 +50,13 @@ export function previewPackage(
       [...files]
     ]) !== c.digest ||
 
-    !/^[a-f0-9]{64}$/.test(c.image) ||
+    !/^[a-f0-9]{64}$/.test(
+      c.image
+    ) ||
 
-    !Number.isSafeInteger(c.checkedAt) ||
+    !Number.isSafeInteger(
+      c.checkedAt
+    ) ||
 
     c.executionAuthorised !== false ||
 
@@ -79,16 +67,17 @@ export function previewPackage(
     );
   }
 
-  let output = files;
+  let output =
+    files;
 
-  let checksum = c.digest;
+  let checksum =
+    c.digest;
 
-  /* ========================================
-     RECONSTRUCT TESTED AUTOMATIC REPAIR
-     ======================================== */
-
-  if (c.state === "repair_review") {
-    const r = c.repair;
+  if (
+    c.state === "repair_review"
+  ) {
+    const r =
+      c.repair;
 
     if (
       !r ||
@@ -108,19 +97,16 @@ export function previewPackage(
       );
     }
 
-    const fix = typeRepair(
-      files,
+    const fix =
+      typeRepair(
+        files,
 
-      targets,
+        targets,
 
-      c.issues,
+        c.issues,
 
-      c.base
-    );
-
-    /* ======================================
-       VERIFY EXACT REPAIR CONTENT
-       ====================================== */
+        c.base
+      );
 
     if (
       !fix ||
@@ -146,13 +132,11 @@ export function previewPackage(
       );
     }
 
-    output = fix.files;
+    output =
+      fix.files;
 
-    checksum = r.candidate;
-
-  /* ========================================
-     ACCEPT CLEAN BUILD WITHOUT REPAIR
-     ======================================== */
+    checksum =
+      r.candidate;
 
   } else if (
     c.state !== "checks_passed" ||
@@ -166,37 +150,41 @@ export function previewPackage(
     );
   }
 
-  /* ========================================
-     GENERATE COMPLETE PREVIEW MANIFEST
-     ======================================== */
+  if (
+    digest([
+      c.base,
 
-  const entries = [...output].map(
-    ([path, text]) => ({
-      path,
+      [...output]
+    ]) !== checksum
+  ) {
+    throw Error(
+      "Package changed"
+    );
+  }
 
-      size:
-        Buffer.byteLength(text),
+  const entries =
+    [...output].map(
+      ([path, text]) => ({
+        path,
 
-      digest:
-        digest(text)
-    })
-  );
+        size:
+          Buffer.byteLength(text),
 
-  const bytes = Buffer.from(
-    [...output.values()].join("")
-  );
+        digest:
+          digest(text)
+      })
+    );
+
+  const bytes =
+    Buffer.from(
+      [...output.values()].join("")
+    );
 
   const parts = [];
 
-  /* ========================================
-     SPLIT VERIFIED PACKAGE INTO CHUNKS
-     ======================================== */
-
   for (
     let i = 0;
-
     i < bytes.length;
-
     i += 400000
   ) {
     parts.push(
@@ -224,15 +212,25 @@ export function previewPackage(
       checksum
   };
 
-  /* ========================================
-     FINAL PACKAGE INTEGRITY CHECK
-     ======================================== */
+  const restored =
+    unpack(
+      manifest,
 
-  unpack(
-    manifest,
+      parts
+    );
 
-    parts
-  );
+  if (
+    restored.size !== output.size ||
+
+    [...output].some(
+      ([path, text]) =>
+        restored.get(path) !== text
+    )
+  ) {
+    throw Error(
+      "Preview verification failed"
+    );
+  }
 
   return {
     manifest,
